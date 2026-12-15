@@ -2,6 +2,20 @@
 
 **Work on `codex/dgtd-interface-matching` in `SolverNotConverging/gprMin`.** This branch starts at `38555ba3c0094fd34e4d5ddd00b25e34d27bdc5f`. Leave `DGTD_subgrid` and its upstream PR #1079 untouched. The manuscript is paused. The user wants the experiments run on the server, with oblique reflection as the main accuracy test.
 
+## Required division of work
+
+**Main Codex agent** — Keep all work that requires high reasoning. Own the derivation, code changes, mesh and clock choices, test design, launches, troubleshooting, decisions to rerun, interpretation, plotting, reporting and independent final verification. Continue with the next useful task while Luna watches active runs.
+
+**Luna subagent** — Explicitly select `gpt-6-luna` and delegate all long-running simulation monitoring to it. Limit Luna to read-only monitoring. Give it each run's case IDs, exact directories, log and manifest paths, PIDs and command lines when available, expected files and completion criteria. Include any paused processes and their resumption requirements. Update the assignment when starting a new batch.
+
+Use this brief for each monitoring assignment, supplying the actual run details above.
+
+> Check every 30–60 seconds. Report completion, failure or an actionable change. A quiet log alone is inconclusive. Compare expected case IDs with the manifest and completed files. Flag missing outputs, invalid power masks or nonfinite data. Return the failing command and relevant log excerpt for each failure. Leave process control, restarts, file changes and numerical decisions to the primary agent.
+
+The main agent must check process identity from the command line before any authorized process control and verify the final outputs independently. A successful exit code alone cannot establish a valid comparison.
+
+## Objective
+
 **Start here.** Replay the frozen planar calculation, then implement and test the candidate in the time domain. The solver in this checkout still runs the Whitney baseline. The new keyword and benchmark flags below are proposals. No candidate has yet passed a six-face stability test. If time is limited, prioritize a trustworthy comparison at full Courant over additional fitting.
 
 **Overnight plan.** Use the [248 planned cases](runs/dgtd_interface_matching/planned_planar_cases.csv) and [run order below](#overnight-run-order). Complete the pilot first. Once the implementation passes the short checks, start the longer stability jobs early enough to finish. The server has the night for independent follow-ups and reproducibility checks. Save partial results as each pair finishes.
@@ -90,7 +104,5 @@ Run the full matrix with the cheaper half-space solver first where feasible. Ext
 Store unrounded complex data, plot scripts, vector PDFs and preview PNGs. Define gain as Whitney dB minus candidate dB. Identify the largest regression with its case ID. Show the full planned denominator including failed and invalid cases. Preserve negative results even if the candidate is rejected. No manuscript edits are needed.
 
 ## Leave a reproducible result
-
-The user's local monitoring instructions call for `gpt-6-luna` to monitor long simulations. Give the monitor run directories, logs, PIDs, manifest and completion criteria, and any paused processes to resume. Check at 30–60 second intervals and report changes or failures with log excerpts. A quiet log alone is inconclusive. Verify process identity before authorized process control. Keep restarts, solver settings, interpretation and final verification with the primary agent.
 
 Record commands, commit, environment, mesh hashes, clocks, logs, completion status and output paths. Keep raw runs separate from the frozen study. Add focused tests alongside [the existing power, curl and energy tests](tests/dgtd/test_dgtd.py). Run the CPU suite again and, with CUDA, `python -m pytest -m gpu tests/dgtd --gpu-device 0`. Summarize the measured gains and worst losses, stability evidence, limitations and next decision in a short Markdown report with CSVs and plots. Keep changes on the research branch. Leave the default at `"none"` pending review.
