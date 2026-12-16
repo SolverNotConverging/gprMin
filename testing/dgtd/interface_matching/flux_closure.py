@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from gprMax import config
+from gprMax.dgtd import INTERFACE_MATCHING
 from testing.dgtd.subgrid_stability import run_dgtd
 
 from . import yee_flux
@@ -112,13 +113,14 @@ def launch(args):
     jobs = {
         f"{name}-{mode}": dict(case=name, method=mode)
         for name in args.cases
-        for mode in ("none", "three-row")
+        for mode in args.profiles
     }
     sources = [
         Path(__file__),
         Path(yee_flux.__file__),
         Path(run_dgtd.__file__),
         REPO / "gprMax/dgtd/yee_storage.py",
+        REPO / "gprMax/dgtd/matching.py",
         REPO / "gprMax/dgtd/coupling.py",
         REPO / "gprMax/dgtd/runtime.py",
     ]
@@ -250,6 +252,7 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--interval", type=int, default=50)
     parser.add_argument("--cases", nargs="+", choices=list(CONFIG), default=list(CONFIG))
+    parser.add_argument("--profiles", nargs="+", choices=INTERFACE_MATCHING, default=["none", "three-row"])
     parser.add_argument("--report", type=Path)
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()

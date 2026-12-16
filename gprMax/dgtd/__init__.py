@@ -8,11 +8,12 @@ import numpy as np
 
 STANDALONE_INTEGRATORS = ("rk4", "ab3", "lts-ab3")
 SUBGRID_INTEGRATORS = ("verlet", "lts-verlet")
+INTERFACE_MATCHING = ("none", "three-row", "spatial-only")
 
 
 def _validate_interface_matching(value):
-    if not isinstance(value, str) or value not in ("none", "three-row"):
-        raise ValueError("DGTD interface_matching must be 'none' or 'three-row'")
+    if not isinstance(value, str) or value not in INTERFACE_MATCHING:
+        raise ValueError(f"DGTD interface_matching must be one of {INTERFACE_MATCHING}")
 
 
 def _validate_lts_levels(value):

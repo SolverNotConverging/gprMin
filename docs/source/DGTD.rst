@@ -1166,7 +1166,7 @@ Add ``g.SubGridDGTD(...)`` to the main Yee scene. The host supplies the grid spa
      - Nonempty region name without path separators.
    * - ``interface_matching``
      - ``"none"``
-     - Keyword only. Choose ``"none"`` for the standard Whitney coupling or ``"three-row"`` for :ref:`experimental storage weights <dgtd-three-row>`.
+     - Keyword only. The default ``"none"`` uses standard Whitney coupling. See :ref:`experimental storage weights <dgtd-three-row>` for ``"spatial-only"`` and ``"three-row"``.
 
 The DGTD subgrid advances the boundary electric edges and their adjacent
 Yee magnetic samples on the DG clock. The tetrahedra support isotropic

@@ -550,7 +550,8 @@ def test_invalid_geometry_origin(origin):
 
 
 def _run_coupled(
-    tmp_path, drive, gpu=None, order=2, method="auto", precision="double", *, interface_matching="none"
+    tmp_path, drive, gpu=None, order=2, method="auto", precision="double", *,
+    interface_matching="none", host_courant=0.5
 ):
     geo = tmp_path / "dk.geo"
     geo.write_text(BOX.replace("36,36,36", "-6,-6,-6"))
@@ -559,7 +560,7 @@ def _run_coupled(
         g.Domain(p1=(0.09,) * 3),
         g.Discretisation(p1=(0.003,) * 3),
         g.TimeWindow(iterations=32),
-        g.TimeStepStabilityFactor(f=0.5),
+        g.TimeStepStabilityFactor(f=host_courant),
         g.PMLThickness(thickness=4),
         g.OMPThreads(2),
         g.Rx(p1=(0.057, 0.042, 0.042), outputs=["Ez"]),
@@ -635,7 +636,7 @@ def _run_coupled(
         assert group.attrs["yee_exchange"] == "dgtd_subgrid"
         assert group.attrs["yee_trace"] == "whitney"
         assert group.attrs["interface_matching"] == interface_matching
-        assert ("yee_storage" in group) == (interface_matching == "three-row")
+        assert ("yee_storage" in group) == (interface_matching != "none")
         assert group.attrs["interior_flux"] == "centered"
         assert group.attrs["magnetic_space"] == "nodal"
         assert group.attrs["time_integrator"] == ("verlet" if method == "auto" else method)
@@ -695,16 +696,15 @@ def test_coupled_api_cuda(tmp_path, drive, order, gpu_device, method):
 @pytest.mark.skipif(find_spec("gmsh") is None, reason="requires Gmsh")
 @pytest.mark.parametrize(
     "method,profile",
-    [("verlet", "none"), ("lts-verlet", "none"), ("verlet", "three-row")],
-    ids=("verlet", "lts-verlet", "three-row"),
+    [("verlet", "none"), ("lts-verlet", "none"), ("verlet", "three-row"), ("verlet", "spatial-only")],
+    ids=("verlet", "lts-verlet", "three-row", "spatial-only"),
 )
 @pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_single_precision_yee_exchange(tmp_path, request, method, profile, backend):
     """Exercise both directions across a single-precision Yee interface."""
     gpu = request.getfixturevalue("gpu_device") if backend == "cuda" else None
-    reference = _run_coupled(tmp_path, "network", method=method, interface_matching=profile)
-    mixed = _run_coupled(
-        tmp_path, "network", gpu=gpu, method=method, precision="single", interface_matching=profile
-    )
+    options = dict(method=method, interface_matching=profile, host_courant=1.0)
+    reference = _run_coupled(tmp_path, "network", **options)
+    mixed = _run_coupled(tmp_path, "network", gpu=gpu, precision="single", **options)
     for expected, actual in zip(reference, mixed):
         np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=np.max(abs(expected)) * 1e-5)

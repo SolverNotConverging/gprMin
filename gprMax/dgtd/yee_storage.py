@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .matching import EXCHANGE_SCALE, REFERENCE, clock_rows, exchange_weight
+from .matching import EXCHANGE_SCALE, REFERENCE, SPATIAL, clock_rows, exchange_weight
 
 
 def _curl_samples(ids, shape, offset):
@@ -29,7 +29,7 @@ class Storage:
     cells. At a box edge, two prisms contribute to the same unknown.
     """
 
-    def __init__(self, lo, hi, shape, magnetic, *, assembly="dual"):
+    def __init__(self, lo, hi, shape, magnetic, *, assembly="dual", rows=None):
         if assembly not in ("dual", "tensor", "interior"):
             raise ValueError("Unknown Yee storage assembly")
         self.assembly = assembly
@@ -77,7 +77,7 @@ class Storage:
         self._shares = np.concatenate(shares)
         self.fraction = np.ones(len(self.ids))
         np.minimum.at(self.fraction, self._index, np.concatenate(fractions))
-        self.set_rows(REFERENCE)
+        self.set_rows(REFERENCE if rows is None else rows)
 
     def set_rows(self, rows):
         """Use R and B as stiffnesses, with the geometric curl left intact."""
@@ -132,9 +132,11 @@ class YeeStorage:
 
     def __init__(self, link, grid, speed, *, assembly="dual"):
         self.speed_over_dx = speed / grid.dl[0]
-        self.rows = REFERENCE
-        self.e = Storage(link.lo, link.hi, grid.Ex.shape, False, assembly=assembly)
-        self.h = Storage(link.lo, link.hi, grid.Hx.shape, True, assembly=assembly)
+        self.spatial_only = link.profile == "spatial-only"
+        self.rows = SPATIAL if self.spatial_only else REFERENCE
+        args = (link.lo, link.hi, grid.Ex.shape)
+        self.e = Storage(*args, False, assembly=assembly, rows=self.rows)
+        self.h = Storage(*args, True, assembly=assembly, rows=self.rows)
         # Check both the modified sites and all fields read there. The last
         # forward curl, for example, reads unmodified E on the outer plane.
         # Clipped E edges already use the truncated exterior H contour. A full
@@ -153,6 +155,13 @@ class YeeStorage:
         The only clock-dependent coefficients are electric masses. Their
         inverses multiply whole rows of both the curl and the DG return.
         """
+        if self.spatial_only:
+            # Both sets of masses already entered the shared-edge Gram matrix.
+            # Apply exactly the same bound and exchange law as ordinary Whitney.
+            bound = float(sums.max())
+            self.n = step_count(np.sqrt(bound))
+            self.iterations = 0
+            return bound, exchange_weight(bound, host_dt), None
         index = self.e.indices(edge_ids)
         old = self.e.mass[index]
         numerator = old * sums

@@ -1319,10 +1319,13 @@ def _matched_box(monkeypatch, order=2, *, pad=4, cells=4):
 
 
 @pytest.mark.parametrize("order", (1, 2, 3, 4))
-def test_three_row_power_and_exchange(monkeypatch, order):
+@pytest.mark.parametrize("profile", ("three-row", "spatial-only"))
+def test_three_row_power_and_exchange(monkeypatch, order, profile):
     grid, op = _matched_box(monkeypatch, order)
-    link = YeeCoupling(op, grid, 1.0)
     dt = 1 / np.sqrt(3)
+    grid.dgtd.interface_matching = profile
+    grid.dt = dt
+    link = YeeCoupling(op, grid, 1.0)
     omega = link.prepare_exchange(op, dt, step_count=lambda _: 120)
     rng = np.random.default_rng(8921)
     edges = rng.normal(size=link.edge_ids.size)
@@ -1351,7 +1354,8 @@ def test_three_row_power_and_exchange(monkeypatch, order):
     returned = (boundary * mh) @ (link.faraday_shared @ edges)
     np.testing.assert_allclose(work, -returned, atol=2e-13)
     assert min(e.mass.min(), h.mass.min()) > 0
-    assert 0 <= link.filter_weight * omega**2 <= 1 / 16 + 1e-15
+    cap = 1 if profile == "spatial-only" else 1 / 16
+    assert 0 <= link.filter_weight * omega**2 <= cap + 1e-15
     if link.filter_weight:
         np.testing.assert_allclose(link.magnetic_lift @ edges, rate - previous, atol=2e-12)
         gram = -(link.curl @ link.faraday_shared + link.feedback @ link.magnetic_lift)

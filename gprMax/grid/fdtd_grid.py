@@ -1835,7 +1835,7 @@ class FDTDGrid:
 
         # The matched DGTD bulk curl uses its own uint32 lookup. Keep the
         # physical material IDs for sources, PML and output on both backends.
-        if getattr(getattr(self, "dgtd", None), "interface_matching", "none") == "three-row":
+        if getattr(getattr(self, "dgtd", None), "interface_matching", "none") != "none":
             fieldarrays += self.ID.nbytes
 
         # PML arrays

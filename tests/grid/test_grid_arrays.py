@@ -202,8 +202,9 @@ class TestMemoryEstimates:
         ordinary = grid.mem_est_basic()
         grid.dgtd = SimpleNamespace(interface_matching="none")
         assert grid.mem_est_basic() == ordinary
-        grid.dgtd.interface_matching = "three-row"
-        assert grid.mem_est_basic() == ordinary + grid.ID.nbytes
+        for profile in ("three-row", "spatial-only"):
+            grid.dgtd.interface_matching = profile
+            assert grid.mem_est_basic() == ordinary + grid.ID.nbytes
 
     def test_basic_matches_hand_arithmetic(self, make_grid):
         nx = ny = nz = 4

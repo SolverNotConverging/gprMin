@@ -3,8 +3,10 @@
 The [handover](../../../DGTD_HANDOVER.md) defines the experiment. The
 [validation report](../../../runs/dgtd_interface_validation/README.md)
 links the measured results. The code in this directory runs experiments.
-Only `SubGridDGTD(interface_matching="three-row")` enables the candidate in a
-normal scene. The default is `"none"`.
+The original joint candidate uses `SubGridDGTD(interface_matching="three-row")`.
+The [Stage B experiment](../../../runs/dgtd_spatial/README.md) uses
+`interface_matching="spatial-only"` at full Courant. The default is `"none"`.
+For the original validation's source hashes use revision `7a1de0ca`.
 
 ## Environment and controls
 

@@ -1,5 +1,9 @@
 # Server handover for three-row Yee–DGTD interface matching
 
+> **Stage B.** The [full-Courant spatial study](runs/dgtd_spatial/README.md)
+> uses fixed weights and the original exchange filter. The submitted
+> Stage A implementation remains the Whitney baseline.
+
 > **16 December 2026.** See the [server results and data](runs/dgtd_interface_validation/README.md)
 > and [unfinished checks](runs/dgtd_interface_validation/VALIDATION.md#stop-status)
 > before resuming the original plan below.

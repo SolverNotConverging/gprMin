@@ -226,7 +226,7 @@ class YeeCoupling:
             raise ValueError("An embedded DGTD subgrid needs six exterior sides tagged 'yee'")
         dl = np.asarray(grid.dl)
         self.profile = getattr(grid.dgtd, "interface_matching", "none")
-        self.halo = 3 if self.profile == "three-row" else 1
+        self.halo = 1 if self.profile == "none" else 3
         if self.halo == 3 and not np.allclose(dl, dl[0], atol=0, rtol=1e-12):
             raise ValueError("Three-row interface matching requires cubic Yee cells")
         local = op.vertices / dl
@@ -376,7 +376,8 @@ class YeeCoupling:
             bound, self.filter_weight, factors = self.storage.resolve(
                 self.edge_ids, sums, host_dt, step_count
             )
-            self._scale_electric(factors)
+            if factors is not None:
+                self._scale_electric(factors)
         self.magnetic_lift = lift if self.filter_weight else None
         return np.sqrt(bound)
 

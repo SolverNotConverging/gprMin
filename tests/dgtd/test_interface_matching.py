@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 import gprMax as g
-from gprMax.dgtd.matching import REFERENCE, WHITNEY, clock_rows
+from gprMax.dgtd.matching import REFERENCE, SPATIAL, WHITNEY, clock_rows, exchange_weight
 from testing.dgtd.interface_matching import modal, strip
 from testing.dgtd.interface_matching.sweep import cases
 from testing.dgtd.subgrid_stability.run_dgtd import run
@@ -30,7 +30,7 @@ def test_interface_profile_is_keyword_only(bad):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("matching", ["none", "three-row"])
+@pytest.mark.parametrize("matching", ["none", "three-row", "spatial-only"])
 @pytest.mark.parametrize("aligned", [False, True])
 def test_matching_and_triangulation_are_independent(matching, aligned):
     region = g.SubGridDGTD((0.01,) * 3, (0.02,) * 3, interface_matching=matching)
@@ -40,12 +40,45 @@ def test_matching_and_triangulation_are_independent(matching, aligned):
 
 
 @pytest.mark.unit
-def test_three_row_rejects_local_clock():
-    region = g.SubGridDGTD((0.01,) * 3, (0.02,) * 3, interface_matching="three-row")
+@pytest.mark.parametrize("profile", ["three-row", "spatial-only"])
+def test_three_row_rejects_local_clock(profile):
+    region = g.SubGridDGTD((0.01,) * 3, (0.02,) * 3, interface_matching=profile)
     region.add(g.DGTDMesh(max_frequency=3e9))
     region.add(g.DGTDSolver(time_integrator="lts-verlet"))
     with pytest.raises(ValueError, match="uniform Verlet"):
         region.make_spec()
+
+
+@pytest.mark.unit
+def test_spatial_only_full_courant_fit():
+    from testing.dgtd.interface_matching import spatial_fit as fit
+
+    frozen = json.loads((modal.REPO / "runs/dgtd_spatial/fit.json").read_text())
+    np.testing.assert_array_equal(SPATIAL, frozen["rows"])
+    np.testing.assert_allclose(fit.unpack(fit.pack(SPATIAL)), SPATIAL, atol=1e-15)
+    validation = fit.production_cases()
+    assert len(validation) == 230
+    assert all(float(row["host_courant_factor"]) == 1 for row in validation)
+    train = [row for row in validation if fit.training(row)]
+    assert len(train) == 28
+    assert [row["case_id"] for row in train] == frozen["training"]
+    assert SPATIAL.min() > 0 and fit.margins(SPATIAL).min() > 0
+    np.testing.assert_allclose(SPATIAL.sum(axis=0)[1:], WHITNEY.sum(axis=0)[1:])
+
+
+@pytest.mark.unit
+def test_spatial_reflection_and_transmission_on_frozen_maps():
+    from testing.dgtd.interface_matching import spatial_fit as fit
+
+    with (
+        np.load(fit.DATA / "planar_spectra.npz", allow_pickle=False) as maps,
+        np.load(modal.REPO / "runs/dgtd_spatial/projections.npz", allow_pickle=False) as fields,
+    ):
+        for i in (5, 148):
+            sample = fit.Sample(cases()[i - 1], maps, fields)
+            result = sample.evaluate(SPATIAL, check=True)
+            assert (result[0] < sample.ref[0]).all()
+            assert (result[1] > sample.ref[1]).all()
 
 
 @pytest.mark.unit
@@ -113,27 +146,56 @@ def test_strip_uniform_yee_floor(i):
     assert checks["fit_condition"] < 100
 
 
+@pytest.mark.unit
+def test_spatial_courant_warning(monkeypatch):
+    """Exercise the warning boundary without changing any simulation time step."""
+    from unittest.mock import Mock
+
+    from gprMax import model
+
+    warning = Mock()
+    monkeypatch.setattr(model.logger, "warning", warning)
+    for profile, factor in (("none", 0.5), ("three-row", 0.5), ("spatial-only", 1.0)):
+        model._warn_spatial_courant(profile, factor)
+    warning.assert_not_called()
+    model._warn_spatial_courant("spatial-only", 0.5)
+    warning.assert_called_once()
+    text = warning.call_args.args[0]
+    assert "half Courant" in text and "full Courant" in text
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(find_spec("gmsh") is None, reason="requires Gmsh")
-@pytest.mark.parametrize("factor", [0.5, 0.75, 0.9, 1.0])
-def test_matched_random_cavity_clock_and_energy(tmp_path, factor):
-    meta = run(tmp_path, 2, 48, 4, host_courant=factor, interface_matching="three-row", seed=2810)
+@pytest.mark.parametrize(
+    "profile,factor",
+    # The legacy clock rule changes C0 and C1 with T and h. Check its
+    # fixed point at the original clocks separately from the full-step fit.
+    [("spatial-only", 1.0), *(("three-row", f) for f in (0.5, 0.75, 0.9, 1.0))],
+)
+def test_matched_random_cavity_clock_and_energy(tmp_path, profile, factor):
+    meta = run(tmp_path, 2, 48, 4, host_courant=factor, interface_matching=profile, seed=2810)
     path = tmp_path / "dgtd_subgrid_p2.h5"
     with h5py.File(path) as h:
         dg = h["dgtd"]
-        assert dg.attrs["interface_matching"] == "three-row"
+        assert dg.attrs["interface_matching"] == profile
         assert dg.attrs["interface_assembly"] == "dual"
         n = 2 * dg.attrs["substeps_per_half_step"]
         t = dg.attrs["interface_host_step"]
         assert t == pytest.approx(factor / np.sqrt(3), rel=1e-11)
         assert dg.attrs["interface_fine_step"] == pytest.approx(t / n, rel=1e-14)
-        assert dg.attrs["interface_bound"] * dg.attrs["exchange_alpha"] <= 1 / 16 + 1e-14
-        np.testing.assert_allclose(
-            dg["yee_storage/rows"][:],
-            clock_rows(t, n, dg.attrs["exchange_alpha"]),
-            atol=6e-15,
-            rtol=0,
-        )
+        full = exchange_weight(dg.attrs["interface_bound"], t)
+        if profile == "spatial-only":
+            assert dg.attrs["interface_clock_iterations"] == 0
+            assert dg.attrs["exchange_alpha"] == pytest.approx(full, abs=1e-15, rel=1e-12)
+            np.testing.assert_array_equal(dg["yee_storage/rows"][:], SPATIAL)
+        else:
+            assert dg.attrs["exchange_alpha"] == pytest.approx(full / 16, abs=1e-15, rel=1e-12)
+            np.testing.assert_allclose(
+                dg["yee_storage/rows"][:],
+                clock_rows(t, n, dg.attrs["exchange_alpha"]),
+                atol=6e-15,
+                rtol=0,
+            )
         for key, count in (("E", 354), ("H", 288)):
             data = dg["yee_storage"]
             assert np.min(data[key + "_mass"][:]) > 0
@@ -399,12 +461,16 @@ def test_driven_nonvacuum_yee_host_uses_background_speed(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("profile", ["none", "three-row"])
+@pytest.mark.parametrize("profile", ["none", "three-row", "spatial-only"])
 @pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_homogeneous_host_and_subgrid_field_scaling(
     tmp_path, monkeypatch, request, profile, backend
 ):
-    """Keep wave speed times dt and Z H fixed when changing both materials."""
+    """Supplementary similarity check. The slower medium has sqrt(er*mr) = 9/8.
+
+    Its full step corresponds to 8/9 in vacuum. Only this rescaling keeps
+    c*dt/dx identical for the dimensionless field comparison.
+    """
     from testing.dgtd.interface_matching.runtime_probe import DX, mesh
 
     gpu = [request.getfixturevalue("gpu_device")] if backend == "cuda" else None
@@ -454,7 +520,7 @@ def test_homogeneous_host_and_subgrid_field_scaling(
                 attrs["exchange_filter_s2"] / delay**2,
                 attrs["dt"] / delay,
             ]
-            if profile == "three-row":
+            if profile != "none":
                 clock.extend(h["dgtd/yee_storage/rows"][:].ravel())
                 clock.append(attrs["exchange_alpha"])
             fields = np.array([[rx[k][:] for k in outputs] for rx in h["rxs"].values()])

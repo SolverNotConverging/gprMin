@@ -276,7 +276,16 @@ the fine clock require synchronized fluxes and are excluded from this
 diagnostic. Neither the exterior cancellation nor the energy invariant
 implies pointwise zero divergence in the DG elements.
 
-For this profile multiply the ramped, capped :math:`\alpha` above by :math:`1/16`
+The ``"spatial-only"`` profile uses fixed coefficients calibrated at full
+Courant for both incident polarizations. The fit preserves the sums
+of :math:`M_j`, :math:`R_j` and :math:`B_j` over the three rows and
+allows the sum of the electric weights :math:`C_j` to vary.
+The row sums defining the exchange bound include the revised electric
+and magnetic masses. Apply the original ramp and cap to this bound.
+The coefficients stay fixed throughout integration, with no iteration
+over the fine clock.
+
+For ``"three-row"`` multiply the ramped, capped :math:`\alpha` above by :math:`1/16`
 on both paths. Let :math:`s=c_\mathrm{background}/\Delta x`, :math:`T=s\Delta t`,
 :math:`n` be twice the fine count per host half step, :math:`h=T/n` and
 :math:`a=s^2\alpha` after scaling. The frozen planar fit uses

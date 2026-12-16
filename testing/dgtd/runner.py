@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 
 import gprMax as g
-from gprMax.dgtd import STANDALONE_INTEGRATORS, SUBGRID_INTEGRATORS
+from gprMax.dgtd import INTERFACE_MATCHING, STANDALONE_INTEGRATORS, SUBGRID_INTEGRATORS
 
 
 def case_parser(script, description):
@@ -26,7 +26,7 @@ def case_parser(script, description):
 def add_interface_matching(parser):
     parser.add_argument(
         "--interface-matching",
-        choices=("none", "three-row"),
+        choices=INTERFACE_MATCHING,
         default="none",
         help="Experimental Yee storage profile (uniform Verlet only)",
     )

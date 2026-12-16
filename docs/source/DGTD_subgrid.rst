@@ -53,7 +53,6 @@ coordinates are global metres.
    scene = g.Scene()
    scene.add(g.Domain(p1=(0.090,) * 3))
    scene.add(g.Discretisation(p1=(0.003,) * 3))
-   scene.add(g.TimeStepStabilityFactor(f=0.5))
    scene.add(g.TimeWindow(iterations=200))
    scene.add(g.PMLThickness(thickness=5))
    scene.add(g.OMPThreads(n=4))
@@ -217,7 +216,8 @@ The lossless background requirement applies to the Yee material there.
 Time steps and field order
 ==========================
 
-The example sets the host Courant factor to 0.5. The DG solver has its
+The native sphere example uses the default full host Courant step.
+The DG solver has its
 own stability estimate, scaled by ``DGTDSolver(courant=...)`` (default
 0.75). It takes an integer number of fine substeps in each Yee half
 step. Smaller tetrahedra, a higher polynomial order, port backing or
@@ -279,7 +279,9 @@ increases the filter strength in both directions of the exchange.
 The ``exchange_filter_s2`` attribute on ``/dgtd`` records the
 coefficient in seconds squared. Zero indicates
 that the filter is inactive. See :doc:`DGTD_subgrid_theory` for the
-criterion. Check temporal convergence by reducing the host Courant factor.
+criterion. Validate at the production step. When investigating a suspected
+time alias, a supplementary time-step comparison can distinguish a folded
+frequency from a physical resonance by changing the sampling frequency.
 
 .. _dgtd-three-row:
 
@@ -293,14 +295,22 @@ the keyword on the region when creating it.
 .. code-block:: python
 
    region = g.SubGridDGTD(
-       p1=(0.036,) * 3, p2=(0.048,) * 3, interface_matching="three-row"
+       p1=(0.036,) * 3, p2=(0.048,) * 3, interface_matching="spatial-only"
    )
    region.add(g.DGTDMesh(max_frequency=8e9, match_yee=False))
    region.add(g.DGTDSolver(field_order=2, time_integrator="verlet"))
 
-The profile changes the electric and magnetic storage weights of Yee
+Both experimental profiles change the electric and magnetic storage weights of Yee
 samples adjoining all six faces. The Whitney trace stays in place.
 ``DGTDMesh(match_yee=...)`` independently controls triangulation.
+
+* ``"spatial-only"`` uses fixed weights fitted at full Courant.
+  It applies the original exchange filter with the bound
+  recomputed using the new masses.
+* ``"three-row"`` uses the earlier joint fit. It changes two electric
+  weights with the fine clock and reduces the filter coefficient by
+  a factor of 16. This can increase excitation of localized fast modes.
+
 Use cubic host cells, uniform Verlet and a nondispersive Yee host.
 Leave at least three homogeneous, lossless, isotropic exterior cells
 between every box face and the boundary or PML. Keep Yee sources, ports,
@@ -311,12 +321,16 @@ the outermost curls. It keeps an additional copy of the Yee material
 index array for bulk updates. The physical material assignments and
 field units in the output are unchanged.
 
-This profile is experimental. Its weights were designed for a planar
-interface in vacuum at full host Courant. A shorter host step can increase
-reflection for some directions. Compare with the default on an identical
+Both fits target a planar interface in vacuum. A shorter local step
+can increase reflection for some directions. This can occur even with
+a full global time step if the medium surrounding the box slows the wave.
+If you set ``TimeStepStabilityFactor(f=0.5)`` or a smaller factor with
+``"spatial-only"``, the solver issues a warning and continues with the
+requested step. Prefer full Courant when the model permits it.
+Compare with the default on an identical
 mesh and time step before drawing conclusions about a finite scatterer.
 Check the acquisition length and DG time step separately. In a P2 PEC
-sphere test, a persistent field near 4 GHz reversed the apparent
+sphere test with ``"three-row"``, a persistent field near 4 GHz reversed the apparent
 improvement when the record doubled from 1.6 to 3.2 ns.
 
 Inside the three rows, a magnetic flux diagnostic must distinguish

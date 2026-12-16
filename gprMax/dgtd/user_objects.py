@@ -520,8 +520,9 @@ class SubGridDGTD(_Region):
     Boundary electric edges and adjacent exterior magnetic samples share the
     fine clock. The adjacent layer of Yee cells needs a homogeneous,
     lossless, isotropic, nondispersive medium. The experimental
-    interface_matching="three-row" profile requires three such exterior
-    layers, cubic host cells and uniform Verlet. It is independent of the
+    "spatial-only" and "three-row" profiles require three such exterior
+    layers, cubic host cells and uniform Verlet. "spatial-only" retains
+    the original exchange law. Both profiles are independent of the
     mesh triangulation selected by DGTDMesh(match_yee=...).
     """
 

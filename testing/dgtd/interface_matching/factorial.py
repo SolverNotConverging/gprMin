@@ -1,7 +1,8 @@
 """Separate storage, exchange and edge assembly on frozen finite sphere meshes.
 
 All alterations to the solver are scoped to one experimental subprocess.
-The public API continues to offer only the Whitney and resolved dual profiles.
+The historical "spatial" control uses the earlier frozen joint weights.
+The public "spatial-only" profile has a separate full-Courant calibration.
 """
 
 import argparse
