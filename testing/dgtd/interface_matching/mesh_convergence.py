@@ -42,7 +42,7 @@ def initial(scale):
     return field
 
 
-def reference(scale, steps, dt, *, continuum=False):
+def reference(scale, steps, dt, *, continuum=False, er=1):
     """Exact discrete sine sum or a converged continuum series at the same physical points."""
     size = 2048 if continuum else SIDE * scale
     index = np.arange(1, size)
@@ -58,10 +58,10 @@ def reference(scale, steps, dt, *, continuum=False):
             return (integral(k + a) + integral(k - a)) / 2
 
         coeff = (3 * term(0) - 4 * term(np.pi / 5) + term(2 * np.pi / 5)) / (4 * SIDE)
-        phase = c * dt * np.hypot(k, ky) / DX
+        phase = c / np.sqrt(er) * dt * np.hypot(k, ky) / DX
     else:
         coeff = 2 / size * (np.sin(np.pi / size * np.outer(index, index)) @ pulse(index / scale))
-        s = c * dt * scale / DX
+        s = c / np.sqrt(er) * dt * scale / DX
         phase = 2 * np.arcsin(s * np.hypot(np.sin(k / (2 * scale)), np.sin(ky / (2 * scale))))
     modes = np.sin(np.outer(k, PROBES[:, 0])) * np.sin(ky * PROBES[:, 1])
     return np.cos(np.outer(steps, phase)) @ (coeff[:, None] * modes)
@@ -74,7 +74,7 @@ def volume_mesh(scale):
     return data
 
 
-def simulate(folder, scale, method, duration):
+def simulate(folder, scale, method, duration, *, er=1):
     dx = DX / scale
     steps = duration * scale
     scene = g.Scene()
@@ -88,9 +88,14 @@ def simulate(folder, scale, method, duration):
         g.Rx(id="check", p1=(21 * DX, 14 * DX, 14 * DX), outputs=("Ez",)),
     ):
         scene.add(obj)
+    data = volume_mesh(scale)
+    if er != 1:
+        scene.add(g.Material(id="exterior", er=er, mr=1, se=0, sm=0))
+        scene.add(g.Box(p1=(0.0,) * 3, p2=(SIDE * DX,) * 3, material_id="exterior"))
+        data["tet_names"] = np.array(["exterior"])
     if method != "yee":
         region = g.SubGridDGTD((13 * DX,) * 3, (15 * DX,) * 3, interface_matching=method)
-        region.add(g.DGTDMesh("coarser", max_frequency=c / (10 * DX)))
+        region.add(g.DGTDMesh("coarser", max_frequency=c / (10 * DX * np.sqrt(er))))
         region.add(g.DGTDSolver(field_order=2, time_integrator="verlet"))
         scene.add(region)
     folder.mkdir(exist_ok=False)
@@ -111,6 +116,22 @@ def simulate(folder, scale, method, duration):
         grid.Hy[:-1, :, :-1] = -half * np.diff(e, axis=0)[:, :, None]
         if dg:
             observer = SubgridEnergy(grid, dx)
+            if er != 1 and scale == 1:
+                from .bounds import slow_curl
+                from scipy.sparse.linalg import eigsh
+
+                curl = slow_curl(grid, grid.dgtd_geometry)
+                gram = curl.T @ curl
+                eig, v = eigsh(
+                    gram,
+                    k=1,
+                    which="LA",
+                    tol=1e-10,
+                    v0=np.random.default_rng(1).normal(size=gram.shape[0]),
+                )
+                info.update(slow_squared=eig[0], slow_error=np.linalg.norm(gram @ v - eig * v))
+                if eig[0] >= 4:
+                    raise ArithmeticError("Unstable assembled stencil")
             link = observer.link
             factor, groups = flux_closure.geometry(link, observer.fractions[1])
             active = np.logical_or.reduce(list(groups.values()))
@@ -150,8 +171,9 @@ def simulate(folder, scale, method, duration):
 
         return original(solver, observe())
 
-    with patch.object(Solver, "_solve", measured), patch(
-        "gprMax.dgtd.runtime.read_mesh", return_value=volume_mesh(scale)
+    with (
+        patch.object(Solver, "_solve", measured),
+        patch("gprMax.dgtd.runtime.read_mesh", return_value=data),
     ):
         g.run(
             scenes=[scene],
@@ -165,8 +187,8 @@ def simulate(folder, scale, method, duration):
             assert output["dgtd"].attrs["mesh_sha256"] == info["mesh"]
     ticks = np.arange(2 * scale, steps + 1, 2 * scale)
     actual = np.array(traces)
-    uniform = reference(scale, ticks, info["dt"])
-    exact = reference(scale, ticks, info["dt"], continuum=True)
+    uniform = reference(scale, ticks, info["dt"], er=er)
+    exact = reference(scale, ticks, info["dt"], continuum=True, er=er)
     if actual.shape != uniform.shape or not np.isfinite(actual).all():
         raise ArithmeticError("Incomplete probe history")
     if method == "yee":

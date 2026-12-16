@@ -144,6 +144,7 @@ class SubgridEnergy:
         # exactly once, using its synchronised value in place of a host sample.
         electric, magnetic = _exterior_fractions(grid.Ex.shape, link)
         electric, magnetic = np.array(electric), np.array(magnetic)
+        self.er = next(m.er for m in grid.materials if m.numID == link.background_id)
         self.magnetic_volume = None
         self.fast, self.outer, self.dual = link.faraday_shared, link.faraday_exterior, link.curl
         if link.storage is not None:
@@ -151,10 +152,13 @@ class SubgridEnergy:
             for mass, storage in ((electric, link.storage.e), (magnetic, link.storage.h)):
                 np.testing.assert_array_equal(mass.ravel()[storage.ids], storage.fraction)
                 mass.ravel()[storage.ids] = storage.mass
+            electric *= self.er
             self.fast, self.outer, self.dual = _boundary_curls(
                 grid.Ex.shape, link, electric, magnetic, self.magnetic_volume, dx
             )
             self.magnetic_volume.ravel()[link.h_ids] = 0
+        else:
+            electric *= self.er
         self.h_weights = 0.5 * dx**3 * config.m0 * magnetic.ravel()[link.h_ids]
         magnetic.ravel()[link.h_ids] = 0
         self.fractions = electric, magnetic
@@ -214,7 +218,7 @@ def _random_state(grid, runtime, monitor, seed):
     """Populate independent lossless degrees of freedom without a source."""
     rng = np.random.default_rng(seed)
     op = monitor.op
-    impedance = np.sqrt(config.m0 / config.e0)
+    impedance = np.sqrt(config.m0 / (config.e0 * monitor.er))
 
     def put(dst, values):
         if hasattr(dst, "gpudata"):
@@ -256,6 +260,7 @@ def run(
     box_cells=2,
     match_yee=False,
     seed=None,
+    exterior_er=1,
 ):
     """Run the DGTD subgrid case, or the Yee-only vacuum reference when order is None."""
     if steps < 1 or interval < 1:
@@ -282,11 +287,17 @@ def run(
     scene.add(g.OMPThreads(n=1))
     scene.add(g.PMLThickness(thickness=0))
     scene.add(g.TimeWindow(iterations=steps))
+    if exterior_er != 1:
+        if loaded or pec or order is None:
+            raise ValueError("Expected homogeneous DG cavity")
+        scene.add(g.Material(id="exterior", er=exterior_er, mr=1, se=0, sm=0))
+        scene.add(g.Box(p1=(0.0,) * 3, p2=(20 * dx,) * 3, material_id="exterior"))
     frequency = 4e9 if loaded or pec else 8e9
     if frequency_ghz is not None:
         if not np.isfinite(frequency_ghz) or frequency_ghz <= 0:
             raise ValueError("Source frequency must be finite and positive")
         frequency = frequency_ghz * 1e9
+    frequency /= np.sqrt(exterior_er)
     scene.add(g.Waveform(id="pulse", wave_type="ricker", amp=1, freq=frequency))
     stop = 3.2 / frequency
     if seed is None:
@@ -326,7 +337,11 @@ def run(
         else:
             region.add(
                 g.DGTDMesh(
-                    "coarser", max_frequency=8e9, min_size=dx, max_size=2 * dx, match_yee=match_yee
+                    "coarser",
+                    max_frequency=8e9 / np.sqrt(exterior_er),
+                    min_size=dx,
+                    max_size=2 * dx,
+                    match_yee=match_yee,
                 )
             )
         region.add(
@@ -349,6 +364,7 @@ def run(
         dielectric_inclusion=loaded,
         graded=graded,
         pec_inclusion=pec,
+        exterior_er=exterior_er,
         source_frequency_hz=frequency,
         interface_matching=interface_matching,
         box_cells=box_cells,
@@ -444,7 +460,7 @@ def run(
                                 if gpu is None
                                 else getattr(grid, name + "_dev").get()
                             )
-                            factor = config.e0 if name[0] == "E" else config.m0
+                            factor = exterior_er * config.e0 if name[0] == "E" else config.m0
                             fields.append(field)
                             yee += 0.5 * dx**3 * factor * np.sum(field**2)
                         if dg is None:

@@ -1,0 +1,26 @@
+{
+  "cases": 117,
+  "rows": 468,
+  "max_abs": {
+    "er": 0.0,
+    "host_cpw": 0.0,
+    "theta_deg": 0.0,
+    "phi_deg": 0.0,
+    "dg_order": 0.0,
+    "fine_cubes_per_host": 0.0,
+    "global_factor": 0.0,
+    "local_factor": 0.0,
+    "n": 0.0,
+    "T": 5.551115123125783e-17,
+    "alpha": 4.597017211338539e-17,
+    "bound": 1.4210854715202004e-13,
+    "reflection_dB": 7.71714070424423e-09,
+    "gain_dB": 8.495927517060409e-09,
+    "P_main": 7.799760837201575e-12,
+    "gain_pp": 4.698461064656101e-11,
+    "P_other": 3.853308731122107e-15,
+    "balance": 1.6653345369377348e-15,
+    "strip_error": 2.760938696437517e-14
+  },
+  "plan_sha256": "aa14240ffa3f9d04b95f800be7f0f9d3fee97e95412eb4a159704da9323781fc"
+}

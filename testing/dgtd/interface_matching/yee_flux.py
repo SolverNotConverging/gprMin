@@ -70,7 +70,7 @@ def sample(fields, mass, masks, initial):
             )
 
 
-def run(folder, name, method, steps, interval, gpu):
+def run(folder, name, method, steps, interval, gpu, *, er=1):
     output = folder / f"{name}-{method}"
     params = dict(
         graded=name == "graded",
@@ -110,7 +110,8 @@ def run(folder, name, method, steps, interval, gpu):
             gpu,
             host_courant=1.0,
             probes=True,
-            interface_matching=method,
+            interface_matching="auto" if er != 1 and method == "spatial-only" else method,
+            exterior_er=er,
             **params,
         )
     result = inspect(output, steps, interval, method)

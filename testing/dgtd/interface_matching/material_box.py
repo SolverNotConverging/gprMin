@@ -37,7 +37,7 @@ RX = MID + np.array(
 )
 
 
-def read(path, er, method):
+def read(path, er, method, order=3, rows=SPATIAL, cubes=4):
     freq = c / (DX * CPW * np.sqrt(er))
     with h5py.File(path) as h:
         dt = float(h.attrs["dt"])
@@ -47,16 +47,20 @@ def read(path, er, method):
             raise ValueError("Record length or probe count changed")
         traces = []
         for i, pos in enumerate(RX):
-            rx = h[f"rxs/rx{i+1}"]
+            rx = h[f"rxs/rx{i + 1}"]
             np.testing.assert_allclose(rx.attrs["Position"], pos * DX, rtol=0, atol=1e-13)
             traces.append([rx[k][:] for k in ("Ex", "Ey", "Ez")])
         info = dict(dt=dt, steps=steps, local_courant=c * dt / (DX * np.sqrt(er)))
         if method != "yee":
             a = h["dgtd"].attrs
-            if a["interface_matching"] != method or a["order"] != 3 or a["tetrahedra"] != 384:
+            if (
+                a["interface_matching"] != method
+                or a["order"] != order
+                or a["tetrahedra"] != 6 * cubes**3
+            ):
                 raise ValueError("Unexpected DG discretization")
             if method == "spatial-only":
-                np.testing.assert_array_equal(h["dgtd/yee_storage/rows"][:], SPATIAL)
+                np.testing.assert_array_equal(h["dgtd/yee_storage/rows"][:], rows)
                 np.testing.assert_allclose(
                     a["interface_host_step"], info["local_courant"], rtol=1e-10
                 )
@@ -74,7 +78,7 @@ def read(path, er, method):
     return info, dt * (basis @ x.reshape(-1, steps).T)
 
 
-def run(folder, er, direction, method):
+def run(folder, er, direction, method, *, size=2, order=3, rows=SPATIAL, gpu=None, cubes=4):
     folder.mkdir()
     vec, psi = ANGLES[direction]
     name = f"medium{er}"
@@ -98,7 +102,7 @@ def run(folder, er, direction, method):
     ):
         scene.add(obj)
     params = dict(p1=point(MID - 9), p2=point(MID + 9), psi=psi, waveform_id="pulse")
-    if direction == "axis90":
+    if direction.startswith("axis"):
         # The axial auxiliary line samples materials directly from the host.
         scene.add(g.DiscretePlaneWaveAxial(axis="x", **params))
     else:
@@ -106,22 +110,28 @@ def run(folder, er, direction, method):
     for i, pos in enumerate(RX):
         scene.add(g.Rx(id=f"r{i}", p1=tuple(DX * pos), outputs=("Ex", "Ey", "Ez")))
     if method != "yee":
-        box = g.SubGridDGTD(point(MID - 1), point(MID + 1), interface_matching=method)
+        box = g.SubGridDGTD(
+            point(MID - size // 2), point(MID + size // 2), interface_matching=method
+        )
         box.add(g.DGTDMesh("coarser", max_frequency=f0))
-        box.add(g.DGTDSolver(field_order=3, time_integrator="verlet"))
+        box.add(g.DGTDSolver(field_order=order, time_integrator="verlet"))
         scene.add(box)
-    data = runtime_probe.mesh(4, 1)
-    data["vertices"] = (MID - 1) * DX + 2 * (data["vertices"] - 3 * DX)
+    data = runtime_probe.mesh(cubes, 1)
+    data["vertices"] = (MID - size // 2) * DX + size * (data["vertices"] - 3 * DX)
     data["tet_names"] = np.array([name])
     with patch("gprMax.dgtd.runtime.read_mesh", return_value=data):
         g.run(
             scenes=[scene],
             outputfile=folder / "run",
             cpu_precision="double",
+            gpu_precision="double",
+            gpu=None if gpu is None else [gpu],
             hide_progress_bars=True,
         )
     path = folder / "run.h5"
-    info, phasors = read(path, er, method)
+    info, phasors = read(
+        path, er, "spatial-only" if method == "auto" else method, order, rows, cubes
+    )
     info.update(sha256=sweep.digest(path), er=er, direction=direction, method=method)
     return info, phasors
 

@@ -60,7 +60,7 @@ def center(fields, factor, half_step, ids, synchronized):
     return h
 
 
-def run(folder, name, method, steps, interval, gpu):
+def run(folder, name, method, steps, interval, gpu, *, er=1):
     times = iter(np.unique(np.r_[1, np.arange(interval, steps + 1, interval), steps]))
     frames = []
 
@@ -97,7 +97,7 @@ def run(folder, name, method, steps, interval, gpu):
 
     # Keep the earlier six-slow-face diagnostic for an independent check in the same run.
     with patch.object(run_dgtd, "SubgridEnergy", FullFlux):
-        info = yee_flux.run(folder, name, method, steps, interval, gpu)
+        info = yee_flux.run(folder, name, method, steps, interval, gpu, er=er)
     if next(times, None) is not None or not frames:
         raise ValueError("Incomplete data")
     target = folder / f"{name}-{method}" / "mixed_flux.csv"
@@ -252,7 +252,9 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--interval", type=int, default=50)
     parser.add_argument("--cases", nargs="+", choices=list(CONFIG), default=list(CONFIG))
-    parser.add_argument("--profiles", nargs="+", choices=MATCHING_PROFILES, default=["none", "three-row"])
+    parser.add_argument(
+        "--profiles", nargs="+", choices=MATCHING_PROFILES, default=["none", "three-row"]
+    )
     parser.add_argument("--report", type=Path)
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()

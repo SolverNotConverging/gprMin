@@ -61,6 +61,7 @@ testing/other_codes/cst/under_test/
 
 # Local outputs from the DGTD validation scripts
 /runs/dgtd-server-*/
+/runs/dgtd-stage-d-*/
 /runs/coaxial_monopole/
 /runs/horn/
 /runs/microstrip_patch/
