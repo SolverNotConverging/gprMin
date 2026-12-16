@@ -466,7 +466,7 @@ def test_driven_nonvacuum_yee_host_uses_background_speed(tmp_path):
 def test_homogeneous_host_and_subgrid_field_scaling(
     tmp_path, monkeypatch, request, profile, backend
 ):
-    """Supplementary similarity check. The slower medium has sqrt(er*mr) = 9/8.
+    """Check similarity for general profiles and the vacuum limit of the spatial fit.
 
     Its full step corresponds to 8/9 in vacuum. Only this rescaling keeps
     c*dt/dx identical for the dimensionless field comparison.
@@ -483,7 +483,7 @@ def test_homogeneous_host_and_subgrid_field_scaling(
         for item in (
             g.Domain(p1=(14 * DX,) * 3),
             g.Discretisation(p1=(DX,) * 3),
-            g.TimeStepStabilityFactor(f=8 * delay / 9),
+            g.TimeStepStabilityFactor(f=1 if profile == "spatial-only" else 8 * delay / 9),
             g.OMPThreads(n=1),
             g.PMLThickness(thickness=0),
             g.TimeWindow(iterations=128),
@@ -528,7 +528,15 @@ def test_homogeneous_host_and_subgrid_field_scaling(
             return clock, fields
 
     reference, fields = simulate("uniform", 1, 1)
-    assert reference[2] > 0  # Both profiles exercise the filtered exchange.
+    assert reference[2] > 0
+    assert np.isfinite(fields).all() and np.linalg.norm(fields) > 0
+    if profile == "spatial-only":
+        # A custom material with vacuum properties is valid. Resolve the
+        # material before deciding whether to accept the requested profile.
+        for name, er, mr in (("dielectric", 4, 1), ("magnetic", 1, 4)):
+            with pytest.raises(ValueError, match="spatial-only matching requires vacuum"):
+                simulate(name, er, mr)
+        return
     for name, er, mr in (("dielectric", 81 / 64, 1), ("magnetic", 9 / 8, 9 / 8)):
         clock, scaled = simulate(name, er, mr)
         np.testing.assert_allclose(clock, reference, rtol=5e-12, atol=0)
@@ -860,7 +868,7 @@ def test_split_impulse_restarts_check_norms_and_reject_gaps(tmp_path):
 
 
 @pytest.mark.integration
-def test_sparse_pulse_curl_open_ends_and_both_signs(tmp_path, monkeypatch):
+def test_sparse_pulse_curl_open_ends_and_both_signs(tmp_path_factory, monkeypatch):
     import sys
 
     pytest.importorskip("Cython", minversion="3")
@@ -868,7 +876,8 @@ def test_sparse_pulse_curl_open_ends_and_both_signs(tmp_path, monkeypatch):
 
     # Limit the Cython import hook and build directory to this check.
     monkeypatch.setattr(sys, "meta_path", sys.meta_path.copy())
-    monkeypatch.setenv("DGTD_CYTHON_CACHE", str(tmp_path))
+    # MSVC repeats the cache directory in its generated C and object paths.
+    monkeypatch.setenv("DGTD_CYTHON_CACHE", str(tmp_path_factory.mktemp("dg")))
     curl = load_operator()
     rng = np.random.default_rng(1871)
 

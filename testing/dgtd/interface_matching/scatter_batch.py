@@ -16,11 +16,18 @@ from .scattering import Case, VECTORS, GRADED
 from .sweep import REPO, digest, write_json
 
 GROUPS = ("stock", "sphere", "empty", "meshes", "pilot", "record", "pml", "quadrature")
-EXTRAS = ("long-record", "stock-record", "refine-sphere", "stock-tail", "coarse-tail")
+EXTRAS = ("long-record", "stock-record", "refine-sphere", "stock-tail", "coarse-tail", "clearance")
 
 
 def plan(group):
-    if group in ("stock-tail", "coarse-tail"):
+    if group == "clearance":
+        # A 16 mm sphere on the 5 mm host. Hold the exterior, pulse and probes fixed.
+        # Include the two illuminations that regressed at the original 9 mm gap.
+        for half in (4, 5, 6):
+            for direction, psi in (("axial", 90), ("face", 90), ("body", 0)):
+                for target in ("pec", "ghost"):
+                    yield Case(target=target, direction=direction, psi=psi, half=half)
+    elif group in ("stock-tail", "coarse-tail"):
         # Resolve the change in sign on doubling the original stock record.
         # The final window on both grids is 51.2 ns.
         stock = group == "stock-tail"
@@ -85,7 +92,7 @@ def label(case):
     )
 
 
-def jobs_for(groups, root, gpu, bank=None):
+def jobs_for(groups, root, gpu, bank=None, *, matching="three-row"):
     jobs = {}
     for group in groups:
         for case in plan(group):
@@ -94,7 +101,7 @@ def jobs_for(groups, root, gpu, bank=None):
             if case.target != "pec":
                 ref = replace(case, half=8 if case.stock else 5, shift=0, mesh="standard")
                 controls.append((ref, "yee"))
-            for spec, method in controls + [(case, "none"), (case, "three-row")]:
+            for spec, method in controls + [(case, "none"), (case, matching)]:
                 key = label(spec) + "-" + method
                 # Each illumination sees the same base volume, including translations.
                 mesh = f"{spec.band}-{spec.target}-{spec.mesh}-h{spec.half}"
@@ -154,10 +161,11 @@ def main():
     parser.add_argument("--gpu", type=int)
     parser.add_argument("--groups", nargs="+", choices=GROUPS + EXTRAS, default=list(GROUPS))
     parser.add_argument("--mesh-bank", type=Path, help="Require the exact meshes of another batch")
+    parser.add_argument("--matching", choices=("three-row", "spatial-only"), default="three-row")
     args = parser.parse_args()
     root = args.output.resolve()
     bank = args.mesh_bank.resolve() if args.mesh_bank else None
-    return run(root, jobs_for(args.groups, root, args.gpu, bank))
+    return run(root, jobs_for(args.groups, root, args.gpu, bank, matching=args.matching))
 
 
 def run(root, jobs, extra_sources=()):
@@ -168,6 +176,7 @@ def run(root, jobs, extra_sources=()):
         Path(__file__),
         *extra_sources,
         Path(__file__).with_name("scattering.py"),
+        Path(__file__).with_name("process_usage.py"),
         GRADED,
         REPO / "testing/validation/mie_pec.py",
         REPO / "testing/dgtd/pec_sphere/sampling.py",
@@ -205,7 +214,7 @@ def run(root, jobs, extra_sources=()):
                     if task.wait():
                         raise RuntimeError(f"{key} failed, see {log.name}")
             ref = None
-            if job["method"] == "three-row":
+            if job["method"] in ("three-row", "spatial-only"):
                 ref = manifest["completed"][label(Case(**job["case"])) + "-none"]
             data = inspect(root / key, job, ref)
             manifest["completed"][key] = data

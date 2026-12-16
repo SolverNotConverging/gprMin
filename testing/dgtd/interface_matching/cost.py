@@ -6,7 +6,6 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
-import resource
 import subprocess
 import sys
 from time import perf_counter
@@ -18,6 +17,7 @@ import numpy as np
 import gprMax as g
 from gprMax.solvers import Solver
 from testing.dgtd.subgrid_stability.run_dgtd import _random_state
+from .process_usage import peak_rss_kib
 from .sweep import REPO, digest, write_json
 
 
@@ -52,18 +52,31 @@ def scene_for(t):
 
 
 def device_mib(child=None):
-    """Read the resident memory of the measured process, in MiB."""
+    """Read process memory in MiB, or None on drivers that withhold it."""
     query = ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]
     result = subprocess.check_output(query, text=True)
     values = [
-        float(mem)
+        mem.strip()
         for line in result.splitlines()
         for pid, mem in [line.split(",")]
         if int(pid) == (os.getpid() if child is None else child)
     ]
-    if not values and child is None:
-        raise ValueError("No process memory reading on the CUDA device")
-    return sum(values)
+    if not values or any("N/A" in value or "Not Supported" in value for value in values):
+        return None
+    return sum(map(float, values))
+
+
+def cpu_affinity(cpu=None):
+    if hasattr(os, "sched_getaffinity"):
+        if cpu is not None:
+            os.sched_setaffinity(0, {cpu})
+        return sorted(os.sched_getaffinity(0))
+    import psutil
+
+    proc = psutil.Process()
+    if cpu is not None:
+        proc.cpu_affinity([cpu])
+    return sorted(proc.cpu_affinity())
 
 
 def sample_peak(process):
@@ -71,7 +84,9 @@ def sample_peak(process):
     start = perf_counter()
     samples = []
     while process.poll() is None:
-        samples.append((perf_counter() - start, device_mib(process.pid)))
+        mib = device_mib(process.pid)
+        if mib is not None:
+            samples.append((perf_counter() - start, mib))
         try:
             process.wait(timeout=0.05)
         except subprocess.TimeoutExpired:
@@ -89,7 +104,7 @@ def measure(t, folder, mesh_path):
         backend="CPU" if t.gpu is None else "CUDA",
         cuda_compile_or_cache_s=0.0,
         frozen=mesh_path.exists(),
-        cpus=sorted(os.sched_getaffinity(0)),
+        cpus=cpu_affinity(),
     )
     if t.gpu is not None:
         import pycuda.compiler
@@ -157,9 +172,8 @@ def measure(t, folder, mesh_path):
             data["step_ms"] = 1e3 * data["loop_s"] / t.steps
             if t.gpu is not None:
                 data["device_after_mib"] = device_mib()
-                data["device_resident_mib"] = max(
-                    data["device_after_mib"], data["device_before_mib"]
-                )
+                readings = data["device_after_mib"], data["device_before_mib"]
+                data["device_resident_mib"] = None if None in readings else max(readings)
 
         original(solver, sample())
         state = runtime.state.get() if t.gpu is not None else runtime.state
@@ -181,7 +195,7 @@ def measure(t, folder, mesh_path):
         end = perf_counter()
     data["post_s"] = end - data.pop("done")
     data["wall_s"] = end - start
-    data["peak_rss_mib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    data["peak_rss_mib"] = peak_rss_kib() / 1024
     write_json(folder / "timing.json", data)
 
 
@@ -194,7 +208,7 @@ def repeat(args):
         if args.mesh_bank:
             mesh.write_bytes((args.mesh_bank / mesh.name).read_bytes())
         for trial in range(args.repeats + 1):
-            profiles = ["none", "three-row"]
+            profiles = ["none", args.matching]
             if trial % 2:
                 profiles.reverse()
             for method in profiles:
@@ -227,6 +241,17 @@ def repeat(args):
         status="running",
         device=os.getenv("CUDA_VISIBLE_DEVICES"),
         source=digest(Path(__file__)),
+        revision=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, cwd=REPO).strip(),
+        sources={
+            path.relative_to(REPO).as_posix(): digest(path)
+            for path in (
+                Path(__file__),
+                Path(__file__).with_name("process_usage.py"),
+                REPO / "gprMax/dgtd/matching.py",
+                REPO / "gprMax/dgtd/coupling.py",
+                REPO / "gprMax/dgtd/yee_storage.py",
+            )
+        },
         pid=os.getpid(),
         completed={},
         failed={},
@@ -283,7 +308,8 @@ def main():
         "--cpu", type=int, help="Optional logical CPU affinity for each local child"
     )
     parser.add_argument("--boxes", nargs="+", type=int, choices=(2, 4), default=[2, 4])
-    parser.add_argument("--method", choices=("none", "three-row"))
+    parser.add_argument("--method", choices=("none", "three-row", "spatial-only"))
+    parser.add_argument("--matching", choices=("three-row", "spatial-only"), default="three-row")
     parser.add_argument("--mesh", type=Path)
     parser.add_argument("--mesh-bank", type=Path, help="Reuse the meshes of a prior timing batch")
     parser.add_argument(
@@ -298,7 +324,7 @@ def main():
         parser.error("Steps, warmup and repeats must be positive")
     if args.method:
         if args.cpu is not None:
-            os.sched_setaffinity(0, {args.cpu})
+            cpu_affinity(args.cpu)
         measure(
             Timing(args.warmup, args.steps, args.boxes[0], args.method, args.gpu),
             args.output,

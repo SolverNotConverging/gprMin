@@ -110,6 +110,12 @@ class YeeCoupling:
             raise ValueError(
                 "The DGTD subgrid boundary requires a lossless isotropic nondispersive Yee background"
             )
+        if self.profile == "spatial-only" and (medium.er != 1 or medium.mr != 1):
+            raise ValueError(
+                "DGTD spatial-only matching requires vacuum properties (er = mr = 1) "
+                "in the three exterior Yee layers. Use interface_matching='none' "
+                "for a dielectric or magnetic background."
+            )
         return medium
 
     def check_ownership(self, grid):

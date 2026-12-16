@@ -1,0 +1,265 @@
+{
+  "branch": "codex/dgtd-interface-matching",
+  "head": "678cfea0c80a807a56a8f4068253ae137961fcd4",
+  "time_utc": "2026-12-16T10:35:59.375747+00:00",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.15",
+  "versions": {
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "h5py": "3.16.0",
+    "gmsh": "4.15.2",
+    "matplotlib": "3.11.1",
+    "pandas": "3.0.5",
+    "pycuda": "2025.1.2"
+  },
+  "batches": {
+    "long_stage_b": {
+      "jobs": 2,
+      "manifest": "runs/dgtd_stage_c_20261216/long_stage_b/manifest.json",
+      "sha256": "00920a451b7c074081ca2e123dc6d547beaa59fd4418e27a2ae393cbc2e508c1",
+      "args": [
+        "--gpu",
+        "0",
+        "--cases",
+        "vacuum",
+        "loaded",
+        "--profiles",
+        "spatial-only",
+        "--steps",
+        "500000",
+        "--interval",
+        "250"
+      ],
+      "phase": "before_material_check"
+    },
+    "long_whitney": {
+      "jobs": 2,
+      "manifest": "runs/dgtd_stage_c_20261216/long_whitney/manifest.json",
+      "sha256": "a8d7949d89c99b343e238be01534b958fc0b1a36796a46e129de04f291da8f68",
+      "args": [
+        "--gpu",
+        "0",
+        "--cases",
+        "vacuum",
+        "loaded",
+        "--profiles",
+        "none",
+        "--steps",
+        "500000",
+        "--interval",
+        "250"
+      ],
+      "phase": "before_material_check"
+    },
+    "materials": {
+      "jobs": 117,
+      "manifest": "runs/dgtd_stage_c_20261216/materials/manifest.json",
+      "sha256": "81d9dbbf5cf0a2537668f8bb38152531d1ba9f427451e8f4936f40d083e78bb6",
+      "args": [
+        "--workers",
+        "3"
+      ],
+      "phase": "before_material_check"
+    },
+    "boxes_full": {
+      "jobs": 36,
+      "manifest": "runs/dgtd_stage_c_20261216/boxes_full/manifest.json",
+      "sha256": "4a9463f643d64883498c8edf0161845bb68a0dce74bf74f28e3dac2f25ee16c1",
+      "args": [
+        "--er",
+        "4",
+        "9",
+        "1",
+        "--directions",
+        "axis90",
+        "body0",
+        "body90",
+        "face90"
+      ],
+      "phase": "before_material_check"
+    },
+    "refined": {
+      "jobs": 15,
+      "manifest": "runs/dgtd_stage_c_20261216/refined/manifest.json",
+      "sha256": "8decea169b6f924846812c9462868564ea0b4edc7561ed9100ded9bfe7bdbb19",
+      "args": [
+        "--groups",
+        "refine-sphere",
+        "--mesh-bank",
+        "runs/dgtd_interface_validation/meshes",
+        "--matching",
+        "spatial-only"
+      ],
+      "phase": "before_material_check"
+    },
+    "divergence": {
+      "jobs": 12,
+      "manifest": "runs/dgtd_stage_c_20261216/divergence/manifest.json",
+      "sha256": "f7591131707f970b073379828f9aed3804652f1e9e06465cb3dd1ac2418e783e",
+      "args": [
+        "--levels",
+        "1",
+        "2",
+        "3",
+        "4",
+        "--duration",
+        "200"
+      ],
+      "phase": "before_material_check"
+    },
+    "clearance": {
+      "jobs": 39,
+      "manifest": "runs/dgtd_stage_c_20261216/clearance/manifest.json",
+      "sha256": "3ca2a0a9eb28d24dbf4c08608830ccc0950747c21b066adabffa0cbd5ac001f4",
+      "args": [
+        "--groups",
+        "clearance",
+        "--matching",
+        "spatial-only"
+      ],
+      "phase": "before_material_check"
+    },
+    "guard_loaded": {
+      "jobs": 1,
+      "manifest": "runs/dgtd_stage_c_20261216/guard_loaded/manifest.json",
+      "sha256": "9af8ec0d10f5f2a418d3baa6949b7115b36848dc0e06939d02ed80496214c267",
+      "args": [
+        "--cases",
+        "loaded",
+        "--profiles",
+        "spatial-only",
+        "--steps",
+        "1600",
+        "--interval",
+        "20"
+      ],
+      "phase": "after_material_check"
+    },
+    "cost_gpu": {
+      "jobs": 24,
+      "manifest": "runs/dgtd_stage_c_20261216/cost_gpu/manifest.json",
+      "sha256": "7eadde2badeb5ffada27202230e813d266bf54ecd3b852f4b3b351469110a4fc",
+      "args": [
+        "--steps",
+        "500",
+        "--warmup",
+        "50",
+        "--gpu",
+        "0",
+        "--boxes",
+        "2",
+        "4",
+        "--repeats",
+        "5",
+        "--matching",
+        "spatial-only",
+        "--mesh-bank",
+        "runs/dgtd_interface_validation/meshes"
+      ],
+      "phase": "after_material_check"
+    },
+    "cost_cpu": {
+      "jobs": 24,
+      "manifest": "runs/dgtd_stage_c_20261216/cost_cpu/manifest.json",
+      "sha256": "fc3238556981a01be60532049d78cfb8a6f320de2509660da2302de55f24f1cd",
+      "args": [
+        "--steps",
+        "200",
+        "--warmup",
+        "30",
+        "--cpu",
+        "4",
+        "--boxes",
+        "2",
+        "4",
+        "--repeats",
+        "5",
+        "--matching",
+        "spatial-only",
+        "--mesh-bank",
+        "runs/dgtd_interface_validation/meshes"
+      ],
+      "phase": "after_material_check"
+    }
+  },
+  "scripts": {
+    "gprMax/dgtd/coupling.py": "0208d7d950d4a398cd84699b09418ec6674316869c0a7ccf1486cd80bdd0422a",
+    "gprMax/dgtd/matching.py": "e9eb07adc5e37020c7b8363cbe1f2fecf21bf960a05763a2e07f6ea8d949ea8a",
+    "gprMax/dgtd/yee_storage.py": "a3eedce45766350b9bad5a9b470fc3adeba7592a16c2e75b7fe72795e9fc1c52",
+    "gprMax/dgtd/user_objects.py": "89249c982f11e5ac74b181c5da04460418312a742d318d1cf9bc5308c40a79ed",
+    "tests/dgtd/test_stage_c.py": "5114d11fb4f29da14629027c1707791a33b86e561855ca41aacecd81b51f504c",
+    "tests/dgtd/test_interface_matching.py": "023151d07f13a64ccc923e5095147a79c33d18e2aa87405ce457e969701c846c",
+    "testing/dgtd/interface_matching/archive.py": "ffbd9181dacc08457c26167f381794e7b10650261516fae9ec07d17228e1b011",
+    "testing/dgtd/interface_matching/cost.py": "9c7451edda99df457dc666fe24b35f5a49513f1d0e16d55cf85af00ac6be2cff",
+    "testing/dgtd/interface_matching/finite_report.py": "3c0a4c25c4ff653d7aa62fccb602c44a23a3a18b9cc4979d706556db17e5b068",
+    "testing/dgtd/interface_matching/material_box.py": "c408c560552ddd47c38f54ecc4816bff6cfc025992ab5c4ba74f5e2ed07e5b52",
+    "testing/dgtd/interface_matching/material_sweep.py": "0bf0155d29a9e415c27343fae2629d0a4d5d32ff7502d58f4132a8f74d314554",
+    "testing/dgtd/interface_matching/mesh_convergence.py": "541f6ffce4f57f083cfb894721d0e75f1347f6aba65a070c5df0024c11857890",
+    "testing/dgtd/interface_matching/process_usage.py": "6010ae5f2a7261bee1c75b366330734594f42b36f3bdfdd11bdec5461b00f023",
+    "testing/dgtd/interface_matching/scatter_batch.py": "af6dde32ee92951c517e47cf0c63fde6fa9f55616577008bd18e25785f7ecc0e",
+    "testing/dgtd/interface_matching/scattering.py": "46cb01d7e57bda09b7b532ea4d6d5b7a68198ae05147271298975a0eb3704b39",
+    "testing/dgtd/interface_matching/stage_c_report.py": "c339d72afca276be981ab25a8d7d6f6816fcadde55f2ed83fab526be44cbe4c6"
+  },
+  "outputs": {
+    "cavities.csv": "e19a51f9652411df3a7a9636d5161ff7c553ed266d7670debb5dc2390f5519a6",
+    "cavities.pdf": "647be27d10836ac648dbd6a5a4d85805d9fb3e9c68da646522edcc4e952541ba",
+    "cavities.png": "0c3ce2a831fa1fd88445e3284a4ba3cc752451667c3d2a128f0a5b7db183cb27",
+    "clearance.csv": "6621e22d5f3c9ef2f9a57113a726e3386d8504b61224efee6b40980a6acde59e",
+    "clearance.pdf": "39e080983d690372d66aeecbb96632d6e4eb310309dc8590c15c359eb5673b0f",
+    "clearance.png": "0b3229370442a541873f424fe37b0fd6829eaee6cfa257e0a7ce0cae4627da66",
+    "loaded_replay.json": "4d42e989b1b6827a7373691d3016bf8fe159b762fec55fecd9da5f062978191e",
+    "material_boxes.csv": "caff27c00826ccc3faa369884d4ab7f1778d41b2519cef4cccbcb9f2afa0f98f",
+    "material_summary.csv": "f721f3ffa0af14d7cc248e577332104e5890947fb45a19028363991fb7ffd675",
+    "materials.csv": "cd1bccdcc614a9f5ab20abef1d38cbe3cc0f25ce443d83db7d893be844d9a992",
+    "normal_flux.csv": "c39fb2202187a052fbf237e85660b206a264dc640184e09c82d6ff251c42cecf",
+    "README.md": "c5ef4af7d27fa75ea5758a390b6917b123d54a3970e42e7b03f86afa401f0a08",
+    "refined.csv": "9c5004f972fc4b01c93e4a995272fd20330cb82172c8fbeea3c131dbac2acf5c",
+    "refinement.csv": "7e85b9c4fa54d80e824c5280d502450b04460bae9bd57f98d9b81aecaa8df9e8",
+    "refinement.pdf": "b7151a3f21e00da1de3541da289b5bb1872ca11123f530dfcfd9b02481ec729f",
+    "refinement.png": "227de8815c27edc52be80e06dbc3ef887bd613f0f831273ad55be51603965dac",
+    "reflection_10cpw.pdf": "fbf68bb2d8bb791ced1c8e89476708cba83187ff1d28ad64d8f5973080551842",
+    "reflection_10cpw.png": "07fa36845ef645501f33021df6845f7e89a3962a0cc169b72ee0b3f9daf95c86",
+    "timing.csv": "a92f897ad8b0edfe7412c9be36addcf23eac9b43356348defdc6c355de6cde67",
+    "vacuum.pdf": "1aac04e555e3e1337c138e3ae65b79cd76d385b82d09ddac6ef153bc34678026",
+    "vacuum.png": "2310d2a88aa82c339edbf6dd5eaea8d3c2472ff57f095d81211ea9f07d1dc588",
+    "vacuum_stage_b.csv": "50c06057a5ac59747aa67fec446292c4c04c95f748e912eb52f5ba375133abe0"
+  },
+  "tests": {
+    "log": "runs/dgtd_stage_c_20261216/final_tests.log",
+    "sha256": "168c084b1847a4a287b10d34505bd4589ba2f9d0581363fee7278e514fc0be18",
+    "outcome": "119 passed in 40.67s"
+  },
+  "baseline": {
+    "file": "runs/dgtd_spatial/planar.csv.gz",
+    "sha256": "837d0921c7149cbfead7939914fb2be7afd4cfaad5262ee0abc4f22bdd8a43a1"
+  },
+  "frozen_sources": {
+    "testing/dgtd/interface_matching/material_sweep.py": "186f1be2739e248c6d508b53db4133c39c2558e7fa486931db511a06667b2ac1",
+    "runs/dgtd_interface_matching/planned_planar_cases.csv": "5275703653d0dce2656ff5bf9da50c1fa94521d27e34d1409c7b75cec84fd553",
+    "gprMax/dgtd/matching.py": "e9eb07adc5e37020c7b8363cbe1f2fecf21bf960a05763a2e07f6ea8d949ea8a",
+    "testing/dgtd/interface_matching/modal.py": "57827f723761c74ce825911a5bfdb3a420165f34c34720860d3f6d2112c6e2bb",
+    "testing/dgtd/interface_matching/transmission.py": "77239c1557c7a2de5435e404db8ff5bc0e612a8c95eb438bd7a54fdefdf7af6b",
+    "testing/dgtd/interface_matching/strip.py": "4db9781f6fe37c8dcda3abc3e3d1c2c34aacbe7cb7033eabfebc185526825ed0",
+    "testing/dgtd/interface_matching/sweep.py": "c33371ef6312b2f761020292fff59421241075aa9e03fbc84560c5974733eee9",
+    "runs/dgtd_interface_matching/oblique.py": "43c228ce26e83e7b9b61ae1b539e99dd2b21c302bddf6561b88de675aa895087",
+    "testing/dgtd/interface_matching/mesh_convergence.py": "38ccbd3d975ed71f73d6c5d1b8e45e658aede702127f928c6f582a60f22ccad1",
+    "testing/dgtd/interface_matching/flux_closure.py": "0f13bb628cf4c98f6b82e9c825d877d558432952b281821088b4855a5f4b2240",
+    "testing/dgtd/interface_matching/yee_flux.py": "e2d8b41bb5fd99360da314a667063ff93748c18cfe7cf6533791710d2f4b3a67",
+    "testing/dgtd/interface_matching/runtime_probe.py": "482c62edc2593580e86adab92e9b505870235bcaea750ce5be846252aa7c9eec",
+    "gprMax/dgtd/yee_storage.py": "a3eedce45766350b9bad5a9b470fc3adeba7592a16c2e75b7fe72795e9fc1c52",
+    "testing/dgtd/interface_matching/scatter_batch.py": "af6dde32ee92951c517e47cf0c63fde6fa9f55616577008bd18e25785f7ecc0e",
+    "testing/dgtd/interface_matching/scattering.py": "46cb01d7e57bda09b7b532ea4d6d5b7a68198ae05147271298975a0eb3704b39",
+    "testing/dgtd/interface_matching/process_usage.py": "6010ae5f2a7261bee1c75b366330734594f42b36f3bdfdd11bdec5461b00f023",
+    "testing/dgtd/subgrid_stability/graded.geo": "0023d81132938358392db190cd37c750b33c1136cbe25dbe03d6fdf81a3d989a",
+    "testing/validation/mie_pec.py": "e28a018227d6b290ce54ab35b92f7c74415dc043d572bed8edf9b182a2d62b7a",
+    "testing/dgtd/pec_sphere/sampling.py": "b3fdd90b6df4f6d961030c1fd9f0592366cf5b91377fa33103d52a379d9679dc",
+    "gprMax/dgtd/coupling.py": "f8ac6ff152c60f9d646485814bd66c5f4fcff82ca61e9c6d7a239a4c4d6a5206",
+    "gprMax/dgtd/runtime.py": "dc657c5b4996c53874078b2ee10fa70bc0da113d16c9923f76846e94dae242a3",
+    "gprMax/updates/updates.py": "24526fcd205411edc2ba79dbf77d48758ce9f8adeb27e08c36247eb30dd915a9",
+    "gprMax/updates/cpu_updates.py": "3888f9440d47c4e94609a169de87e1d278afe1087b9144b06c541a2a17037a94",
+    "gprMax/updates/cuda_updates.py": "3aa934a5b65944a3d931790a679be8a47983038ac27e5167cbe980f665475810",
+    "testing/dgtd/subgrid_stability/run_dgtd.py": "19a5b89f3e48230e002307be196efb58948f0eeca7c5a558c7648d4a09359328",
+    "testing/dgtd/interface_matching/material_box.py": "a9f90521f861321fec9a40127e7121e4d048065bae3056b136045291abaa56f2"
+  }
+}

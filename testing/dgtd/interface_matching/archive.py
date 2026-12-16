@@ -218,7 +218,7 @@ def check_records(root, index):
     """Cross-check the new index against hashes recorded at measurement time."""
 
     def verify(path, expected):
-        name = str(path.relative_to(root))
+        name = path.relative_to(root).as_posix()
         if name not in index or index[name] != expected:
             raise ValueError(f"Raw file differs from batch manifest {name}")
 
@@ -293,7 +293,7 @@ def raw_index(root, dest):
         if (root / name).is_file():
             files.add(root / name)
     index = {
-        str(path.relative_to(root)): digest(path)
+        path.relative_to(root).as_posix(): digest(path)
         for path in sorted(files)
         if path.is_file() and "__pycache__" not in path.parts
     }
@@ -342,7 +342,7 @@ def source_files():
         "tests/dgtd/test_interface_matching.py",
         "testing/dgtd/interface_matching/README.md",
         "testing/dgtd/interface_matching/_chain.pyx",
-        *[str(f.relative_to(REPO)) for f in Path(__file__).parent.glob("*.py")],
+        *[f.relative_to(REPO).as_posix() for f in Path(__file__).parent.glob("*.py")],
     ]
     return sorted(set(paths))
 
@@ -393,7 +393,7 @@ def main():
                 tar.add(REPO / name, arcname=name)
         raw_index(root, dest)
         files = {
-            str(path.relative_to(dest)): digest(path)
+            path.relative_to(dest).as_posix(): digest(path)
             for path in sorted(dest.rglob("*"))
             if path.is_file() and path.name != "checksums.json"
         }

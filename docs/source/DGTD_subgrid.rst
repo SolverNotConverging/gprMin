@@ -304,9 +304,12 @@ Both experimental profiles change the electric and magnetic storage weights of Y
 samples adjoining all six faces. The Whitney trace stays in place.
 ``DGTDMesh(match_yee=...)`` independently controls triangulation.
 
-* ``"spatial-only"`` uses fixed weights fitted at full Courant.
-  It applies the original exchange filter with the bound
-  recomputed using the new masses.
+* ``"spatial-only"`` uses fixed weights fitted in vacuum at full Courant.
+  The three exterior Yee layers must have :math:`\epsilon_r=\mu_r=1`.
+  A material with these properties can have any name. A dielectric
+  target may sit inside the DG box. Use ``interface_matching="none"``
+  when the exterior layers contain a dielectric or magnetic medium.
+  The original exchange filter uses the bound recomputed from the new masses.
 * ``"three-row"`` uses the earlier joint fit. It changes two electric
   weights with the fine clock and reduces the filter coefficient by
   a factor of 16. This can increase excitation of localized fast modes.
@@ -321,12 +324,14 @@ the outermost curls. It keeps an additional copy of the Yee material
 index array for bulk updates. The physical material assignments and
 field units in the output are unchanged.
 
-Both fits target a planar interface in vacuum. A shorter local step
-can increase reflection for some directions. This can occur even with
-a full global time step if the medium surrounding the box slows the wave.
+For the vacuum fit, use the full Yee time step when the model permits it.
+The wave travels :math:`1/\sqrt{3}` cells per step in vacuum. At the
+same global step in a nonmagnetic dielectric, it travels
+:math:`1/\sqrt{3\epsilon_r}` cells. The vacuum weights can increase
+oblique reflection at these smaller local steps.
 If you set ``TimeStepStabilityFactor(f=0.5)`` or a smaller factor with
 ``"spatial-only"``, the solver issues a warning and continues with the
-requested step. Prefer full Courant when the model permits it.
+requested step.
 Compare with the default on an identical
 mesh and time step before drawing conclusions about a finite scatterer.
 Check the acquisition length and DG time step separately. In a P2 PEC

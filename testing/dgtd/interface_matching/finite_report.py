@@ -61,7 +61,7 @@ def load(folder):
     for key, info in records.items():
         case, method = Case(**info["case"]), info["method"]
         path = folder / key
-        ref = records[label(case) + "-none"] if method == "three-row" else None
+        ref = records[label(case) + "-none"] if method in ("three-row", "spatial-only") else None
         if inspect(path, manifest["jobs"][key], ref) != info:
             raise ValueError(f"Record mismatch in {path}")
         verify_mesh(path, case, info)

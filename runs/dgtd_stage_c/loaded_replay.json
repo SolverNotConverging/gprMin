@@ -1,0 +1,7 @@
+{
+  "mesh": "75e3ae6326c1da1681e619cb382ef4e4a46ab8238ed0dba9041db6ce45165106",
+  "n": 28,
+  "steps": 1600,
+  "drift": 3.3306690738754696e-16,
+  "relative_probe_error": 5.942298267015334e-15
+}

@@ -521,8 +521,10 @@ class SubGridDGTD(_Region):
     fine clock. The adjacent layer of Yee cells needs a homogeneous,
     lossless, isotropic, nondispersive medium. The experimental
     "spatial-only" and "three-row" profiles require three such exterior
-    layers, cubic host cells and uniform Verlet. "spatial-only" retains
-    the original exchange law. Both profiles are independent of the
+    layers, cubic host cells and uniform Verlet. "spatial-only" requires
+    vacuum properties (er = mr = 1) in the exterior layers and retains
+    the original exchange law. A dielectric target can be enclosed
+    inside the DG box. Both profiles are independent of the
     mesh triangulation selected by DGTDMesh(match_yee=...).
     """
 

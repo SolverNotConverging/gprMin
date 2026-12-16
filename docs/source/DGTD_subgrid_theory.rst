@@ -271,19 +271,41 @@ In a source-free Yee cell with all six magnetic faces on the host
 clock, the oriented sum of the six full electric circulations cancels.
 Thus the forward difference of :math:`\mu m_H H` has zero change on
 this clock. The same argument does not generally hold for
-:math:`\mu H` when the six directional weights differ. Cells touching
-the fine clock require synchronized fluxes and are excluded from this
-diagnostic. Neither the exterior cancellation nor the energy invariant
-implies pointwise zero divergence in the DG elements.
+:math:`\mu H` when the six directional weights differ. In cells touching
+the fine clock, synchronize all six magnetic samples before measuring
+the flux and divide the mass by the exterior fraction of each sample.
+Neither the exterior cancellation nor the energy invariant implies
+pointwise zero divergence in the DG elements.
 
-The ``"spatial-only"`` profile uses fixed coefficients calibrated at full
-Courant for both incident polarizations. The fit preserves the sums
+The ``"spatial-only"`` profile uses fixed coefficients calibrated for both
+incident polarizations at full Courant in vacuum. For a cubic host, the
+dimensionless step in a lossless homogeneous background is
+:math:`T=c_0\Delta t/(\Delta x\sqrt{\epsilon_r\mu_r})`.
+The calibration uses :math:`T=1/\sqrt{3}`. A dielectric host changes
+:math:`T` even at the same global step. The current weights are restricted
+to exterior Yee layers with :math:`\epsilon_r=\mu_r=1`.
+The fit preserves the sums
 of :math:`M_j`, :math:`R_j` and :math:`B_j` over the three rows and
 allows the sum of the electric weights :math:`C_j` to vary.
 The row sums defining the exchange bound include the revised electric
 and magnetic masses. Apply the original ramp and cap to this bound.
 The coefficients stay fixed throughout integration, with no iteration
 over the fine clock.
+
+For a constant weighted normal flux density
+:math:`\mu (m_{H_n}/f_j)H_{n,j}=\mu H_*` in the middle of a flat face,
+the ordinary field samples obey
+
+.. math::
+
+   \frac{(H_{n,0},H_{n,1},H_{n,2},H_{n,3})}{H_*}
+       = (2R_0,R_1,R_2,1) \simeq (0.7724,1.1963,0.9175,1).
+
+The fourth sample is in the unmodified host. The half-weighted first
+sample and the next two samples have the same sum as in vacuum with
+Whitney coupling. Their individual differences persist under refinement
+because the coefficients are fixed. Place field probes outside the
+three rows when comparing with an unmodified Yee solution.
 
 For ``"three-row"`` multiply the ramped, capped :math:`\alpha` above by :math:`1/16`
 on both paths. Let :math:`s=c_\mathrm{background}/\Delta x`, :math:`T=s\Delta t`,

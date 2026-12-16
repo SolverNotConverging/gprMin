@@ -5,7 +5,6 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from itertools import combinations
 from pathlib import Path
-import resource
 from time import perf_counter
 from unittest.mock import patch
 
@@ -19,6 +18,7 @@ from gprMax.dgtd.plane_wave import wave_axes
 from gprMax.solvers import Solver
 from testing.dgtd.pec_sphere.sampling import ANGLE, FREQ, RADIUS
 from testing.validation.mie_pec import pec_sphere_bistatic_rcs
+from .process_usage import peak_rss_kib
 from .sweep import REPO, digest, write_json
 
 VECTORS = dict(axial=(1, 0, 0), face=(1, 1, 0), body=(1, 1, 1))
@@ -361,7 +361,7 @@ def measure(case, method, root, mesh_path, gpu, *, dg_courant=None):
             **({} if gpu is None else dict(gpu=[gpu])),
         )
         info["wall_s"] = perf_counter() - start
-    info["peak_rss_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    info["peak_rss_kib"] = peak_rss_kib()
     np.save(root / "incident.npy", incident[0])
     data = read_result(case, prefix.with_suffix(".h5"), directions, incident[0], method)
     data.update(weights=weights, axes=np.stack(axes))
