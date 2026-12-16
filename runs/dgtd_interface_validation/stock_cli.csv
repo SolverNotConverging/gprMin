@@ -1,0 +1,5 @@
+run,mesh,n,relative_L2,band_rms
+stock-pec-standard-axial-p90-h8-x0-t1-b6-q12-none,063ee67c139105312e14fd732c853b9e04f65756119cb7c2634d9737789aae64,18,0.0,0.03667428669798655
+stock-ghost-standard-axial-p90-h8-x0-t1-b6-q12-none,5ffa05b2f67f53c2a14ed467bf641fd78c6e963d57a1113ad92afccee39a3e87,14,0.0,
+stock-pec-standard-axial-p90-h8-x0-t1-b6-q12-three-row,063ee67c139105312e14fd732c853b9e04f65756119cb7c2634d9737789aae64,18,0.0,0.03205734558795246
+stock-ghost-standard-axial-p90-h8-x0-t1-b6-q12-three-row,5ffa05b2f67f53c2a14ed467bf641fd78c6e963d57a1113ad92afccee39a3e87,14,0.0,

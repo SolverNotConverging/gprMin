@@ -8,6 +8,8 @@ from scipy.sparse import coo_matrix, diags
 from scipy.spatial import cKDTree
 
 from gprMax import config
+from .matching import exchange_weight
+from .yee_storage import YeeStorage
 
 
 def _clip(poly, axis, bound, sign):
@@ -111,18 +113,22 @@ class YeeCoupling:
         return medium
 
     def check_ownership(self, grid):
-        """Check only the exterior cell shell and the Yee samples owned by DG."""
-        halo = 1
+        """Check the whole affected shell, including moving sources on reused grids."""
+        halo = self.halo
         # Interior Yee slots hold output samples. The actual material there
         # comes from the tetrahedra, including those that touch a shared face.
         shell = [slice(lo - halo, hi + halo) for lo, hi in zip(self.lo, self.hi)]
         for axis in range(3):
-            for side in (self.lo[axis] - halo, self.hi[axis]):
+            for side in (
+                slice(self.lo[axis] - halo, self.lo[axis]),
+                slice(self.hi[axis], self.hi[axis] + halo),
+            ):
                 face = shell.copy()
                 face[axis] = side
                 if np.any(grid.solid[tuple(face)] != self.background_id):
                     raise ValueError(
-                        "The DGTD subgrid requires a homogeneous outer layer of Yee cells"
+                        f"The DGTD subgrid requires a homogeneous outer layer of Yee cells "
+                        f"({halo} cells deep)"
                     )
         for ids, components in ((self.edge_ids, grid.ID[:3]), (self.h_ids, grid.ID[3:])):
             if np.any(components.ravel()[ids] != self.background_id):
@@ -130,6 +136,24 @@ class YeeCoupling:
                     "The shared electric edges and adjacent magnetic samples require "
                     "a homogeneous Yee medium"
                 )
+        if self.storage is not None:
+            if getattr(grid, "maxpoles", 0):
+                raise ValueError("Three-row matching requires a nondispersive Yee host")
+            for ids, components in (
+                (self.storage.required_e, grid.ID[:3]),
+                (self.storage.required_h, grid.ID[3:]),
+            ):
+                if np.any(components.ravel()[ids] != self.background_id):
+                    raise ValueError(
+                        "Three-row matching requires homogeneous staggered Yee samples"
+                    )
+            for frill in grid.magneticfrillsources:
+                for _, x, y, z, *_ in getattr(frill, "_drive_terms", ()):
+                    coord = np.array([x, y, z])
+                    if np.all(coord >= self.lo - halo) and np.all(coord <= self.hi + halo):
+                        raise ValueError(
+                            "A magnetic frill drive intersects the three-row Yee stencil"
+                        )
         for collection in (
             grid.voltagesources,
             grid.hertziandipoles,
@@ -153,8 +177,16 @@ class YeeCoupling:
                 raise ValueError(
                     "Place Yee modal apertures outside the DGTD subgrid and its exterior layer"
                 )
-        for wave in grid.discreteplanewaves:
-            start, stop = np.asarray(wave.corners).reshape(2, 3)
+        surfaces = [
+            ("total-field/scattered-field", np.asarray(wave.corners).reshape(2, 3))
+            for wave in grid.discreteplanewaves
+        ]
+        if self.storage is not None:
+            surfaces.extend(
+                ("NTFF", np.array([s.lower, s.upper]))
+                for s in getattr(grid, "ntff_surface_specs", {}).values()
+            )
+        for label, (start, stop) in surfaces:
             for axis in range(3):
                 transverse = [d for d in range(3) if d != axis]
                 overlaps = np.all(start[transverse] <= self.hi[transverse] + halo) and np.all(
@@ -165,16 +197,18 @@ class YeeCoupling:
                     for plane in (start[axis], stop[axis])
                 ):
                     raise ValueError(
-                        "A Yee total-field/scattered-field surface intersects the DGTD subgrid "
-                        "or its exterior layer"
+                        f"A Yee {label} surface intersects the DGTD subgrid or its exterior layer"
                     )
+        clearance = halo if self.storage is not None else 0
         for monitor in grid.sar_monitors:
             if np.any(
                 np.all(
-                    (monitor.sampling_cells >= self.lo) & (monitor.sampling_cells < self.hi), axis=1
+                    (monitor.sampling_cells >= self.lo - clearance)
+                    & (monitor.sampling_cells < self.hi + clearance),
+                    axis=1,
                 )
             ):
-                raise ValueError("Yee SAR material sampling overlaps DGTD volumes")
+                raise ValueError("Yee SAR material sampling overlaps DGTD volumes or matched cells")
         if grid.impedance_surfaces is not None:
             coords = grid.impedance_surfaces.edge_info[:, 1:4]
             if np.any(np.all((coords >= self.lo - halo) & (coords <= self.hi + halo), axis=1)):
@@ -191,6 +225,10 @@ class YeeCoupling:
         if not op.yee:
             raise ValueError("An embedded DGTD subgrid needs six exterior sides tagged 'yee'")
         dl = np.asarray(grid.dl)
+        self.profile = getattr(grid.dgtd, "interface_matching", "none")
+        self.halo = 3 if self.profile == "three-row" else 1
+        if self.halo == 3 and not np.allclose(dl, dl[0], atol=0, rtol=1e-12):
+            raise ValueError("Three-row interface matching requires cubic Yee cells")
         local = op.vertices / dl
         near_integer = np.abs(local - np.rint(local)) < 1e-8
         local[near_integer] = np.rint(local[near_integer])
@@ -201,12 +239,19 @@ class YeeCoupling:
         self.lo, self.hi = np.rint(bounds).astype(int)
         start = np.array([grid.pmls["thickness"][a + "0"] for a in "xyz"])
         stop = grid.size - [grid.pmls["thickness"][a + "max"] for a in "xyz"]
-        if np.any(self.lo <= start) or np.any(self.hi >= stop):
+        if np.any(self.lo - self.halo < start) or np.any(self.hi + self.halo > stop):
+            if self.halo == 3:
+                raise ValueError(
+                    "Three-row matching needs at least three exterior Yee cells "
+                    "between the DGTD box and every boundary or PML"
+                )
             raise ValueError(
                 "DGTD needs at least one Yee cell between its box and each main-grid boundary or PML"
             )
         background = self._background(grid)
         inv_eps = 1 / (eps0 * background.er)
+        self.speed = np.sqrt(inv_eps / (config.m0 * background.mr))
+        self.storage = YeeStorage(self, grid, self.speed) if self.halo == 3 else None
 
         edges, drive, feedback = {}, _Triplets(), _Triplets()
         coverage = {}
@@ -273,12 +318,24 @@ class YeeCoupling:
         self.h_ids = _field_indices(hkeys, grid.Hx.shape)
         self.check_ownership(grid)
         self._split_faraday(key_list, hkeys, grid, config.m0 * background.mr)
+        if self.storage is not None:
+            # Leave the Whitney trace and oriented incidence matrix intact.
+            # Premultiply BOTH dual maps by the revised inverse electric mass.
+            self._scale_electric(self.storage.e.rate_scale(self.edge_ids))
+            magnetic = diags(self.storage.h.rate_scale(self.h_ids))
+            self.faraday_shared = (magnetic @ self.faraday_shared).tocsr()
+            self.faraday_exterior = (magnetic @ self.faraday_exterior).tocsr()
         self.filter_weight = 0.0
         self.magnetic_lift = None
         self.sample_e = self._samples(op, grid, magnetic=False)
         self.sample_h = self._samples(op, grid, magnetic=True)
 
-    def prepare_exchange(self, op, host_dt):
+    def _scale_electric(self, factors):
+        inverse = diags(factors)
+        self.curl = (inverse @ self.curl).tocsr()
+        self.feedback = (inverse @ self.feedback).tocsr()
+
+    def prepare_exchange(self, op, host_dt, *, step_count=None):
         """Configure the slow exchange and return the shared-edge angular frequency bound."""
         # Assemble just the shared-edge contribution to the DG magnetic rate.
         # For a face normal along axis d, the lift acts on -n x E*, using
@@ -309,22 +366,18 @@ class YeeCoupling:
         # The edge mass belongs to the exterior medium, so large DG permittivity
         # can slow the volume waves without reducing these frequencies.
         gram = -(self.curl @ self.faraday_shared + self.feedback @ lift)
-        bound = float(abs(gram).sum(axis=1).max())
-        if not np.isfinite(bound) or bound <= 0:
-            raise ValueError("Invalid DGTD subgrid interface frequency bound")
-        self.filter_weight = 0.0
-        self.magnetic_lift = None
-        ratio = bound * host_dt**2 / np.pi**2
-        if ratio > 1:
-            # Ramp over the first 25% above the squared Nyquist frequency.
-            # Zero endpoint slopes avoid a jump in the response to small
-            # changes in the mesh or host time step.
-            u = min(1.0, 4 * (ratio - 1))
-            ramp = u * u * (3 - 2 * u)
-            # I - alpha B B* targets 2*pi/host_dt. Cap alpha so that
-            # every eigenvalue of the filter stays in [0, 1].
-            self.filter_weight = ramp * min((host_dt / (2 * np.pi)) ** 2, 1 / bound)
-            self.magnetic_lift = lift
+        sums = np.asarray(abs(gram).sum(axis=1)).ravel()
+        if self.storage is None:
+            bound = float(sums.max())
+            self.filter_weight = exchange_weight(bound, host_dt)
+        else:
+            if step_count is None:
+                raise ValueError("Three-row matching requires the actual fine step count")
+            bound, self.filter_weight, factors = self.storage.resolve(
+                self.edge_ids, sums, host_dt, step_count
+            )
+            self._scale_electric(factors)
+        self.magnetic_lift = lift if self.filter_weight else None
         return np.sqrt(bound)
 
     def _split_faraday(self, edges, hkeys, grid, permeability):

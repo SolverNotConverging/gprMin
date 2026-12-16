@@ -1,0 +1,23 @@
+{
+  "complex_R_error": 1.0079706219494947e-13,
+  "drive_error": 1.3038920714556317e-13,
+  "moved_probes": 6.951993273214999e-14,
+  "moved_boundary": 9.399105112776442e-15,
+  "period_extension_error": 6.661428497319261e-16,
+  "yee_floor": 2.0454433293410564e-14,
+  "fit_residual": 2.7207486358948094e-15,
+  "fit_condition": 38.06593622389962,
+  "balance_error": 1.911508392335448e-07,
+  "planned_directions": 248,
+  "stress_directions": 2,
+  "raw_rows": 4216,
+  "valid_rows": 4216,
+  "near_null": 0,
+  "double_cases": 250,
+  "double_error": 1.1135858343577902e-11,
+  "odd_harmonic": 4.8855784649080857e-14,
+  "double_drive_error": 5.039505317886101e-11,
+  "principal_load_error": 2.20166205925091e-11,
+  "propagating_overlap_min": 0.9999957386261316,
+  "zero_sector_closure_max": 9.83508405642302e-06
+}

@@ -24,6 +24,12 @@ Both DG meshes span the central two host cells in each direction. The DGTD subgr
 
 ## Reproduce the runs
 
+The archived runs use the Whitney default. For the experimental
+full-Courant pair, use `--host-courant 1.0 --integrator verlet` with
+`--interface-matching none` and `--interface-matching three-row` in
+separate output directories. The [interface study](../interface_matching/README.md)
+documents the storage-weighted energy, random start and mesh controls.
+
 Run the commands from the repository root. Omit `--gpu 0` to use Cython/OpenMP. Each simulation needs a fresh output path.
 
 ```console

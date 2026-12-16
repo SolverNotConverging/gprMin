@@ -1,0 +1,2 @@
+case_id,depth,reference_depth,steps,first_step_over_1e_12,max_impulse_change,max_R_change,max_total_dB_change,max_P0_change,max_P_other_change
+Y219,1024,3072,1536,613,3.8832872085807144e-05,7.379450258037546e-09,1.066320535869636e-05,7.606965057860293e-10,1.0169862022825493e-11

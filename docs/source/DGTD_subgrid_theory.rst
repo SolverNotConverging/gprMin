@@ -223,6 +223,79 @@ term in the discrete energy below. Pairing these operators preserves
 the work balance. The filter acts only on this slow exchange. The
 shared-edge step limit applies even when the filter is inactive.
 
+.. _dgtd-three-row-theory:
+
+Experimental exterior storage
+--------------------------------
+
+Use the Yee spacing as length unit and divide each mass by its homogeneous
+full-cell value. At a flat face with exterior :math:`x<0`, the three rows
+have indices :math:`j=0,1,2`. The electric tangential and magnetic normal
+samples lie at :math:`x=-j`. The other two components lie at :math:`x=-j-1/2`.
+Write :math:`f_0=1/2` and :math:`f_1=f_2=1`. In the face interior the mass
+weights are
+
+.. math::
+
+   m_{E_t}=C_j,\quad m_{H_t}=M_j,\quad
+   m_{H_n}=f_j^2/R_j,\quad m_{E_n}=1/B_j .
+
+The normal magnetic coupling has the factor :math:`f_j` on each of the two
+incidence maps. Eliminating that field gives stiffness :math:`f_j^2/m_{H_n}`.
+Eliminating the normal electric field gives :math:`1/m_{E_n}`. Consequently
+the baseline rows :math:`(f_j,1,f_j,1)` reproduce geometric clipping. With
+oriented Faraday incidence :math:`D` including these geometric factors, each
+Yee contribution uses
+
+.. math::
+
+   \mu\,m_H\,\dot H = D E,\qquad
+   \epsilon\,m_E\,\dot E = -D^T H + j_\Gamma .
+
+Here the incidence includes the spatial finite-difference scale and
+:math:`j_\Gamma` is the DG return per unit full-cell volume. Both terms in
+the electric equation use the same revised inverse mass. The normal
+magnetic and tangential magnetic rates use the same magnetic weights
+in both the shared and exterior parts of their stencils.
+
+For a sample shared by several face prisms, count its incident exterior
+cells. Each contributes one quarter of an electric dual volume or one
+half of a magnetic dual volume. Scale the share in each prism by the
+corresponding mass ratio to geometric clipping. Cells outside the box
+in two or more directions keep unit ratio. For example, a tangential
+edge at a box crease has two corrected quarters and one unmodified
+quarter, with total weight :math:`C_0+1/4`. Sum the contributions before
+applying the inverse. A single clock owns each independent sample.
+
+In a source-free Yee cell with all six magnetic faces on the host
+clock, the oriented sum of the six full electric circulations cancels.
+Thus the forward difference of :math:`\mu m_H H` has zero change on
+this clock. The same argument does not generally hold for
+:math:`\mu H` when the six directional weights differ. Cells touching
+the fine clock require synchronized fluxes and are excluded from this
+diagnostic. Neither the exterior cancellation nor the energy invariant
+implies pointwise zero divergence in the DG elements.
+
+For this profile multiply the ramped, capped :math:`\alpha` above by :math:`1/16`
+on both paths. Let :math:`s=c_\mathrm{background}/\Delta x`, :math:`T=s\Delta t`,
+:math:`n` be twice the fine count per host half step, :math:`h=T/n` and
+:math:`a=s^2\alpha` after scaling. The frozen planar fit uses
+:math:`T_*=1/\sqrt{3}`, :math:`n_*=120`. Update only the first two electric
+weights according to
+
+.. math::
+
+   A &= T^2/6+h^2/12+2a,\qquad Q = 5T^2/24+h^2/24+2a,\\
+   \delta &= (Q_* - Q)/(2M_0),\\
+   C_0 &= C_{0*}+(A-A_*)/M_0+\delta,\qquad
+   C_1 = C_{1*}-\delta .
+
+The reference constants and the full precision rows are in
+``gprMax/dgtd/matching.py``. Recompute :math:`L_\Gamma`, the capped coefficient and
+the rounded fine clock until the weights agree. Positivity of these
+weights ensures a storage metric. Finite-box stability also requires
+the slow and fast step bounds for the assembled operators.
+
 Constitutive update for Störmer–Verlet
 ======================================
 

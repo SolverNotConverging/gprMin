@@ -15,6 +15,7 @@ REPO = STUDY.parents[1]
 REL = STUDY.relative_to(REPO)
 PLANAR = Path("testing/dgtd/planar_interface")
 INPUT_SHA256 = "cfced8ddda2b31344e7b38a8dddb0971efa524674abaad9d6d01a41c62cccc7e"
+BASELINE = "b23258cc93f90d2bffd5da55ccd3a3de8de20a4b"
 
 
 def prepare(dest):
@@ -33,6 +34,18 @@ def prepare(dest):
         (dest / folder).mkdir(parents=True, exist_ok=True)
         for name in names:
             shutil.copyfile(REPO / folder / name, dest / folder / name)
+
+    # A research checkout can now contain the opt-in three-row solver.
+    # Keep the original Whitney source in the replay and verify its hash
+    # against the unmodified radiation-map manifest.
+    source = Path("gprMax/dgtd/coupling.py")
+    manifest = json.loads((STUDY / "independent/manifest.json").read_bytes())
+    expected = {key.replace("\\", "/"): value for key, value in manifest["sources"].items()}
+    if hashlib.sha256((dest / source).read_bytes()).hexdigest() != expected[source.as_posix()]:
+        data = subprocess.check_output(["git", "show", f"{BASELINE}:{source.as_posix()}"], cwd=REPO)
+        if hashlib.sha256(data).hexdigest() != expected[source.as_posix()]:
+            raise ValueError("Unexpected frozen Whitney source")
+        (dest / source).write_bytes(data)
 
     # The original hashes cover Windows JSON bytes. Git stores these files with LF.
     for name in ("fits.json", "joint.json"):

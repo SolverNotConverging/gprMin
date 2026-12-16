@@ -10,6 +10,11 @@ STANDALONE_INTEGRATORS = ("rk4", "ab3", "lts-ab3")
 SUBGRID_INTEGRATORS = ("verlet", "lts-verlet")
 
 
+def _validate_interface_matching(value):
+    if not isinstance(value, str) or value not in ("none", "three-row"):
+        raise ValueError("DGTD interface_matching must be 'none' or 'three-row'")
+
+
 def _validate_lts_levels(value):
     if isinstance(value, bool) or not isinstance(value, Integral) or not 1 <= value <= 4:
         raise ValueError("DGTD lts_levels must be an integer from 1 through 4")
@@ -112,6 +117,7 @@ class _RegionSpec:
     bounds: tuple | None = None
     solid_cad: dict | None = None
     origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    interface_matching: str = "none"
 
     def __post_init__(self):
         object.__setattr__(self, "origin", _geometry_origin(self.origin))
@@ -131,6 +137,9 @@ class _RegionSpec:
             )
         _validate_courant(self.courant)
         _validate_lts_levels(self.lts_levels)
+        _validate_interface_matching(self.interface_matching)
+        if self.interface_matching != "none" and self.time_integrator != "verlet":
+            raise ValueError("Three-row interface matching requires uniform Verlet subcycling")
         if not isinstance(self.match_yee, bool):
             raise ValueError("DGTD match_yee must be a boolean")
         if self.mesh_sizing is not None and not isinstance(self.mesh_sizing, _MeshSizing):

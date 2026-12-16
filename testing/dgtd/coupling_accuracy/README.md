@@ -14,8 +14,15 @@ Results go to `runs/subgrid_pec_sphere/research/diagnostics` by default.
 Use `--output DIRECTORY` to change it. Omit `--gpu 0` for OpenMP.
 The reflection run defaults to `--integrator verlet`. Repeat it with
 `--integrator lts-verlet` in a separate output directory for a local
-stepping comparison. Both sides use a host Courant factor of 0.5.
+stepping comparison. Both sides default to a host Courant factor of 0.5.
 The manufactured projection check is independent of time stepping.
+
+Use `--interface-matching three-row` with uniform Verlet to test the
+experimental profile. For a full-step reflection comparison add
+`--host-courant 1.0` and give each profile a separate output directory.
+The [interface study](../interface_matching/README.md) also measures
+six planes of probes, integrated leakage and the isolated planar coefficient.
+The archived results below use the default Whitney interface.
 
 ## Tangential field projection
 

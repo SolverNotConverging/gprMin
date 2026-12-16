@@ -13,6 +13,18 @@ The DGTD subgrid gave lower angular error at all seven frequencies. Both runs re
 
 ## Reproduce the comparison
 
+These archived figures use the default Whitney interface. To try the
+experimental storage weights, pass `--interface-matching three-row`
+to `run_dgtd.py` with uniform Verlet and a fresh output directory.
+Use the [interface study](../interface_matching/README.md) for matched
+mesh pairs, empty controls and the coarse-grid extension.
+
+Check the [record-length study](../../../runs/dgtd_interface_validation/record_length.pdf)
+before interpreting the short P2 regression. With the 2,095-element
+server mesh the matched profile reduced band error at 1.6 ns and
+increased it at 3.2 ns. The late 4 GHz field persists far beyond
+the incident pulse.
+
 Run the commands from the repository root. Omit `--gpu 0` to use Cython/OpenMP.
 
 ```console

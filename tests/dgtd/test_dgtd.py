@@ -1297,3 +1297,195 @@ def test_two_sided_fitted_copper_cpu_cuda_and_reused_mesh(tmp_path, gpu_device, 
         )
     with h5py.File(tmp_path / "cuda1.h5") as first, h5py.File(tmp_path / "cuda2.h5") as second:
         np.testing.assert_array_equal(first["rxs/rx2/Ez"][:], second["rxs/rx2/Ez"][:])
+
+
+def _matched_box(monkeypatch, order=2, *, pad=4, cells=4):
+    mesh, grid, spec = _nonmatching_box(order)
+    mesh["vertices"] = (mesh["vertices"] - 2) * (cells / 2) + pad
+    shape = (2 * pad + cells + 1,) * 3
+    grid.Ex, grid.Hx = np.zeros(shape), np.zeros(shape)
+    grid.ID = np.full((6, *shape), 2, dtype=np.uint32)
+    grid.solid = np.full(shape, 2)
+    grid.size = np.array(shape) - 1
+    grid.maxpoles = 0
+    grid.updatecoeffsE = np.ones((3, 5))
+    grid.updatecoeffsH = np.ones((3, 5))
+    monkeypatch.setattr(gprMax.config, "m0", 1.0)
+    monkeypatch.setattr(gprMax.config, "e0", 1.0)
+    spec.interface_matching = "three-row"
+    op = DGOperator(mesh, spec, grid.materials, {}, 1.0, 1.0)
+    op.wall[:, :, 0][op.plus[:, :, 0] >= 0] = -1
+    return grid, op
+
+
+@pytest.mark.parametrize("order", (1, 2, 3, 4))
+def test_three_row_power_and_exchange(monkeypatch, order):
+    grid, op = _matched_box(monkeypatch, order)
+    link = YeeCoupling(op, grid, 1.0)
+    dt = 1 / np.sqrt(3)
+    omega = link.prepare_exchange(op, dt, step_count=lambda _: 120)
+    rng = np.random.default_rng(8921)
+    edges = rng.normal(size=link.edge_ids.size)
+    boundary = rng.normal(size=link.h_ids.size)
+    volume = rng.normal(size=op.size)
+    trace = np.zeros(link.drive.shape[0])
+    rate = np.zeros_like(volume)
+    kernel = OpenMP(1).maxwell(op, volume, trace, np.zeros(24 * op.k * op.nf), rate)
+    kernel()
+    previous = rate.copy()
+    trace[:] = link.drive @ edges
+    kernel()
+    det = abs(np.linalg.det(op.xyz[:, 1:] - op.xyz[:, :1]))
+    dg = np.einsum(
+        "k,kic,ij,kjc->",
+        det,
+        volume.reshape(op.k, op.n, 6),
+        op.ref.mass,
+        (rate - previous).reshape(op.k, op.n, 6),
+    )
+    e, h = link.storage.e, link.storage.h
+    me = e.mass[e.indices(link.edge_ids)]
+    mh = h.mass[h.indices(link.h_ids)]
+    np.testing.assert_allclose((edges * me) @ (link.feedback @ volume), -dg, atol=3e-12)
+    work = (edges * me) @ (link.curl @ boundary)
+    returned = (boundary * mh) @ (link.faraday_shared @ edges)
+    np.testing.assert_allclose(work, -returned, atol=2e-13)
+    assert min(e.mass.min(), h.mass.min()) > 0
+    assert 0 <= link.filter_weight * omega**2 <= 1 / 16 + 1e-15
+    if link.filter_weight:
+        np.testing.assert_allclose(link.magnetic_lift @ edges, rate - previous, atol=2e-12)
+        gram = -(link.curl @ link.faraday_shared + link.feedback @ link.magnetic_lift)
+        np.testing.assert_allclose(omega**2, abs(gram).sum(axis=1).max(), rtol=3e-14)
+
+
+@pytest.mark.parametrize("axis", range(3))
+@pytest.mark.parametrize("side", (-1, 1))
+def test_three_row_staggered_weights_and_host_lookup(monkeypatch, axis, side):
+    grid, op = _matched_box(monkeypatch)
+    physical = grid.ID.copy()
+    link = YeeCoupling(op, grid, 1.0)
+    link.prepare_exchange(op, 0.5, step_count=lambda _: 42)
+    table = link.storage.bulk(grid, link)
+    np.testing.assert_array_equal(physical, grid.ID)
+    np.testing.assert_array_equal(grid.updatecoeffsE, 1.0)
+    np.testing.assert_array_equal(grid.updatecoeffsH, 1.0)
+    face = link.lo[axis] if side < 0 else link.hi[axis]
+    for j, (c, m, r, b) in enumerate(link.storage.rows):
+        for magnetic in (False, True):
+            storage = link.storage.h if magnetic else link.storage.e
+            fast = link.h_ids if magnetic else link.edge_ids
+            coeff = table.updatecoeffsH if magnetic else table.updatecoeffsE
+            for component in range(3):
+                integer = (component == axis) == magnetic
+                coord = np.full(3, 6)
+                coord[axis] = face + side * j - int(not integer and side < 0)
+                idx = np.ravel_multi_index((component, *coord), (3, *grid.Ex.shape))
+                i = storage.indices(np.array([idx]))[0]
+                fraction = 0.5 if integer and j == 0 else 1.0
+                expected = (
+                    (fraction**2 / r if integer else m) if magnetic else (c if integer else 1 / b)
+                )
+                assert storage.mass[i] == pytest.approx(expected)
+                row = coeff[table.ID[(component + 3 * magnetic, *coord)]]
+                np.testing.assert_allclose(row[1:4], 0 if idx in fast else 1 / expected)
+                assert row[0] == 1
+    shared = np.ravel_multi_index((0, 5, 4, 4), (3, *grid.Ex.shape))
+    storage = link.storage.e
+    edge = storage.indices(np.array([shared]))[0]
+    assert storage.fraction[edge] == 0.75
+    assert storage.mass[edge] == pytest.approx(0.25 + link.storage.rows[0, 0])
+
+
+@pytest.mark.parametrize(
+    "obstacle",
+    [
+        "solid", "staggered", "outer-E", "outer-H", "source", "frill",
+        "tfsf", "port", "impedance", "ntff", "pml", "sar",
+    ],
+)
+def test_three_row_checks_whole_shell_and_reused_grid(monkeypatch, obstacle):
+    grid, op = _matched_box(monkeypatch)
+    link = YeeCoupling(op, grid, 1.0)
+    coord = np.array([1, 6, 6])
+    if obstacle == "solid":
+        grid.solid[2, 6, 6] = 0
+    elif obstacle == "staggered":
+        grid.ID[0, 1, 6, 6] = 0
+    elif obstacle == "outer-E":
+        # Last Faraday curl needs unweighted Ey on x = lo - 3.
+        index = np.ravel_multi_index((1, 1, 6, 6), grid.ID[:3].shape)
+        assert index not in link.storage.e.ids
+        grid.ID[1, 1, 6, 6] = 0
+    elif obstacle == "outer-H":
+        # Unweighted Hz read by Ex at the edge of the exterior prism.
+        index = np.ravel_multi_index((2, 1, 3, 6), grid.ID[3:].shape)
+        assert index not in link.storage.h.ids
+        grid.ID[5, 1, 3, 6] = 0
+    elif obstacle == "source":
+        grid.hertziandipoles = [SimpleNamespace(coord=coord)]
+    elif obstacle == "frill":
+        grid.magneticfrillsources = [
+            SimpleNamespace(coord=coord - [1, 0, 0], _drive_terms=[(1, *coord, 1.0, 0.0)])
+        ]
+    elif obstacle == "tfsf":
+        grid.discreteplanewaves = [SimpleNamespace(corners=[1, 0, 0, 12, 12, 12])]
+    elif obstacle == "port":
+        grid.eigenmodereceivers = [
+            SimpleNamespace(
+                normal_axis=0,
+                plane_index=1,
+                transverse_axes=(1, 2),
+                transverse_start=(2, 2),
+                transverse_stop=(10, 10),
+            )
+        ]
+    elif obstacle == "impedance":
+        grid.impedance_surfaces = SimpleNamespace(edge_info=np.array([[1, *coord]]))
+    elif obstacle == "ntff":
+        grid.ntff_surface_specs = {"test": SimpleNamespace(lower=(1, 0, 0), upper=(12, 12, 12))}
+    elif obstacle == "pml":
+        grid.pmls["internal_specs"] = [SimpleNamespace(xs=0, ys=0, zs=0, xf=2, yf=10, zf=10)]
+    elif obstacle == "sar":
+        grid.sar_monitors = [SimpleNamespace(sampling_cells=coord[None, :])]
+    with pytest.raises(ValueError, match="Yee|DGTD|three-row|PML"):
+        link.check_ownership(grid)
+    grid.dgtd.interface_matching = "none"
+    assert YeeCoupling(op, grid, 1.0).halo == 1
+
+
+def test_three_row_clearance_and_cubic_cells(monkeypatch):
+    grid, op = _matched_box(monkeypatch, pad=3)
+    assert YeeCoupling(op, grid, 1.0).halo == 3
+    grid.pmls["thickness"]["x0"] = 1
+    with pytest.raises(ValueError, match="three exterior"):
+        YeeCoupling(op, grid, 1.0)
+    grid.dl[1] = 2.0
+    with pytest.raises(ValueError, match="cubic"):
+        YeeCoupling(op, grid, 1.0)
+    grid, op = _matched_box(monkeypatch, pad=1)
+    grid.dgtd.interface_matching = "none"
+    assert YeeCoupling(op, grid, 1.0).halo == 1
+
+
+@pytest.mark.parametrize("name, value", [
+    ("maxpoles", 1), ("poles", 1), ("directional_materials", [2, 3, 4]),
+    ("er", 0), ("mr", -1), ("se", 1e-5), ("sm", 1e-5), ("er", np.nan),
+])
+def test_three_row_rejects_unsupported_background(monkeypatch, name, value):
+    grid, op = _matched_box(monkeypatch)
+    setattr(grid if name == "maxpoles" else grid.materials[0], name, value)
+    with pytest.raises(ValueError, match="nondispersive"):
+        YeeCoupling(op, grid, 1.0)
+
+
+def test_three_row_uses_surrounding_medium_clock(monkeypatch):
+    from gprMax.dgtd.matching import clock_rows
+
+    grid, op = _matched_box(monkeypatch)
+    grid.materials[0].er, grid.materials[0].mr = 2.5, 1.6
+    link = YeeCoupling(op, grid, 1.0)
+    assert link.speed == pytest.approx(0.5)
+    dt = 1 / np.sqrt(3)
+    link.prepare_exchange(op, dt, step_count=lambda _: 36)
+    expected = clock_rows(dt / 2, 36, link.filter_weight / 4)
+    np.testing.assert_allclose(link.storage.rows, expected, atol=5e-15, rtol=0)

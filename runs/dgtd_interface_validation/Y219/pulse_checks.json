@@ -1,0 +1,22 @@
+{
+  "damped_max_error": 7.184524381563416e-14,
+  "depth_1024_3072_change": 7.379450258037546e-09,
+  "depth_change": 7.379450258037546e-09,
+  "steps_change": 0.0009282889777175344,
+  "source_change": 0.001649997034918964,
+  "min_incident": 131.19011403183512,
+  "near_null_count": 30,
+  "long_near_null_count": 0,
+  "long_min_bin": -4.358180024455703e-09,
+  "long_min_signal_over_uniform_dB": 100.13464983607946,
+  "long_complex_error": 0.0001463003509860325,
+  "long_moved_probes": 3.3418308336633105e-06,
+  "long_max_harmonic_error": 0.0010996250366320074,
+  "long_condition": 1.7789075946999098,
+  "long_fit_error": 6.940303046660806e-07,
+  "long_tail_change": 2.7421113556444356e-05,
+  "long_balance_error": 1.4012467570712062e-06,
+  "long_max_bin_error": 8.012294369275243e-05,
+  "long_uniform_dB": -154.76881386847884,
+  "long_max_abs_dB_error": 0.0229310573627285
+}

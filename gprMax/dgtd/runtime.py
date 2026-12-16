@@ -100,15 +100,19 @@ class DGGeometry:
         # midpoint maps. Interior faces and ideal walls use centered traces.
         op.wall[:, :, 0][(op.plus[:, :, 0] >= -2) & (op.wall[:, :, 0] == 0)] = -1
         self.link = YeeCoupling(op, grid, eps0)
-        edge_omega = self.link.prepare_exchange(op, grid.dt)
-        # Reserve room for the DG volume curl as well as the shared edges.
-        # All subgrid integrators advance the edge subsystem on the fine clock.
-        edge_dt_limit = spec.courant / edge_omega
         peak, fast = backing_profile(op, region.runtime_children)
-        limit = min(op.dt_limit, edge_dt_limit, backing_jump_limit(op, fast))
+        limit = min(op.dt_limit, backing_jump_limit(op, fast))
         if peak.any():
             limit = min(limit, 1 / peak.max())
-        self.steps = max(1, math.ceil(grid.dt / (2 * limit)))
+
+        def fine_steps(omega):
+            # Two whole fine sweeps straddle each host impulse.
+            step = min(limit, spec.courant / omega)
+            return 2 * max(1, math.ceil(grid.dt / (2 * step)))
+
+        edge_omega = self.link.prepare_exchange(op, grid.dt, step_count=fine_steps)
+        edge_dt_limit = spec.courant / edge_omega
+        self.steps = fine_steps(edge_omega) // 2
         self.dt = grid.dt / (2 * self.steps)
         self.strides = None
         if self.integrator == "lts-verlet":
@@ -145,10 +149,28 @@ class DGGeometry:
                 "yee_trace": "whitney",
                 "yee_exchange": "dgtd_subgrid",
                 "exchange_filter_s2": self.link.filter_weight,
+                "interface_matching": self.link.profile,
+                "interface_bound_s2_inv": edge_omega**2,
+                "host_dt": grid.dt,
                 "magnetic_space": "nodal",
                 "match_yee": spec.match_yee,
             }
         )
+        storage = self.link.storage
+        if storage is not None:
+            if 2 * self.steps != storage.n:
+                raise ValueError("Resolved interface clock differs from the integration clock")
+            units = storage.speed_over_dx
+            self.metadata.update(
+                interface_assembly=storage.e.assembly,
+                interface_clock_iterations=storage.iterations,
+                interface_host_step=grid.dt * units,
+                interface_fine_step=self.dt * units,
+                interface_bound=(edge_omega / units) ** 2,
+                exchange_alpha=self.link.filter_weight * units**2,
+                interface_corrected_e=int(np.count_nonzero(storage.e.mass != storage.e.fraction)),
+                interface_corrected_h=int(np.count_nonzero(storage.h.mass != storage.h.fraction)),
+            )
         self.native_output = None
         if self.strides is not None:
             self.metadata["slow_tetrahedra"] = int(np.count_nonzero(self.strides > 1))
@@ -169,6 +191,8 @@ class DGGeometry:
     def write_hdf5(self, group, backend):
         self.mesh_output.write(group)
         group.attrs["backend"] = backend
+        if self.link.storage is not None:
+            self.link.storage.write(group)
         if self.strides is not None:
             group.create_dataset("element_time_stride", data=self.strides, compression="gzip")
         if self.native_output is not None:

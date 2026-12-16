@@ -60,6 +60,7 @@ eigensource_test_run/
 testing/other_codes/cst/under_test/
 
 # Local outputs from the DGTD validation scripts
+/runs/dgtd-server-*/
 /runs/coaxial_monopole/
 /runs/horn/
 /runs/microstrip_patch/

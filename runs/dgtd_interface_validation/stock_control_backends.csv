@@ -1,0 +1,5 @@
+run,method,probes_error,incident_error,far_error
+stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-none,none,4.777650020974197e-16,7.873240263667878e-16,1.6083887577815196e-14
+stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-three-row,three-row,3.574387259895341e-15,7.873240263667878e-16,5.013423252648123e-13
+stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-none,none,5.33193165430796e-16,7.873240263667878e-16,1.119134958652203e-15
+stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-three-row,three-row,1.561148275472128e-14,7.873240263667878e-16,3.4813954923518395e-14

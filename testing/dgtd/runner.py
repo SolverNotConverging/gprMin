@@ -23,6 +23,15 @@ def case_parser(script, description):
     return parser
 
 
+def add_interface_matching(parser):
+    parser.add_argument(
+        "--interface-matching",
+        choices=("none", "three-row"),
+        default="none",
+        help="Experimental Yee storage profile (uniform Verlet only)",
+    )
+
+
 def add_lts_levels(parser):
     parser.add_argument(
         "--lts-levels",
@@ -38,6 +47,7 @@ def dgtd_parser(script, description, *, allow_subgrid=False):
     choices = ("auto",) + STANDALONE_INTEGRATORS
     add_lts_levels(parser)
     if allow_subgrid:
+        add_interface_matching(parser)
         choices += SUBGRID_INTEGRATORS
     parser.add_argument(
         "--integrator",

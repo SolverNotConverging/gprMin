@@ -12,14 +12,14 @@ if not __package__:
 
 import gprMax as g
 from testing.dgtd.pec_sphere.sampling import RADIUS, read_fields, read_solve_seconds
-from testing.dgtd.runner import add_lts_levels, case_parser, run_case
+from testing.dgtd.runner import add_interface_matching, add_lts_levels, case_parser, run_case
 from testing.dgtd.subgrid_pec_sphere.host import CENTER, INNER_HI, INNER_LO, build_host
 
 
-def build_scene(integrator, lts_levels=4):
+def build_scene(integrator, lts_levels=4, *, interface_matching="none"):
     scene = build_host()
     scene.add(g.TimeStepStabilityFactor(f=0.5))
-    region = g.SubGridDGTD(INNER_LO, INNER_HI, id="sphere")
+    region = g.SubGridDGTD(INNER_LO, INNER_HI, id="sphere", interface_matching=interface_matching)
     region.add(g.Sphere(p1=CENTER, r=RADIUS, material_id="pec"))
     region.add(g.Box(p1=(0.0594, 0.0594, 0.07625), p2=(0.0606, 0.0606, 0.07745), material_id="pec"))
     region.add(
@@ -83,15 +83,21 @@ if __name__ == "__main__":
     parser = case_parser(__file__, __doc__)
     parser.set_defaults(output=Path("runs/subgrid_gap"))
     add_lts_levels(parser)
+    add_interface_matching(parser)
+    parser.add_argument("--integrator", choices=("both", "verlet", "lts-verlet"), default="both")
     args = parser.parse_args()
-    for method in ("verlet", "lts-verlet"):
+    if args.interface_matching != "none" and args.integrator != "verlet":
+        parser.error("--interface-matching three-row requires --integrator verlet")
+    methods = ("verlet", "lts-verlet") if args.integrator == "both" else (args.integrator,)
+    for method in methods:
         if (args.output / (method + ".log")).exists():
             parser.error(
                 "Choose a fresh --output directory to keep the two timing records together"
             )
-    for method in ("verlet", "lts-verlet"):
-        run_case(build_scene(method, args.lts_levels), args, method)
-    if not args.geometry_only:
+    for method in methods:
+        scene = build_scene(method, args.lts_levels, interface_matching=args.interface_matching)
+        run_case(scene, args, method)
+    if not args.geometry_only and args.integrator == "both":
         result = json.dumps(compare(args.output), indent=2)
         (args.output / "comparison.json").write_text(result + "\n")
         print(result)

@@ -281,6 +281,58 @@ coefficient in seconds squared. Zero indicates
 that the filter is inactive. See :doc:`DGTD_subgrid_theory` for the
 criterion. Check temporal convergence by reducing the host Courant factor.
 
+.. _dgtd-three-row:
+
+Experimental three-row interface
+=================================
+
+The default ``interface_matching="none"`` uses the original Whitney
+coupling and its one-cell exterior layer. For research comparisons, set
+the keyword on the region when creating it.
+
+.. code-block:: python
+
+   region = g.SubGridDGTD(
+       p1=(0.036,) * 3, p2=(0.048,) * 3, interface_matching="three-row"
+   )
+   region.add(g.DGTDMesh(max_frequency=8e9, match_yee=False))
+   region.add(g.DGTDSolver(field_order=2, time_integrator="verlet"))
+
+The profile changes the electric and magnetic storage weights of Yee
+samples adjoining all six faces. The Whitney trace stays in place.
+``DGTDMesh(match_yee=...)`` independently controls triangulation.
+Use cubic host cells, uniform Verlet and a nondispersive Yee host.
+Leave at least three homogeneous, lossless, isotropic exterior cells
+between every box face and the boundary or PML. Keep Yee sources, ports,
+TF/SF and NTFF surfaces, impedance surfaces, SAR samples and Yee subgrids
+outside this region. The solver checks staggered material IDs as well
+as the surrounding solid cells, including the unmodified samples read by
+the outermost curls. It keeps an additional copy of the Yee material
+index array for bulk updates. The physical material assignments and
+field units in the output are unchanged.
+
+This profile is experimental. Its weights were designed for a planar
+interface in vacuum at full host Courant. A shorter host step can increase
+reflection for some directions. Compare with the default on an identical
+mesh and time step before drawing conclusions about a finite scatterer.
+Check the acquisition length and DG time step separately. In a P2 PEC
+sphere test, a persistent field near 4 GHz reversed the apparent
+improvement when the record doubled from 1.6 to 3.2 ns.
+
+Inside the three rows, a magnetic flux diagnostic must distinguish
+the physical permeability from the direction-dependent storage in the
+update. Even when the modified energy is conserved, the ordinary Yee
+divergence of the physical magnetic flux density can change there.
+
+In the HDF5 output, ``/dgtd`` records ``interface_matching``, ``host_dt``,
+``dt``, ``substeps_per_half_step``, ``interface_bound_s2_inv`` and
+``exchange_filter_s2``. For the matched profile, ``interface_host_step``,
+``interface_fine_step``, ``interface_bound`` and ``exchange_alpha`` are
+dimensionless. The ``/dgtd/yee_storage`` group contains the resolved
+three-by-four ``rows`` array and unique component-major indices, mass
+weights and exterior fractions for each field. See
+:ref:`dgtd-three-row-theory` for their definitions.
+
 Driving the dispersive sphere from a terminal
 =============================================
 

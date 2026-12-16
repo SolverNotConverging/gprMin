@@ -4,6 +4,8 @@ import argparse
 import csv
 import json
 import sys
+import time
+from itertools import combinations
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,12 +13,13 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 import numpy as np
+from scipy.sparse import coo_matrix, diags
 
 import gprMax as g
 from gprMax import config
 from gprMax.dgtd.backends import OpenMP
 from gprMax.solvers import Solver
-from testing.dgtd.runner import add_lts_levels
+from testing.dgtd.runner import add_interface_matching, add_lts_levels
 
 
 def _exterior_fractions(shape, link):
@@ -41,7 +44,7 @@ def _exterior_fractions(shape, link):
     return e, h
 
 
-def _leapfrog_energy(fields, fractions, dx, dt):
+def _leapfrog_energy(fields, fractions, dx, dt, magnetic_volume=None):
     """Post-step E^n and H^(n-1/2) in the lossless closed benchmark cavity."""
     result = 0.0
     for c in range(3):
@@ -52,7 +55,14 @@ def _leapfrog_energy(fields, fractions, dx, dt):
         ) / dx
         h = fields[3 + c]
         result += config.e0 * np.sum(fractions[0][c] * fields[c] ** 2)
-        result += config.m0 * np.sum(fractions[1][c] * h * (h - dt / config.m0 * curl))
+        # The stagger correction contains the geometric incidence, even
+        # when the stored magnetic mass differs from the dual volume.
+        if magnetic_volume is None:
+            result += config.m0 * np.sum(fractions[1][c] * h * (h - dt / config.m0 * curl))
+        else:
+            result += np.sum(
+                config.m0 * fractions[1][c] * h**2 - dt * magnetic_volume[c] * h * curl
+            )
     return 0.5 * dx**3 * result
 
 
@@ -80,6 +90,39 @@ def _magnetic_divergence(op, u, dx):
     return {}
 
 
+def _boundary_curls(shape, link, electric, magnetic, volume, dx):
+    """Reconstruct the two Faraday maps and their dual without solver matrices."""
+    c, i, j, k = np.unravel_index(link.h_ids, (3, *shape))
+    a, b = (c + 1) % 3, (c + 2) % 3
+    xyz = np.array([i, j, k])
+    unit = np.eye(3, dtype=int)
+    ids = np.array(
+        [
+            np.ravel_multi_index((component, *coords), (3, *shape))
+            for component, coords in (
+                (b, xyz),
+                (b, xyz + unit[a].T),
+                (a, xyz),
+                (a, xyz + unit[b].T),
+            )
+        ]
+    )
+    columns = np.concatenate([link.edge_ids, link.outer_e_ids])
+    order = np.argsort(columns)
+    index = order[np.searchsorted(columns[order], ids)]
+    np.testing.assert_array_equal(columns[index], ids)
+    face = volume.ravel()[link.h_ids]
+    data = np.array([1, -1, -1, 1])[:, None] * face / dx
+    incidence = coo_matrix(
+        (data.ravel(), (np.tile(np.arange(len(c)), 4), index.ravel())),
+        shape=(len(c), len(columns)),
+    ).tocsr()
+    faraday = diags(1 / (config.m0 * magnetic.ravel()[link.h_ids])) @ incidence
+    n = len(link.edge_ids)
+    dual = -diags(1 / (config.e0 * electric.ravel()[link.edge_ids])) @ incidence[:, :n].T
+    return faraday[:, :n], faraday[:, n:], dual
+
+
 class SubgridEnergy:
     """Evaluate the subgrid invariant independently of the integration kernels."""
 
@@ -100,7 +143,18 @@ class SubgridEnergy:
         # The adjacent Yee H samples advance on the fine clock. Count each
         # exactly once, using its synchronised value in place of a host sample.
         electric, magnetic = _exterior_fractions(grid.Ex.shape, link)
-        magnetic = np.array(magnetic)
+        electric, magnetic = np.array(electric), np.array(magnetic)
+        self.magnetic_volume = None
+        self.fast, self.outer, self.dual = link.faraday_shared, link.faraday_exterior, link.curl
+        if link.storage is not None:
+            self.magnetic_volume = magnetic.copy()
+            for mass, storage in ((electric, link.storage.e), (magnetic, link.storage.h)):
+                np.testing.assert_array_equal(mass.ravel()[storage.ids], storage.fraction)
+                mass.ravel()[storage.ids] = storage.mass
+            self.fast, self.outer, self.dual = _boundary_curls(
+                grid.Ex.shape, link, electric, magnetic, self.magnetic_volume, dx
+            )
+            self.magnetic_volume.ravel()[link.h_ids] = 0
         self.h_weights = 0.5 * dx**3 * config.m0 * magnetic.ravel()[link.h_ids]
         magnetic.ravel()[link.h_ids] = 0
         self.fractions = electric, magnetic
@@ -118,14 +172,17 @@ class SubgridEnergy:
         self.state[:] = state[: op.size]
         u = self.state.reshape(op.k, op.n, 6)
         energy = np.sum(np.einsum("knc,knc->kc", u, op.ref.mass @ u) * self.weights)
-        exclusive = _leapfrog_energy(fields, self.fractions, self.dx, self.host_dt) + energy
+        exclusive = (
+            _leapfrog_energy(fields, self.fractions, self.dx, self.host_dt, self.magnetic_volume)
+            + energy
+        )
         exclusive += self.h_weights @ boundary_h**2
 
         # Evaluate the fast magnetic shear with the host-side Maxwell curl
         # and the slow shear with the exterior Yee electric stencil.
         edges = state[op.size :]
         rate = self.rate.reshape(op.k, op.n, 6)[:, :, 3:]
-        fast = self.h_weights @ (link.faraday_shared @ edges) ** 2
+        fast = self.h_weights @ (self.fast @ edges) ** 2
         for stride in self.active_strides:
             self.state[:] = state[: op.size]
             if self.strides is not None:
@@ -136,13 +193,13 @@ class SubgridEnergy:
             fast += stride**2 * np.sum(squared * self.weights[:, 3:])
         self.state[:] = state[: op.size]
         outer_e = np.asarray(fields[:3]).ravel()[link.outer_e_ids]
-        boundary_rate = link.faraday_exterior @ outer_e
+        boundary_rate = self.outer @ outer_e
         slow = 0.0
         if link.filter_weight:
             # Independently evaluate the DG part of the filtered slow curl
             # with the ordinary Maxwell kernel and zero volume fields.
-            correction = link.filter_weight * (link.curl @ boundary_rate)
-            boundary_rate += link.faraday_shared @ correction
+            correction = link.filter_weight * (self.dual @ boundary_rate)
+            boundary_rate += self.fast @ correction
             self.state.fill(0)
             self.trace[:] = link.drive @ correction
             self.curl()
@@ -151,6 +208,33 @@ class SubgridEnergy:
         slow += self.h_weights @ boundary_rate**2
         modified = exclusive - 0.25 * (self.dg_dt**2 * fast + self.host_dt**2 * slow)
         return energy, exclusive, modified
+
+
+def _random_state(grid, runtime, monitor, seed):
+    """Populate independent lossless degrees of freedom without a source."""
+    rng = np.random.default_rng(seed)
+    op = monitor.op
+    impedance = np.sqrt(config.m0 / config.e0)
+
+    def put(dst, values):
+        if hasattr(dst, "gpudata"):
+            dst.set(values)
+        else:
+            dst[:] = values
+
+    # Keep PEC wall values zero. Exterior H is staggered, boundary H is
+    # synchronized, and the fast edge state is read from the grid at step 0.
+    for name in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz"):
+        field = np.zeros_like(getattr(grid, name))
+        active = field[1:-1, 1:-1, 1:-1]
+        active[:] = rng.standard_normal(active.shape)
+        if name.startswith("H"):
+            field /= impedance
+        put(getattr(grid, name + "_dev" if hasattr(runtime.state, "gpudata") else name), field)
+    state = rng.standard_normal(op.size)
+    state.reshape(-1, 6)[:, 3:] /= impedance
+    put(runtime.state[: op.size], state)
+    put(runtime.boundary_h, rng.standard_normal(runtime.boundary_h.size) / impedance)
 
 
 def run(
@@ -168,6 +252,10 @@ def run(
     pec=False,
     probes=False,
     frequency_ghz=None,
+    interface_matching="none",
+    box_cells=2,
+    match_yee=False,
+    seed=None,
 ):
     """Run the DGTD subgrid case, or the Yee-only vacuum reference when order is None."""
     if steps < 1 or interval < 1:
@@ -178,9 +266,15 @@ def run(
         raise ValueError("The graded mesh requires a vacuum DGTD subgrid")
     if order is None and (loaded or pec):
         raise ValueError("The half-cell inclusion requires a conforming DG mesh")
+    if order is None and (interface_matching != "none" or seed is not None):
+        raise ValueError("Interface matching and random DG states require a DGTD subgrid")
+    if box_cells not in (2, 4, 6) or (graded and box_cells != 2):
+        raise ValueError("Choose a 2, 4 or 6 cell box. The graded mesh spans two cells.")
+    if graded and match_yee:
+        raise ValueError("The prescribed graded mesh has a nonmatching boundary")
     method = "yee" if order is None else "dgtd_subgrid"
     dx = 0.003
-    inner = np.array([[9, 9, 9], [11, 11, 11]]) * dx
+    inner = np.repeat([[10 - box_cells // 2], [10 + box_cells // 2]], 3, axis=1) * dx
     scene = g.Scene()
     scene.add(g.Domain(p1=(20 * dx,) * 3))
     scene.add(g.Discretisation(p1=(dx,) * 3))
@@ -195,16 +289,23 @@ def run(
         frequency = frequency_ghz * 1e9
     scene.add(g.Waveform(id="pulse", wave_type="ricker", amp=1, freq=frequency))
     stop = 3.2 / frequency
-    scene.add(
-        g.HertzianDipole(
-            p1=(4 * dx, 6 * dx, 7 * dx), polarisation="z", waveform_id="pulse", start=0, stop=stop
+    if seed is None:
+        scene.add(
+            g.HertzianDipole(
+                p1=((3 if box_cells == 6 else 4) * dx, 6 * dx, 7 * dx),
+                polarisation="z",
+                waveform_id="pulse",
+                start=0,
+                stop=stop,
+            )
         )
-    )
+    else:
+        stop = 0.0
     if probes:
         for name, indices in (("west", (5, 8, 10)), ("east", (14, 13, 11))):
             scene.add(g.Rx(id=name, p1=tuple(dx * np.asarray(indices)), outputs=("Ex", "Ey", "Ez")))
     if order is not None:
-        region = g.SubGridDGTD(*inner)
+        region = g.SubGridDGTD(*inner, interface_matching=interface_matching)
         if loaded:
             scene.add(g.Material(id="dielectric", er=4, mr=1, se=0, sm=0))
         if loaded or pec:
@@ -223,7 +324,11 @@ def run(
             )
             region.add(g.DGTDMesh(preset=None))
         else:
-            region.add(g.DGTDMesh("coarser", max_frequency=8e9, min_size=dx, max_size=2 * dx))
+            region.add(
+                g.DGTDMesh(
+                    "coarser", max_frequency=8e9, min_size=dx, max_size=2 * dx, match_yee=match_yee
+                )
+            )
         region.add(
             g.DGTDSolver(field_order=order, time_integrator=integrator, lts_levels=lts_levels)
         )
@@ -245,6 +350,10 @@ def run(
         graded=graded,
         pec_inclusion=pec,
         source_frequency_hz=frequency,
+        interface_matching=interface_matching,
+        box_cells=box_cells,
+        match_yee=match_yee,
+        seed=seed,
     )
     original = Solver._solve
 
@@ -265,6 +374,13 @@ def run(
             monitor = SubgridEnergy(grid, dx)
             op = monitor.op
             report.update(tetrahedra=op.k, dg_steps_per_host=2 * dg.steps, mesh_hash=op.mesh_hash)
+            lengths = [
+                np.linalg.norm(op.xyz[:, i] - op.xyz[:, j], axis=1).min()
+                for i, j in combinations(range(4), 2)
+            ]
+            report.update(min_edge_m=float(min(lengths)), dg_dt_s=dg.dt)
+            if seed is not None:
+                _random_state(grid, dg, monitor, seed)
             if monitor.strides is not None:
                 report["slow_tetrahedra"] = int(np.count_nonzero(monitor.strides > 1))
                 report["stride_counts"] = {
@@ -284,6 +400,18 @@ def run(
                 "magnetic_space",
             )
             report.update((key, metadata[key]) for key in keys)
+            for key in (
+                "interface_bound_s2_inv",
+                "interface_corrected_e",
+                "interface_corrected_h",
+                "interface_bound",
+                "interface_assembly",
+                "exchange_alpha",
+            ):
+                if key in metadata:
+                    report[key] = metadata[key]
+            if monitor.link.storage is not None:
+                report["rows"] = monitor.link.storage.rows.tolist()
         with prefix.with_suffix(".csv").open("x", newline="") as file:
             writer = csv.writer(file)
             writer.writerow(
@@ -325,9 +453,16 @@ def run(
                             state = dg.state if gpu is None else dg.state.get()
                             h = dg.boundary_h if gpu is None else dg.boundary_h.get()
                             energy, exclusive, modified = monitor.measure(fields, state, h)
-                            if n == steps:
+                            if (
+                                n == steps
+                                or n == interval
+                                or n == (steps // (2 * interval)) * interval
+                            ):
                                 u = monitor.state.reshape(op.k, op.n, 6)
-                                report.update(_magnetic_divergence(op, u, dx))
+                                diagnostic = _magnetic_divergence(op, u, dx)
+                                report.setdefault("divergence_samples", {})[str(n)] = diagnostic
+                                if n == steps:
+                                    report.update(diagnostic)
                     writer.writerow((n, n * grid.dt, yee, energy, exclusive, modified))
                     file.flush()
                     level = yee + energy
@@ -339,13 +474,25 @@ def run(
                         peak > 0 and level > 1e6 * peak
                     ):
                         report["outcome"] = "growth threshold exceeded"
+                        field = np.abs(np.asarray(fields))
+                        report["peak_yee_index"] = list(
+                            map(int, np.unravel_index(np.argmax(field), field.shape))
+                        )
+                        if dg is not None:
+                            report["peak_dg_element"] = int(
+                                np.argmax(abs(state[: op.size])) // (6 * op.n)
+                            )
                         raise GrowthDetected
                 if peak <= 0:
                     raise ValueError("Cavity pulse did not excite measurable fields")
                 report["outcome"] = "completed"
 
+            report["setup_wall_s"] = time.perf_counter() - start
+            loop = time.perf_counter()
             original(solver, sampled())
+            report["loop_wall_s"] = time.perf_counter() - loop
 
+    start = time.perf_counter()
     with patch.object(Solver, "_solve", measured):
         try:
             g.run(
@@ -358,6 +505,7 @@ def run(
             )
         except GrowthDetected:
             pass
+    report["wall_s"] = time.perf_counter() - start
     prefix.with_suffix(".json").write_text(json.dumps(report, indent=2))
     return report
 
@@ -374,6 +522,10 @@ if __name__ == "__main__":
     )
     parser.add_argument("--interval", type=int, default=50)
     parser.add_argument("--gpu", type=int)
+    parser.add_argument("--box-cells", type=int, choices=(2, 4, 6), default=2)
+    parser.add_argument("--match-yee", action="store_true")
+    parser.add_argument("--seed", type=int, help="Replace the pulse with seeded source-free fields")
+    add_interface_matching(parser)
     parser.add_argument("--host-courant", type=float, default=0.5)
     parser.add_argument("--integrator", choices=("verlet", "lts-verlet"), default="verlet")
     inclusion = parser.add_mutually_exclusive_group()
@@ -406,6 +558,10 @@ if __name__ == "__main__":
         pec=args.pec,
         probes=args.probes,
         frequency_ghz=args.frequency_ghz,
+        interface_matching=args.interface_matching,
+        box_cells=args.box_cells,
+        match_yee=args.match_yee,
+        seed=args.seed,
     )
     print(f"{result['method']}: {result['outcome']} at host step {result['last_sample_step']}")
     sys.exit(0 if result["outcome"] == "completed" else 1)

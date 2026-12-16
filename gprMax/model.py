@@ -509,9 +509,10 @@ class Model:
             for sg in self.subgrids:
                 lo = np.array((sg.i0, sg.j0, sg.k0)) - sg.is_os_sep
                 hi = np.array((sg.i1, sg.j1, sg.k1)) + sg.is_os_sep
-                if np.all(link.lo - 1 <= hi) and np.all(link.hi + 1 >= lo):
+                if np.all(link.lo - link.halo <= hi) and np.all(link.hi + link.halo >= lo):
+                    label = "one-cell" if link.halo == 1 else "three-cell"
                     raise ValueError(
-                        "The DGTD subgrid or its one-cell exterior layer overlaps a Yee subgrid "
+                        f"The DGTD subgrid or its {label} exterior layer overlaps a Yee subgrid "
                         "(SubGridHSG)"
                     )
         # Check the actual moved sources and the resolved DG mesh bounds.

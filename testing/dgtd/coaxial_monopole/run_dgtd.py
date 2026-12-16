@@ -18,7 +18,11 @@ def point(x, y, z):
     return tuple(0.048 + 0.001 * v for v in (x, y, z))
 
 
-def build_scene(antenna=True, coupled=False, order=2, integrator="auto", lts_levels=4):
+def build_scene(
+    antenna=True, coupled=False, order=2, integrator="auto", lts_levels=4, *, interface_matching="none"
+):
+    if not coupled and interface_matching != "none":
+        raise ValueError("Interface matching requires a coupled subgrid")
     model = g.Scene()
     model.add(g.TimeWindow(time=1.2e-9 if antenna else 0.7e-9))
     model.add(g.OMPThreads(n=4))
@@ -29,7 +33,10 @@ def build_scene(antenna=True, coupled=False, order=2, integrator="auto", lts_lev
         model.add(g.PMLThickness(thickness=6))
     ext = (30, 30, 30) if antenna else (12, 12, 18)
     bounds = dict(p1=point(*(-np.array(ext))), p2=point(*ext), id="feed")
-    region = g.SubGridDGTD(**bounds) if coupled else g.DGTDDomain(**bounds)
+    region = (
+        g.SubGridDGTD(**bounds, interface_matching=interface_matching)
+        if coupled else g.DGTDDomain(**bounds)
+    )
     region.add(g.DGTDSolver(field_order=order, time_integrator=integrator, lts_levels=lts_levels))
 
     def cylinder(radius, bottom, top, material):
@@ -114,6 +121,8 @@ if __name__ == "__main__":
         "--order", type=int, default=2, choices=range(1, 5), help="DG polynomial order (default: 2)"
     )
     args = parser.parse_args()
+    if args.interface_matching != "none" and not args.coupled:
+        parser.error("--interface-matching three-row requires --coupled")
     choices = SUBGRID_INTEGRATORS if args.coupled else STANDALONE_INTEGRATORS
     if args.integrator != "auto" and args.integrator not in choices:
         parser.error("This geometry requires --integrator auto or one of " + ", ".join(choices))
@@ -123,7 +132,10 @@ if __name__ == "__main__":
             "through_cpu" if args.gpu is None else "through_cuda"
         )
     run_case(
-        build_scene(not args.through, args.coupled, args.order, args.integrator, args.lts_levels),
+        build_scene(
+            not args.through, args.coupled, args.order, args.integrator, args.lts_levels,
+            interface_matching=args.interface_matching,
+        ),
         args,
         stem,
     )

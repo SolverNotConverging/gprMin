@@ -1,5 +1,9 @@
 # Server handover for three-row Yee–DGTD interface matching
 
+> **16 December 2026.** See the [server results and data](runs/dgtd_interface_validation/README.md)
+> and [unfinished checks](runs/dgtd_interface_validation/VALIDATION.md#stop-status)
+> before resuming the original plan below.
+
 **Work on `codex/dgtd-interface-matching` in `SolverNotConverging/gprMin`.** This branch starts at `38555ba3c0094fd34e4d5ddd00b25e34d27bdc5f`. Leave `DGTD_subgrid` and its upstream PR #1079 untouched. The manuscript is paused. The user wants the experiments run on the server, with oblique reflection as the main accuracy test.
 
 ## Required division of work

@@ -1,0 +1,17 @@
+dg_courant,target,method,n,run,batch,rx_relative_L2,incident_relative_L2,far_relative_L2,rcs_relative_L2,probes_relative_L2,mie_relative_L2
+0.75,pec,none,18,stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-none,stock-band-0.75,0.0,0.0,0.0,0.0,0.0,0.0
+0.75,pec,three-row,18,stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-three-row,stock-band-0.75,0.0,0.0,0.0,0.0,0.0,0.0
+0.75,ghost,none,14,stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-none,stock-band-0.75,0.0,0.0,0.0,0.0,0.0,0.0
+0.75,ghost,three-row,14,stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-three-row,stock-band-0.75,0.0,0.0,0.0,0.0,0.0,0.0
+0.64,pec,none,20,stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-none,stock-band-0.64,0.0,0.0,0.0,0.0,0.0,0.0
+0.64,pec,three-row,20,stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-three-row,stock-band-0.64,0.0,0.0,0.0,0.0,0.0,0.0
+0.64,ghost,none,16,stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-none,stock-band-0.64,0.0,0.0,0.0,0.0,0.0,0.0
+0.64,ghost,three-row,16,stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-three-row,stock-band-0.64,0.0,0.0,0.0,0.0,0.0,0.0
+0.54,pec,none,24,stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-none,stock-band-0.54,0.0,0.0,0.0,0.0,0.0,0.0
+0.54,pec,three-row,24,stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-three-row,stock-band-0.54,0.0,0.0,0.0,0.0,0.0,0.0
+0.54,ghost,none,18,stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-none,stock-band-0.54,0.0,0.0,0.0,0.0,0.0,0.0
+0.54,ghost,three-row,18,stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-three-row,stock-band-0.54,0.0,0.0,0.0,0.0,0.0,0.0
+0.36,pec,none,36,stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-none,stock-band-0.36,0.0,0.0,0.0,0.0,0.0,0.0
+0.36,pec,three-row,36,stock-pec-standard-axial-p90-h8-x0-t8-b6-q12-three-row,stock-band-0.36,0.0,0.0,0.0,0.0,0.0,0.0
+0.36,ghost,none,26,stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-none,stock-band-0.36,0.0,0.0,0.0,0.0,0.0,0.0
+0.36,ghost,three-row,26,stock-ghost-standard-axial-p90-h8-x0-t8-b6-q12-three-row,stock-band-0.36,0.0,0.0,0.0,0.0,0.0,0.0
