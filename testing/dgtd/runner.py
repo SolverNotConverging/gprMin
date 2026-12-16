@@ -28,7 +28,7 @@ def add_interface_matching(parser):
         "--interface-matching",
         choices=INTERFACE_MATCHING,
         default="none",
-        help="Experimental Yee storage profile (uniform Verlet only)",
+        help="Yee interface matching (benchmark default: none for a fixed Whitney reference)",
     )
 
 

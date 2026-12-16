@@ -22,7 +22,7 @@ from testing.dgtd.subgrid_stability.run_dgtd import run
 @pytest.mark.parametrize("bad", [True, None, "", "whitney", "three_row", 1])
 def test_interface_profile_is_keyword_only(bad):
     parameter = inspect.signature(g.SubGridDGTD).parameters["interface_matching"]
-    assert parameter.kind == inspect.Parameter.KEYWORD_ONLY and parameter.default == "none"
+    assert parameter.kind == inspect.Parameter.KEYWORD_ONLY and parameter.default == "auto"
     with pytest.raises(ValueError, match="interface_matching"):
         g.SubGridDGTD(interface_matching=bad)
     with pytest.raises(TypeError):
@@ -30,13 +30,120 @@ def test_interface_profile_is_keyword_only(bad):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("matching", ["none", "three-row", "spatial-only"])
+@pytest.mark.parametrize("matching", ["auto", "none", "three-row", "spatial-only"])
 @pytest.mark.parametrize("aligned", [False, True])
 def test_matching_and_triangulation_are_independent(matching, aligned):
     region = g.SubGridDGTD((0.01,) * 3, (0.02,) * 3, interface_matching=matching)
     region.add(g.DGTDMesh(max_frequency=3e9, match_yee=aligned))
     spec = region.make_spec()
     assert spec.interface_matching == matching and spec.match_yee is aligned
+
+
+def _auto_scene(monkeypatch, factor, er, integrator, options, moving=False):
+    from testing.dgtd.interface_matching.runtime_probe import DX, mesh
+
+    scene = g.Scene()
+    for obj in (
+        g.Domain(p1=(14 * DX,) * 3),
+        g.Discretisation(p1=(DX,) * 3),
+        g.TimeStepStabilityFactor(f=factor),
+        g.OMPThreads(n=1),
+        g.PMLThickness(thickness=0),
+        g.TimeWindow(iterations=64),
+        g.Material(id="background", er=er, mr=1, se=0, sm=0),
+        g.Box(p1=(0.0,) * 3, p2=(14 * DX,) * 3, material_id="background"),
+        g.Waveform(id="wave", wave_type="ricker", amp=1, freq=8e9 / np.sqrt(er)),
+        g.HertzianDipole(
+            p1=(2 * DX, (4 if moving else 6) * DX, 5 * DX), polarisation="z", waveform_id="wave"
+        ),
+        g.Rx(id="probe", p1=(10 * DX, 7 * DX, 7 * DX), outputs=("Ez", "Hy")),
+    ):
+        scene.add(obj)
+    region = g.SubGridDGTD((6 * DX,) * 3, (8 * DX,) * 3, **options)
+    region.add(g.DGTDMesh("coarser", max_frequency=8e9))
+    region.add(g.DGTDSolver(field_order=2, time_integrator=integrator))
+    scene.add(region)
+    data = mesh(2, 1)
+    data["vertices"] *= 2
+    data["tet_names"] = np.array(["background"])
+    monkeypatch.setattr("gprMax.dgtd.runtime.read_mesh", lambda *args, **kwargs: data)
+    if moving:
+        scene.add(g.SrcSteps(p1=(5 * DX, 0, 0)))
+    return scene
+
+
+@pytest.mark.integration
+def test_automatic_matching_rebinds_on_fixed_mesh(tmp_path, monkeypatch):
+    # Only the middle source position intersects the optional exterior layers.
+    scene = _auto_scene(monkeypatch, 1, 1, "verlet", {}, moving=True)
+    g.run(
+        scenes=[scene],
+        outputfile=tmp_path / "shot",
+        n=3,
+        geometry_fixed=True,
+        cpu_precision="double",
+        hide_progress_bars=True,
+    )
+    profiles, hashes = [], set()
+    for path in sorted(tmp_path.glob("shot*.h5")):
+        with h5py.File(path) as h:
+            dg = h["dgtd"]
+            profiles.append(dg.attrs["interface_matching"])
+            hashes.add(dg.attrs["mesh_sha256"])
+            matched = profiles[-1] == "spatial-only"
+            assert ("yee_storage" in dg) == matched
+            assert ("interface_corrected_e" in dg.attrs) == matched
+            assert np.isfinite(h["rxs/rx1/Ez"][:]).all()
+    assert profiles == ["spatial-only", "none", "spatial-only"]
+    assert len(hashes) == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize(
+    "factor,er,integrator,expected",
+    [
+        (1, 1, "verlet", "spatial-only"),
+        (0.9, 1, "verlet", "none"),
+        (1, 4, "verlet", "none"),
+        (1, 1, "lts-verlet", "none"),
+    ],
+)
+def test_automatic_matching_matches_explicit_fields(
+    tmp_path, monkeypatch, request, backend, factor, er, integrator, expected
+):
+    gpu = [request.getfixturevalue("gpu_device")] if backend == "cuda" else None
+    records = []
+    for label, options in (("default", {}), ("explicit", {"interface_matching": expected})):
+        scene = _auto_scene(monkeypatch, factor, er, integrator, options)
+        g.run(
+            scenes=[scene],
+            outputfile=tmp_path / label,
+            cpu_precision="double",
+            gpu_precision="double",
+            gpu=gpu,
+            hide_progress_bars=True,
+        )
+        with h5py.File(tmp_path / (label + ".h5")) as h:
+            dg = h["dgtd"]
+            a = dg.attrs
+            assert a["interface_matching_requested"] == options.get("interface_matching", "auto")
+            assert a["interface_matching"] == expected
+            assert a["interface_matching_reason"]
+            assert ("yee_storage" in dg) == (expected != "none")
+            if expected != "none":
+                np.testing.assert_array_equal(dg["yee_storage/rows"][:], SPATIAL)
+            records.append(
+                (
+                    a["mesh_sha256"],
+                    a["dt"],
+                    a["exchange_filter_s2"],
+                    np.stack([h["rxs/rx1/" + name][:] for name in ("Ez", "Hy")]),
+                )
+            )
+    assert records[0][:3] == records[1][:3]
+    assert np.all(np.linalg.norm(records[0][-1], axis=1) > 0)
+    np.testing.assert_allclose(records[0][-1], records[1][-1], rtol=1e-12, atol=1e-15)
 
 
 @pytest.mark.unit

@@ -86,8 +86,6 @@ class DGGeometry:
             targets=targets,
         )
         eps0 = config.sim_config.em_consts["e0"]
-        from .lts import backing_jump_limit, verlet_strides
-        from .vector_port import backing_profile
         from .virtual_guide import attach_virtual_guides
 
         attach_virtual_guides(mesh, spec, region.runtime_children)
@@ -99,7 +97,26 @@ class DGGeometry:
         # Preserve impedance indices for the aperture solver and the wall
         # midpoint maps. Interior faces and ideal walls use centered traces.
         op.wall[:, :, 0][(op.plus[:, :, 0] >= -2) & (op.wall[:, :, 0] == 0)] = -1
+        self.mesh_output = MeshOutput(
+            region.id, mesh, spec, op, materials, grid.surface_impedance_models
+        )
+        self._mesh_metadata = self.mesh_output.metadata.copy()
+        self.bind_interface(grid)
+
+    def bind_interface(self, grid):
+        """Build the coupling and its clock on the existing tetrahedral mesh."""
+        from .lts import backing_jump_limit, verlet_strides
+        from .vector_port import backing_profile
+
+        spec, region, op = grid.dgtd, grid.dgtd_region, self.op
+        eps0 = config.sim_config.em_consts["e0"]
         self.link = YeeCoupling(op, grid, eps0)
+        if self.link.requested_profile == "auto":
+            logger.info(
+                "DGTD automatic interface matching selected %s (%s)",
+                self.link.profile,
+                self.link.selection_reason,
+            )
         peak, fast = backing_profile(op, region.runtime_children)
         limit = min(op.dt_limit, backing_jump_limit(op, fast))
         if peak.any():
@@ -131,10 +148,7 @@ class DGGeometry:
             span = int(self.strides.max())
             self.steps = ((self.steps + span - 1) // span) * span
             self.dt = grid.dt / (2 * self.steps)
-        self.mesh_output = MeshOutput(
-            region.id, mesh, spec, op, materials, grid.surface_impedance_models
-        )
-        self.metadata = self.mesh_output.metadata
+        self.metadata = self.mesh_output.metadata = self._mesh_metadata.copy()
         self.metadata.update(
             {
                 "substeps_per_half_step": self.steps,
@@ -150,6 +164,8 @@ class DGGeometry:
                 "yee_exchange": "dgtd_subgrid",
                 "exchange_filter_s2": self.link.filter_weight,
                 "interface_matching": self.link.profile,
+                "interface_matching_requested": self.link.requested_profile,
+                "interface_matching_reason": self.link.selection_reason,
                 "interface_bound_s2_inv": edge_omega**2,
                 "host_dt": grid.dt,
                 "magnetic_space": "nodal",

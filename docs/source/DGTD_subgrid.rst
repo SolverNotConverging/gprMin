@@ -288,14 +288,18 @@ frequency from a physical resonance by changing the sampling frequency.
 Experimental three-row interface
 =================================
 
-The default ``interface_matching="none"`` uses the original Whitney
-coupling and its one-cell exterior layer. For research comparisons, set
-the keyword on the region when creating it.
+The default ``interface_matching="auto"`` selects ``"spatial-only"`` for a
+cubic Yee grid at the full 3-D Courant step, uniform Verlet subcycling
+and three eligible exterior layers with vacuum properties. Otherwise it
+selects ``"none"``, the original Whitney coupling with a one-cell exterior.
+Both paths require a valid DGTD subgrid. If even the one-cell layer is
+unavailable, model construction fails. A moving source can change the
+selection between shots on a reused mesh.
 
 .. code-block:: python
 
    region = g.SubGridDGTD(
-       p1=(0.036,) * 3, p2=(0.048,) * 3, interface_matching="spatial-only"
+       p1=(0.036,) * 3, p2=(0.048,) * 3, interface_matching="auto"
    )
    region.add(g.DGTDMesh(max_frequency=8e9, match_yee=False))
    region.add(g.DGTDSolver(field_order=2, time_integrator="verlet"))
@@ -314,7 +318,8 @@ samples adjoining all six faces. The Whitney trace stays in place.
   weights with the fine clock and reduces the filter coefficient by
   a factor of 16. This can increase excitation of localized fast modes.
 
-Use cubic host cells, uniform Verlet and a nondispersive Yee host.
+An explicit profile requests that method without automatic fallback.
+Both matched profiles require cubic cells, uniform Verlet and a nondispersive Yee host.
 Leave at least three homogeneous, lossless, isotropic exterior cells
 between every box face and the boundary or PML. Keep Yee sources, ports,
 TF/SF and NTFF surfaces, impedance surfaces, SAR samples and Yee subgrids
@@ -343,7 +348,9 @@ the physical permeability from the direction-dependent storage in the
 update. Even when the modified energy is conserved, the ordinary Yee
 divergence of the physical magnetic flux density can change there.
 
-In the HDF5 output, ``/dgtd`` records ``interface_matching``, ``host_dt``,
+In the HDF5 output, ``/dgtd`` records the requested option in
+``interface_matching_requested``, the actual profile in ``interface_matching``
+and the selection reason in ``interface_matching_reason``. It also records ``host_dt``,
 ``dt``, ``substeps_per_half_step``, ``interface_bound_s2_inv`` and
 ``exchange_filter_s2``. For the matched profile, ``interface_host_step``,
 ``interface_fine_step``, ``interface_bound`` and ``exchange_alpha`` are

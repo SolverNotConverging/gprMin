@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from gprMax import config
-from gprMax.dgtd import INTERFACE_MATCHING
+from gprMax.dgtd import MATCHING_PROFILES
 from testing.dgtd.subgrid_stability import run_dgtd
 
 from . import yee_flux
@@ -252,7 +252,7 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--interval", type=int, default=50)
     parser.add_argument("--cases", nargs="+", choices=list(CONFIG), default=list(CONFIG))
-    parser.add_argument("--profiles", nargs="+", choices=INTERFACE_MATCHING, default=["none", "three-row"])
+    parser.add_argument("--profiles", nargs="+", choices=MATCHING_PROFILES, default=["none", "three-row"])
     parser.add_argument("--report", type=Path)
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()

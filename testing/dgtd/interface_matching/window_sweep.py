@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from gprMax.dgtd import INTERFACE_MATCHING
+from gprMax.dgtd import MATCHING_PROFILES
 from .scatter_batch import label, run
 from .scattering import Case, measure
 from .sweep import REPO, digest, write_json
@@ -172,7 +172,7 @@ def main():
             parser.error("The stock design uses axial illumination")
     if args.single:
         target, method = args.single
-        if target not in ("ghost", "pec") or method not in (*INTERFACE_MATCHING, "yee"):
+        if target not in ("ghost", "pec") or method not in (*MATCHING_PROFILES, "yee"):
             raise ValueError(args.single)
         (case,) = [
             c for c in cases if c.target == target and c.direction == (args.direction or "axial")

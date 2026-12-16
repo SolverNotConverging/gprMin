@@ -520,7 +520,9 @@ class SubGridDGTD(_Region):
     Boundary electric edges and adjacent exterior magnetic samples share the
     fine clock. The adjacent layer of Yee cells needs a homogeneous,
     lossless, isotropic, nondispersive medium. The experimental
-    "spatial-only" and "three-row" profiles require three such exterior
+    default "auto" selects "spatial-only" at full Courant when the
+    exterior and integration scheme permit it, otherwise "none".
+    "spatial-only" and "three-row" require three such exterior
     layers, cubic host cells and uniform Verlet. "spatial-only" requires
     vacuum properties (er = mr = 1) in the exterior layers and retains
     the original exchange law. A dielectric target can be enclosed
@@ -528,7 +530,7 @@ class SubGridDGTD(_Region):
     mesh triangulation selected by DGTDMesh(match_yee=...).
     """
 
-    def __init__(self, p1=None, p2=None, id="dgtd", *, interface_matching="none"):
+    def __init__(self, p1=None, p2=None, id="dgtd", *, interface_matching="auto"):
         super().__init__(p1, p2, id)
         _validate_interface_matching(interface_matching)
         self.interface_matching = interface_matching

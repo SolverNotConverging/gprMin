@@ -8,7 +8,8 @@ import numpy as np
 
 STANDALONE_INTEGRATORS = ("rk4", "ab3", "lts-ab3")
 SUBGRID_INTEGRATORS = ("verlet", "lts-verlet")
-INTERFACE_MATCHING = ("none", "three-row", "spatial-only")
+MATCHING_PROFILES = ("none", "three-row", "spatial-only")
+INTERFACE_MATCHING = ("auto", *MATCHING_PROFILES)
 
 
 def _validate_interface_matching(value):
@@ -139,7 +140,7 @@ class _RegionSpec:
         _validate_courant(self.courant)
         _validate_lts_levels(self.lts_levels)
         _validate_interface_matching(self.interface_matching)
-        if self.interface_matching != "none" and self.time_integrator != "verlet":
+        if self.interface_matching not in ("none", "auto") and self.time_integrator != "verlet":
             raise ValueError("Three-row interface matching requires uniform Verlet subcycling")
         if not isinstance(self.match_yee, bool):
             raise ValueError("DGTD match_yee must be a boolean")

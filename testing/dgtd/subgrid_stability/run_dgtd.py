@@ -389,6 +389,9 @@ def run(
                 }
             metadata = grid.dgtd_geometry.metadata
             keys = (
+                "interface_matching",
+                "interface_matching_requested",
+                "interface_matching_reason",
                 "interface_flux",
                 "interface_time",
                 "interior_flux",

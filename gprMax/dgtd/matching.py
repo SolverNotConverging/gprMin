@@ -25,6 +25,21 @@ WHITNEY = np.ones_like(REFERENCE)
 WHITNEY[0, ::2] = 0.5
 WHITNEY.setflags(write=False)
 EXCHANGE_SCALE = 1 / 16
+
+
+def automatic_profile(integrator, cubic, courant, medium):
+    """Select a calibrated profile before checking the three-row footprint."""
+    if integrator != "verlet":
+        return "none", "matching requires uniform Verlet"
+    if not cubic:
+        return "none", "matching requires cubic Yee cells"
+    if not np.isclose(courant, 1.0, rtol=1e-12, atol=0):
+        return "none", "host step differs from full Courant"
+    if medium.er != 1 or medium.mr != 1:
+        return "none", "no calibration for this exterior material"
+    return "spatial-only", "full Courant with a vacuum exterior"
+
+
 _REFERENCE_T = 1 / np.sqrt(3)
 _REFERENCE_H = _REFERENCE_T / 120
 # The fit's first free parameter is the offset in C0 before adding A2/M0.

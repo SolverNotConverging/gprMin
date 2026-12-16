@@ -5,7 +5,10 @@ The [handover](../../../DGTD_HANDOVER.md) defines the experiment. The
 links the measured results. The code in this directory runs experiments.
 The original joint candidate uses `SubGridDGTD(interface_matching="three-row")`.
 The [Stage B experiment](../../../runs/dgtd_spatial/README.md) uses
-`interface_matching="spatial-only"` at full Courant. The default is `"none"`.
+`interface_matching="spatial-only"` at full Courant. The research API now
+defaults to `"auto"`. Use explicit `"none"` for Whitney in paired studies.
+The [Stage C report](../../../runs/dgtd_stage_c/README.md) covers the vacuum
+fit and its limitations in dielectric exteriors.
 For the original validation's source hashes use revision `7a1de0ca`.
 
 ## Environment and controls

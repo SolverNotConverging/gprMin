@@ -8,7 +8,7 @@ from scipy.sparse import coo_matrix, diags
 from scipy.spatial import cKDTree
 
 from gprMax import config
-from .matching import exchange_weight
+from .matching import automatic_profile, exchange_weight
 from .yee_storage import YeeStorage
 
 
@@ -90,6 +90,14 @@ def _field_indices(keys, shape):
     return np.ravel_multi_index(array.T, (3, *shape))
 
 
+class _InterfaceConflict(ValueError):
+    """An exterior sample is unavailable to this coupling stencil."""
+
+
+class _SourceConflict(_InterfaceConflict):
+    """A source can move out of the optional stencil between shots."""
+
+
 class YeeCoupling:
     """Power-paired DGTD subgrid traces and adjacent staggered Yee samples."""
 
@@ -132,32 +140,32 @@ class YeeCoupling:
                 face = shell.copy()
                 face[axis] = side
                 if np.any(grid.solid[tuple(face)] != self.background_id):
-                    raise ValueError(
+                    raise _InterfaceConflict(
                         f"The DGTD subgrid requires a homogeneous outer layer of Yee cells "
                         f"({halo} cells deep)"
                     )
         for ids, components in ((self.edge_ids, grid.ID[:3]), (self.h_ids, grid.ID[3:])):
             if np.any(components.ravel()[ids] != self.background_id):
-                raise ValueError(
+                raise _InterfaceConflict(
                     "The shared electric edges and adjacent magnetic samples require "
                     "a homogeneous Yee medium"
                 )
         if self.storage is not None:
             if getattr(grid, "maxpoles", 0):
-                raise ValueError("Three-row matching requires a nondispersive Yee host")
+                raise _InterfaceConflict("Three-row matching requires a nondispersive Yee host")
             for ids, components in (
                 (self.storage.required_e, grid.ID[:3]),
                 (self.storage.required_h, grid.ID[3:]),
             ):
                 if np.any(components.ravel()[ids] != self.background_id):
-                    raise ValueError(
+                    raise _InterfaceConflict(
                         "Three-row matching requires homogeneous staggered Yee samples"
                     )
             for frill in grid.magneticfrillsources:
                 for _, x, y, z, *_ in getattr(frill, "_drive_terms", ()):
                     coord = np.array([x, y, z])
                     if np.all(coord >= self.lo - halo) and np.all(coord <= self.hi + halo):
-                        raise ValueError(
+                        raise _SourceConflict(
                             "A magnetic frill drive intersects the three-row Yee stencil"
                         )
         for collection in (
@@ -170,7 +178,7 @@ class YeeCoupling:
         ):
             for obj in collection:
                 if np.all(obj.coord >= self.lo - halo) and np.all(obj.coord <= self.hi + halo):
-                    raise ValueError(
+                    raise _SourceConflict(
                         "Place Yee sources outside the DGTD subgrid and its exterior layer"
                     )
         for port in (*grid.eigenmodesources, *grid.eigenmodereceivers):
@@ -180,7 +188,7 @@ class YeeCoupling:
             first[list(port.transverse_axes)] = port.transverse_start
             last[list(port.transverse_axes)] = port.transverse_stop
             if np.all(first <= self.hi + halo) and np.all(last >= self.lo - halo):
-                raise ValueError(
+                raise _InterfaceConflict(
                     "Place Yee modal apertures outside the DGTD subgrid and its exterior layer"
                 )
         surfaces = [
@@ -202,7 +210,7 @@ class YeeCoupling:
                     self.lo[axis] - halo <= plane <= self.hi[axis] + halo
                     for plane in (start[axis], stop[axis])
                 ):
-                    raise ValueError(
+                    raise _InterfaceConflict(
                         f"A Yee {label} surface intersects the DGTD subgrid or its exterior layer"
                     )
         clearance = halo if self.storage is not None else 0
@@ -214,26 +222,80 @@ class YeeCoupling:
                     axis=1,
                 )
             ):
-                raise ValueError("Yee SAR material sampling overlaps DGTD volumes or matched cells")
+                raise _InterfaceConflict(
+                    "Yee SAR material sampling overlaps DGTD volumes or matched cells"
+                )
         if grid.impedance_surfaces is not None:
             coords = grid.impedance_surfaces.edge_info[:, 1:4]
             if np.any(np.all((coords >= self.lo - halo) & (coords <= self.hi + halo), axis=1)):
-                raise ValueError(
+                raise _InterfaceConflict(
                     "Keep Yee impedance surfaces outside the DGTD subgrid and its adjacent Yee cells"
                 )
         for slab in grid.pmls["internal_specs"]:
             if np.all(np.array([slab.xs, slab.ys, slab.zs]) < self.hi + halo) and np.all(
                 np.array([slab.xf, slab.yf, slab.zf]) > self.lo - halo
             ):
-                raise ValueError("An internal PML overlaps the DGTD subgrid or its exterior layer")
+                raise _InterfaceConflict(
+                    "An internal PML overlaps the DGTD subgrid or its exterior layer"
+                )
+        for lo, hi in getattr(grid, "dgtd_hsg_bounds", ()):
+            if np.all(self.lo - halo <= hi) and np.all(self.hi + halo >= lo):
+                label = "one-cell" if halo == 1 else "three-cell"
+                raise _InterfaceConflict(
+                    f"The DGTD subgrid or its {label} exterior layer overlaps a Yee subgrid "
+                    "(SubGridHSG)"
+                )
+
+    def can_reuse(self, grid):
+        """Recheck a moving source before reusing a previously scaled operator."""
+        if self.retry_matching:
+            return False
+        try:
+            self.check_ownership(grid)
+        except _InterfaceConflict:
+            if self.requested_profile == "auto" and self.storage is not None:
+                return False
+            raise
+        return True
+
+    def _resolve_matching(self, grid, background, cubic, start, stop):
+        self.retry_matching = False
+        self.selection_reason = "explicit selection"
+        if self.requested_profile == "auto":
+            factor = grid.dt * config.c * np.sqrt(3) / grid.dl[0]
+            self.profile, self.selection_reason = automatic_profile(
+                grid.dgtd.time_integrator, cubic, factor, background
+            )
+        self.halo = 1 if self.profile == "none" else 3
+        self.storage = None
+        try:
+            if self.halo == 3:
+                if np.any(self.lo - 3 < start) or np.any(self.hi + 3 > stop):
+                    raise _InterfaceConflict(
+                        "Three-row matching needs at least three exterior Yee cells "
+                        "between the DGTD box and every boundary or PML"
+                    )
+                self.storage = YeeStorage(self, grid, self.speed)
+            self.check_ownership(grid)
+        except _InterfaceConflict as exc:
+            if self.requested_profile != "auto" or self.halo != 3:
+                raise
+            # No operator has been scaled yet. Fall back only for a stencil
+            # conflict and still enforce every one-cell Whitney requirement.
+            self.selection_reason = str(exc)
+            # Static geometry conflicts persist when the mesh is reused.
+            self.retry_matching = isinstance(exc, _SourceConflict)
+            self.profile, self.halo, self.storage = "none", 1, None
+            self.check_ownership(grid)
 
     def __init__(self, op, grid, eps0):
         if not op.yee:
             raise ValueError("An embedded DGTD subgrid needs six exterior sides tagged 'yee'")
         dl = np.asarray(grid.dl)
-        self.profile = getattr(grid.dgtd, "interface_matching", "none")
-        self.halo = 1 if self.profile == "none" else 3
-        if self.halo == 3 and not np.allclose(dl, dl[0], atol=0, rtol=1e-12):
+        self.requested_profile = getattr(grid.dgtd, "interface_matching", "none")
+        self.profile = self.requested_profile
+        cubic = np.allclose(dl, dl[0], atol=0, rtol=1e-12)
+        if self.profile not in ("none", "auto") and not cubic:
             raise ValueError("Three-row interface matching requires cubic Yee cells")
         local = op.vertices / dl
         near_integer = np.abs(local - np.rint(local)) < 1e-8
@@ -245,19 +307,13 @@ class YeeCoupling:
         self.lo, self.hi = np.rint(bounds).astype(int)
         start = np.array([grid.pmls["thickness"][a + "0"] for a in "xyz"])
         stop = grid.size - [grid.pmls["thickness"][a + "max"] for a in "xyz"]
-        if np.any(self.lo - self.halo < start) or np.any(self.hi + self.halo > stop):
-            if self.halo == 3:
-                raise ValueError(
-                    "Three-row matching needs at least three exterior Yee cells "
-                    "between the DGTD box and every boundary or PML"
-                )
+        if np.any(self.lo - 1 < start) or np.any(self.hi + 1 > stop):
             raise ValueError(
                 "DGTD needs at least one Yee cell between its box and each main-grid boundary or PML"
             )
         background = self._background(grid)
         inv_eps = 1 / (eps0 * background.er)
         self.speed = np.sqrt(inv_eps / (config.m0 * background.mr))
-        self.storage = YeeStorage(self, grid, self.speed) if self.halo == 3 else None
 
         edges, drive, feedback = {}, _Triplets(), _Triplets()
         coverage = {}
@@ -322,7 +378,7 @@ class YeeCoupling:
         self.feedback = (inverse_edge_mass @ current).tocsr()
         self.feedback.eliminate_zeros()
         self.h_ids = _field_indices(hkeys, grid.Hx.shape)
-        self.check_ownership(grid)
+        self._resolve_matching(grid, background, cubic, start, stop)
         self._split_faraday(key_list, hkeys, grid, config.m0 * background.mr)
         if self.storage is not None:
             # Leave the Whitney trace and oriented incidence matrix intact.

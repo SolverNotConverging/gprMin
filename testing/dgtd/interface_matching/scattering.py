@@ -13,7 +13,7 @@ import numpy as np
 from scipy.constants import c
 
 import gprMax as g
-from gprMax.dgtd import INTERFACE_MATCHING
+from gprMax.dgtd import MATCHING_PROFILES
 from gprMax.dgtd.plane_wave import wave_axes
 from gprMax.solvers import Solver
 from testing.dgtd.pec_sphere.sampling import ANGLE, FREQ, RADIUS
@@ -395,7 +395,7 @@ def measure(case, method, root, mesh_path, gpu, *, dg_courant=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--method", choices=("yee", *INTERFACE_MATCHING), required=True)
+    parser.add_argument("--method", choices=("yee", *MATCHING_PROFILES), required=True)
     parser.add_argument("--mesh-path", type=Path)
     parser.add_argument("--gpu", type=int)
     for key, value in asdict(Case()).items():

@@ -512,21 +512,19 @@ class Model:
             from gprMax.dgtd.runtime import DGGeometry
 
             _warn_spatial_courant(grid.dgtd.interface_matching, self.dt_mod)
+            # Include the HSG coupling surfaces in the choice of interface width.
+            grid.dgtd_hsg_bounds = [
+                (
+                    np.array((sg.i0, sg.j0, sg.k0)) - sg.is_os_sep,
+                    np.array((sg.i1, sg.j1, sg.k1)) + sg.is_os_sep,
+                )
+                for sg in self.subgrids
+            ]
             if getattr(grid, "dgtd_geometry", None) is None:
                 grid.dgtd_geometry = DGGeometry.prepare(grid)
-            else:
-                # A reused mesh can have moving sources in a new shot.
-                grid.dgtd_geometry.link.check_ownership(grid)
-            link = grid.dgtd_geometry.link
-            for sg in self.subgrids:
-                lo = np.array((sg.i0, sg.j0, sg.k0)) - sg.is_os_sep
-                hi = np.array((sg.i1, sg.j1, sg.k1)) + sg.is_os_sep
-                if np.all(link.lo - link.halo <= hi) and np.all(link.hi + link.halo >= lo):
-                    label = "one-cell" if link.halo == 1 else "three-cell"
-                    raise ValueError(
-                        f"The DGTD subgrid or its {label} exterior layer overlaps a Yee subgrid "
-                        "(SubGridHSG)"
-                    )
+            elif not grid.dgtd_geometry.link.can_reuse(grid):
+                # Moving sources can change the available exterior on a reused mesh.
+                grid.dgtd_geometry.bind_interface(grid)
         # Check the actual moved sources and the resolved DG mesh bounds.
         if grid.ntff_monitors:
             from gprMax.ntff.interface import validate_ntff_source_enclosure

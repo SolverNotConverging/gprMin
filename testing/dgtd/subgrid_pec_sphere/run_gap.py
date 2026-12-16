@@ -86,8 +86,8 @@ if __name__ == "__main__":
     add_interface_matching(parser)
     parser.add_argument("--integrator", choices=("both", "verlet", "lts-verlet"), default="both")
     args = parser.parse_args()
-    if args.interface_matching != "none" and args.integrator != "verlet":
-        parser.error("--interface-matching three-row requires --integrator verlet")
+    if args.interface_matching not in ("none", "auto") and args.integrator != "verlet":
+        parser.error(f"--interface-matching {args.interface_matching} requires --integrator verlet")
     methods = ("verlet", "lts-verlet") if args.integrator == "both" else (args.integrator,)
     for method in methods:
         if (args.output / (method + ".log")).exists():

@@ -1453,8 +1453,52 @@ def test_three_row_checks_whole_shell_and_reused_grid(monkeypatch, obstacle):
         grid.sar_monitors = [SimpleNamespace(sampling_cells=coord[None, :])]
     with pytest.raises(ValueError, match="Yee|DGTD|three-row|PML"):
         link.check_ownership(grid)
+    grid.dgtd.interface_matching = "auto"
+    grid.dgtd.time_integrator = "verlet"
+    grid.dt = 1 / (gprMax.config.c * np.sqrt(3))
+    fallback = YeeCoupling(op, grid, 1.0)
+    assert fallback.profile == "none" and fallback.storage is None and fallback.halo == 1
+    assert fallback.can_reuse(grid) == (obstacle not in ("source", "frill"))
     grid.dgtd.interface_matching = "none"
     assert YeeCoupling(op, grid, 1.0).halo == 1
+
+
+def test_auto_rechecks_moving_sources_and_never_bypasses_whitney_checks(monkeypatch):
+    grid, op = _matched_box(monkeypatch)
+    grid.dgtd.interface_matching = "auto"
+    grid.dgtd.time_integrator = "verlet"
+    grid.dt = 1 / (gprMax.config.c * np.sqrt(3))
+    link = YeeCoupling(op, grid, 1.0)
+    assert link.profile == "spatial-only" and link.can_reuse(grid)
+    grid.hertziandipoles = [SimpleNamespace(coord=np.array([2, 6, 6]))]
+    assert not link.can_reuse(grid)
+    outside = YeeCoupling(op, grid, 1.0)
+    assert outside.profile == "none"
+    grid.hertziandipoles.clear()
+    assert not outside.can_reuse(grid)
+    assert YeeCoupling(op, grid, 1.0).profile == "spatial-only"
+    grid.dgtd_hsg_bounds = [(np.zeros(3), np.full(3, 2))]
+    assert YeeCoupling(op, grid, 1.0).profile == "none"
+    grid.dgtd_hsg_bounds = [(np.zeros(3), np.full(3, 3))]
+    with pytest.raises(ValueError, match="one-cell"):
+        YeeCoupling(op, grid, 1.0)
+    grid.dgtd_hsg_bounds = []
+    grid.hertziandipoles = [SimpleNamespace(coord=np.array([3, 6, 6]))]
+    with pytest.raises(ValueError, match="Place Yee sources"):
+        YeeCoupling(op, grid, 1.0)
+
+
+def test_auto_uses_available_space_and_host_geometry(monkeypatch):
+    grid, op = _matched_box(monkeypatch, pad=3)
+    grid.dgtd.interface_matching = "auto"
+    grid.dgtd.time_integrator = "verlet"
+    grid.dt = 1 / (gprMax.config.c * np.sqrt(3))
+    grid.pmls["thickness"]["x0"] = 1
+    assert YeeCoupling(op, grid, 1.0).profile == "none"
+    grid.pmls["thickness"]["x0"] = 0
+    grid.dl[1] = 0.5
+    op.vertices[:, 1] *= 0.5
+    assert YeeCoupling(op, grid, 1.0).profile == "none"
 
 
 def test_three_row_clearance_and_cubic_cells(monkeypatch):
