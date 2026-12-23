@@ -23,6 +23,22 @@ inline float ab_predict(float u, float previous, float older, int ratio, int pha
     return u + t * (u - previous) + 0.5f * (t2 + t) * (u - 2 * previous + older);
 }
 
+// RK startup shares the AB operator. The first stage already computes
+// exactly the rate needed for each tier's next history entry.
+kernel void planar_start(device const int *ids, device float *state, device const float *rhs,
+                         device float *previous, device float *older, device float *residual,
+                         constant int &save, constant float &a, constant float &b,
+                         constant float &dt, uint i [[thread_position_in_grid]])
+{
+    if (save) {
+        older[i] = previous[i];
+        previous[i] = rhs[i];
+    }
+    float r = fma(a, residual[i], dt * rhs[i]);
+    residual[i] = r;
+    state[ids[i]] = fma(b, r, state[ids[i]]);
+}
+
 kernel void planar_ab(device const int *ids, device float *state, device const float *rhs,
                       device float *previous, device float *older, constant int &stride,
                       constant int &phase, constant float &dt, uint i [[thread_position_in_grid]])

@@ -1,5 +1,7 @@
 # DGTD acceleration audit for Cython/OpenMP, CUDA and Metal
 
+For the triangular solver on `dgtd_2d`, see the [Apple Silicon timings and accuracy checks](METAL_2D.md).
+
 For the implemented CUDA paths, validation and timing data, see [CUDA results](CUDA_RESULTS.md). The audit below describes the earlier baseline.
 
 Use the [CUDA implementation plan](CUDA_IMPLEMENTATION.md) for the NVIDIA server. The audit covers `DGTD_subgrid` at `8e2eb63cdd92d3da987215c121f531f5e62bc7a2`. Measurements were made on CPU and CUDA. Metal coverage is based on source inspection, host-side checks and review of the Apple GPU tests.

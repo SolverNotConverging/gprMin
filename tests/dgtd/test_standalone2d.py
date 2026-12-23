@@ -99,6 +99,92 @@ def test_time_order_with_auxiliary_states(family, method, order):
     assert errors[1] < errors[0] / 2 ** (order - 0.5)
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("family", ["TE", "TM"])
+@pytest.mark.parametrize("method,ticks", [("ab3", 1), ("lts-ab3", 4)])
+def test_metal_ab_startup_and_line_loads(metal_dgtd_device, family, method, ticks):
+    """Compare every field and UPML history across RK startup and the first AB steps."""
+    from gprMax.dgtd.metal import Metal
+
+    op = _pair(family, method, p=4)
+    rates = np.zeros_like(op.uv)
+    rates[:, :, 0] = 0.75
+    rates[1, :, 1] = 2.0
+    op.pml_nodes[:] = True
+    system = Evolution2D(op, rates)
+    plan = SimpleNamespace(dt=0.001, ticks=ticks, strides=np.array([1, ticks]))
+    # A shared-edge load touches both tiers. A gated transverse load only
+    # touches the slow triangle and switches off after RK startup.
+    axial, transverse = g.HertzianDipole, g.MagneticDipole
+    if family == "TE":
+        axial, transverse = transverse, axial
+    objects = [
+        axial((0.5, 0.5, np.inf), "z", "pulse"),
+        transverse((0.8, 0.7, np.inf), "x", "pulse", start=0.0005, stop=2.5 * ticks * plan.dt),
+    ]
+    pulse = SimpleNamespace(calculate_value=lambda t, dt: np.cos(90 * t))
+    lines = LineSources(op, objects, {"pulse": pulse}, plan.dt)
+    cpu = PlanarStepper(OpenMP(1), system, (), plan, lines=lines)
+    gpu = PlanarStepper(Metal.standalone(op, metal_dgtd_device), system, (), plan, lines=lines)
+    cpu.state[: op.size] = np.random.default_rng(42).normal(size=op.size)
+    gpu.state.set(cpu.state)
+    for _ in range(6):
+        cpu.step()
+        gpu.step()
+        np.testing.assert_allclose(gpu.state.get(), cpu.state, rtol=1e-5, atol=2e-6)
+    assert np.linalg.norm(cpu.state[op.size :]) > 0
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("family", ["TE", "TM"])
+@pytest.mark.parametrize("indicator", ["gradient", "divergence"])
+def test_metal_planar_pilot(metal_dgtd_device, monkeypatch, family, indicator):
+    """Mark from peak energy-scaled derivatives, with no per-sample readback."""
+    from gprMax.dgtd.metal import Metal
+    from gprMax.dgtd.refinement2d import Pilot2D
+
+    op = _pair(family, "rk4", p=1)
+    op.inverse_mass[:] = [[2, 3, 4], [5, 7, 11]]
+    op.pml_nodes[0, 0] = True
+    policy = g.DGTDMeshRefinement(indicator=indicator, fraction=1)
+    host, device = Pilot2D(op, policy), Pilot2D(op, policy)
+    backend = Metal.standalone(op, metal_dgtd_device)
+    state = backend.zeros(op.size + 6)  # The volume precedes any auxiliary or interface rows.
+    volume = state[: op.size]
+    assert not host.bind_device(np.zeros(op.size))
+    assert device.bind_device(state)
+    values = np.random.default_rng(37).normal(size=(op.k, op.n, 3)).astype(np.float32)
+    for factor in (0.2, 1.0, -0.4):
+        fields = factor * values
+        host.sample(fields)
+        volume.set(fields)
+        with monkeypatch.context() as patch:
+            patch.setattr(backend.queue, "synchronise", lambda: pytest.fail("pilot readback"))
+            device.sample(None)
+    expected, actual = host.targets(op), device.targets(op)
+    assert device.count == 3
+    np.testing.assert_array_equal(device.marked, [1])
+    np.testing.assert_allclose(device.scores, host.scores, rtol=2e-6)
+    for observed, reference in zip(actual, expected):
+        np.testing.assert_allclose(observed, reference)
+
+
+@pytest.mark.gpu
+def test_metal_pilot_preserves_nonfinite_samples(metal_dgtd_device):
+    from gprMax.dgtd.metal import Metal
+    from gprMax.dgtd.refinement2d import Pilot2D
+
+    op = _pair("TM", "rk4", p=1)
+    pilot = Pilot2D(op, g.DGTDMeshRefinement())
+    state = Metal.standalone(op, metal_dgtd_device).zeros(op.size)
+    assert pilot.bind_device(state)
+    for value in (np.nan, 0.0):
+        state.set(np.full(op.size, value))
+        pilot.sample(None)
+    with pytest.raises(FloatingPointError, match="Nonfinite 2D pilot"):
+        pilot.targets(op)
+
+
 def test_mode_contract():
     lo = (0.0, 0.0, 0.0)
     region = g.DGTDDomain(lo, (1.0, np.inf, 1.0))
@@ -182,7 +268,10 @@ def test_rotated_solutions(tmp_path, family):
 
 @requires_gmsh
 @pytest.mark.integration
-def test_amr_scan_snapshot_and_stopping(tmp_path):
+@pytest.mark.parametrize("metal", [None, pytest.param(True, marks=pytest.mark.gpu, id="metal")])
+def test_amr_scan_snapshot_and_stopping(tmp_path, metal, request):
+    if metal:
+        request.getfixturevalue("metal_dgtd_device")
     scene = _scene("TM", "z", refine=True)
     region = scene.dgtd_domain
     region.solver = replace(
@@ -195,13 +284,13 @@ def test_amr_scan_snapshot_and_stopping(tmp_path):
     )
     scene.add(g.SrcSteps(p1=(0.01, 0, 0)))
     scene.add(g.RxSteps(p1=(0.01, 0, 0)))
-    region.add(g.RxArray(p1=(0.08, 0.07, np.inf), p2=(0.1, 0.07, np.inf), dl=(0.01, 0, 0)))
+    region.add(g.RxArray(p1=(0.085, 0.075, np.inf), p2=(0.105, 0.075, np.inf), dl=(0.01, 0, 0)))
     region.add(
         g.Snapshot(
             p1=(0.0, 0.0, 0.0),
             p2=(0.22, 0.16, np.inf),
             dl=(0.01, 0.01, 0.0),
-            iterations=1,
+            time=0.9e-9,
             filename="snap",
             fileext=".h5",
         )
@@ -213,6 +302,8 @@ def test_amr_scan_snapshot_and_stopping(tmp_path):
         outputfile=tmp_path / "scan",
         log_level=40,
         hide_progress_bars=True,
+        metal=metal,
+        gpu_precision="single" if metal else "double",
     )
     for i in (1, 2):
         with h5py.File(tmp_path / f"scan{i}.h5") as h:
@@ -223,9 +314,17 @@ def test_amr_scan_snapshot_and_stopping(tmp_path):
             )
             assert len(h["dgtd/convergence/field_energy_J_per_m"]) > 0
             assert h["dgtd/mesh_refinement/pass_1"].attrs["samples"] > 0
-    with h5py.File(next(tmp_path.rglob("snap.h5"))) as h:
-        assert h["Ez"].shape == (22, 16, 1)
-        assert not h["Hz"][:].any()
+            assert h["dgtd"].attrs["backend"] == ("Metal" if metal else "OpenMP")
+            with h5py.File(tmp_path / f"scan{i}_snaps/snap.h5") as snap:
+                assert snap["Ez"].shape == (22, 16, 1)
+                assert not snap["Hz"][:].any()
+                assert np.max(abs(snap["Ez"][:])) > 0
+                # The stepped RxArray lies at snapshot cell centres.
+                index = snap.attrs["iteration"]
+                expected = [h[f"rxs/rx{j}/Ez"][index] for j in (2, 3, 4)]
+                np.testing.assert_allclose(
+                    snap["Ez"][7 + i : 10 + i, 7, 0], expected, rtol=2e-5 if metal else 1e-10
+                )
 
 
 @requires_gmsh
@@ -250,14 +349,29 @@ def test_device_equivalence(tmp_path, gpu_device, family, method):
 
 @requires_gmsh
 @pytest.mark.integration
-@pytest.mark.parametrize("family,method", [("TE", "rk4"), ("TM", "lts-ab3")])
-def test_metal_equivalence(tmp_path, metal_dgtd_device, family, method):
-    expected = _run(tmp_path / "cpu", _scene(family, "z", method, dispersion=True))
+@pytest.mark.gpu
+@pytest.mark.parametrize("family", ["TE", "TM"])
+@pytest.mark.parametrize("axis,method", [("z", "rk4"), ("x", "ab3"), ("y", "lts-ab3")])
+def test_metal_equivalence(tmp_path, metal_dgtd_device, family, axis, method):
+    expected = _run(tmp_path / "cpu", _scene(family, axis, method, dispersion=True))
     actual = _run(
         tmp_path / "metal",
-        _scene(family, "z", method, dispersion=True),
+        _scene(family, axis, method, dispersion=True),
         metal=True,
         gpu_precision="single",
     )
     for host, device in zip(expected, actual):
         np.testing.assert_allclose(device, host, rtol=2e-3, atol=np.max(abs(host)) * 2e-4)
+    with h5py.File(tmp_path / "cpu.h5") as cpu, h5py.File(tmp_path / "metal.h5") as gpu:
+        ref, dg = cpu["dgtd"], gpu["dgtd"]
+        assert dg.attrs["backend"] == "Metal" and dg.attrs["field_precision"] == "single"
+        assert dg["final_fields"].dtype == np.float32
+        assert dg.attrs["time_integrator"] == method
+        if method != "rk4":
+            np.testing.assert_array_equal(dg["element_time_stride"], ref["element_time_stride"])
+        assert dg.attrs["field_energy_J_per_m"] == pytest.approx(
+            ref.attrs["field_energy_J_per_m"], rel=2e-4, abs=0
+        )
+        for i in range(3):
+            host, device = ref["final_fields"][..., i], dg["final_fields"][..., i]
+            np.testing.assert_allclose(device, host, rtol=2e-3, atol=2e-4 * np.max(abs(host)))

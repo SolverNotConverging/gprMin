@@ -68,6 +68,33 @@ The load uses the inverse physical triangle mass and is shared between
 incident elements at a common edge or vertex. Keep the drive away from
 walls, material discontinuities and the PML.
 
+Running on Apple Silicon
+========================
+
+Install the Metal and DGTD extras with
+``python -m pip install -e ".[metal,dgtd]"``. For either a standalone
+domain or a Yee grid containing a DGTD patch, select the device in
+``g.run``. Leave ``DGTDSolver(backend="auto")`` at its default or set
+``backend="metal"`` explicitly.
+
+.. code-block:: python
+
+    g.run(scenes=[scene], outputfile="cylinder_tm_metal",
+          metal=True, gpu_precision="single")
+
+Check the ``backend`` and ``field_precision`` attributes on the ``/dgtd``
+group in the output file. A Metal solve reports ``Metal`` and ``single``.
+For a double-precision reference, run the same scene with
+``cpu_precision="double"`` and omit the accelerator arguments.
+
+Metal advances the triangular fields and material histories, applies
+line, modal and plane-wave loads, and records probes and contour spectra.
+It also evaluates refinement indicators, interpolates snapshots and
+reduces the field energy at convergence checks. The CPU builds the mesh
+and sparse operators, solves port modes, generates waveforms, checks
+convergence and writes output. Small meshes can spend more time submitting
+GPU work than updating the fields. Compare timings on your own mesh.
+
 Planar update
 =============
 

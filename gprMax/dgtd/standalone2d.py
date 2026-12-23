@@ -191,15 +191,25 @@ def _advance(backend, op, medium, objects, plan, h5):
         incident.append(ports)
     stepper = PlanarStepper(backend, Evolution2D(op, plan.rates), incident, plan, lines=sources)
     device = not isinstance(stepper.state, np.ndarray)
-    if device:
+    full_sample = not device
+    if device and plan.pilot is not None:
+        full_sample = not plan.pilot.bind_device(stepper.state)
+    elif device:
         probes.bind_device(backend, stepper.state)
-    full_sample = not device or plan.pilot is not None or ports.modal or waves.monitors
+        full_sample = not (ports.bind_device(stepper.state) and waves.bind_device(stepper.state))
+    device_energy = stopping is not None and hasattr(backend, "bind_energy")
+    if device_energy:
+        stopping.energy = backend.bind_energy(np.arange(op.k), op.mass, 0.5 / op.inverse_mass)
+    # Amortise command-buffer submission across short clocks. A readback
+    # (snapshot, stopping check or final state) always flushes pending work.
+    batch = max(1, 16 // plan.ticks)
     converged = False
     tic = perf_counter()
     for i in range(steps):
         check = stopping and i and i % stopping.stride == 0
         state = None
-        if full_sample or check or i in probes.snapshots or i + 1 == steps:
+        snapshot = i in probes.snapshots and not probes.device_snapshots
+        if full_sample or (check and not device_energy) or snapshot or i + 1 == steps:
             state = stepper.fields()
         if plan.pilot is not None:
             plan.pilot.sample(state)
@@ -208,12 +218,14 @@ def _advance(backend, op, medium, objects, plan, h5):
             ports.sample(state, i)
             waves.sample(state, i)
             if check:
-                converged = stopping.check(i, state)
+                converged = stopping.check(i, stepper.state if device_energy else state)
         if converged or i + 1 == steps:
             break
         stepper.step()
-        if hasattr(backend, "submit"):
+        if hasattr(backend, "submit") and (i + 1) % batch == 0:
             backend.submit()
+    if state is None:  # An on-device convergence check ended the run early.
+        state = stepper.fields()
     if not np.isfinite(state).all():
         raise FloatingPointError("Nonfinite 2D DGTD fields")
     if plan.pilot is not None:

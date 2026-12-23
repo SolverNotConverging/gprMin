@@ -18,6 +18,7 @@ class Pilot2D:
         self.op, self.policy = op, policy
         self.count = 0
         self.scores = np.zeros(op.k)
+        self.device_sample = None
         self.eligible = ~op.pml_nodes.any(axis=1)
         self.method = policy.indicator
         if self.method == "auto":
@@ -26,8 +27,21 @@ class Pilot2D:
         self.length = np.sqrt(op.mass.sum(axis=(1, 2)))
         self.transform = np.linalg.inv(op.xyz[:, 1:] - op.xyz[:, :1])
 
+    def bind_device(self, state):
+        """Keep peak scores on the Metal queue alongside the P1 nodal fields."""
+        if not hasattr(state, "bind_pilot"):
+            return False
+        from .metal_observations import planar_pilot_indicator
+
+        self.device_scores, self.device_sample = planar_pilot_indicator(state, self)
+        return True
+
     def sample(self, state):
         """Use physical gradients of energy-scaled components for mesh marking."""
+        if self.device_sample is not None:
+            self.device_sample()
+            self.count += 1
+            return
         op = self.op
         fields = state.reshape(op.k, op.n, 3) / np.sqrt(op.inverse_mass[:, None])
         gradient = self.transform @ (fields[:, 1:] - fields[:, :1])
@@ -40,6 +54,8 @@ class Pilot2D:
         self.count += 1
 
     def targets(self, base, number=0):
+        if self.device_sample is not None:
+            self.scores[:] = self.device_scores.get()
         scores = np.where(self.eligible, self.scores, 0)
         if not np.isfinite(scores).all():
             raise FloatingPointError("Nonfinite 2D pilot")

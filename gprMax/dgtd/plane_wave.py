@@ -107,6 +107,35 @@ def interface_faces(op, obj, label="DGTD TF/SF box"):
     return k, f, np.where(inside[k], 1.0, -1.0)
 
 
+def _metal_incident(backend, wave, delay, matrix, dofs, rhs):
+    """Bind a retarded trace and its sparse lift for either mesh dimension."""
+    dt = wave.dt
+    # Store whole and fractional sample delays separately so the Metal
+    # interpolation keeps substep resolution even late in a long run.
+    units = delay / dt
+    whole = np.floor(units)
+    delays = backend.buffer(np.column_stack((whole, units - whole)))
+    samples, correction = backend.zeros(len(delay)), backend.zeros(len(dofs))
+    sample = backend.kernel(
+        "dgtd_incident_trace",
+        len(delay),
+        delays,
+        backend.buffer(wave.table.astype(float, copy=False)),
+        samples,
+        len(wave.table),
+        *divmod((wave.stop - wave.start) / dt, 1.0),
+    )
+    project = backend.matrix(matrix, samples, correction)
+    add = backend.kernel("dgtd_tfsf_lift", len(dofs), backend.buffer(dofs), correction, rhs)
+
+    def stage(t, step=0.0):
+        sample(*divmod((t - wave.start) / dt, 1.0), step / dt)
+        project()
+        add()
+
+    return stage
+
+
 class PlaneWave:
     def __init__(self, obj, op, backend, rhs, waveforms, dt, duration, pml_nodes):
         p = obj.kwargs
@@ -256,29 +285,7 @@ class PlaneWave:
                 add(indices, correction, rhs)
 
         elif not isinstance(rhs, np.ndarray):
-            # Store whole and fractional sample delays separately so the Metal
-            # interpolation keeps substep resolution even late in a long run.
-            units = delay / dt
-            whole = np.floor(units)
-            delays = backend.buffer(np.column_stack((whole, units - whole)))
-            samples, correction = backend.zeros(len(delay)), backend.zeros(len(dofs))
-            sample = backend.kernel(
-                "dgtd_incident_trace",
-                len(delay),
-                delays,
-                backend.buffer(self.table.astype(float, copy=False)),
-                samples,
-                len(self.table),
-                *divmod((self.stop - self.start) / dt, 1.0),
-            )
-            project = backend.matrix(matrix, samples, correction)
-            add = backend.kernel("dgtd_tfsf_lift", len(dofs), backend.buffer(dofs), correction, rhs)
-
-            def stage(t, step=0.0):
-                sample(*divmod((t - self.start) / dt, 1.0), step / dt)
-                project()
-                add()
-
+            stage = _metal_incident(backend, self, delay, matrix, dofs, rhs)
         else:
 
             def stage(t, step=0.0):

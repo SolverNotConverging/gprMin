@@ -260,6 +260,15 @@ class DGTDRuntime2D:
         self.state = state = backend.zeros(count)
         self.rhs = backend.zeros(count)
         self.volume = state[: op.size]
+        self.full_sample = True
+        if self.submit and self.pilot is not None:
+            self.full_sample = not self.pilot.bind_device(self.volume)
+        elif self.submit and self.monitors:
+            probes, ports, waves = self.monitors
+            probes.bind_device(backend, self.volume)
+            self.full_sample = not (
+                ports.bind_device(self.volume) and waves.bind_device(self.volume)
+            )
         end = op.size + len(link.edge_ids)
         edges, boundary_h = state[op.size : end], state[end:]
         self.read_e = backend.fields(grid, "E", link.edge_ids, edges, store=False)
@@ -271,13 +280,18 @@ class DGTDRuntime2D:
         self._bind_verlet(backend)
         self.graph = None
         self.repeats = self.steps // self.span
-        if isinstance(backend, CUDA) and not self.sources:
-            from .cuda_graph import capture
-
+        if not self.sources and (isinstance(backend, CUDA) or getattr(backend, "indirect", False)):
             # Complete blocks have identical immutable kernel arguments.
             # Bound graph size when the DG mesh sets a very short clock.
             batch = max(i for i in range(1, min(8, self.repeats) + 1) if self.repeats % i == 0)
-            self.graph = capture(backend, [partial(self._block, self.span)] * batch, min_actions=1)
+            if isinstance(backend, CUDA):
+                from .cuda_graph import capture
+
+                self.graph = capture(
+                    backend, [partial(self._block, self.span)] * batch, min_actions=1
+                )
+            else:
+                self.graph = backend.capture(self._blocks, batch)
             self.tick = 0
             if self.graph:
                 self.repeats //= batch
@@ -399,25 +413,33 @@ class DGTDRuntime2D:
 
     def _shear(self, backend, update, matrix, active, step, laws):
         """Apply the curl and advance each selected material at its midpoint."""
-        curl = backend.matrix(matrix.tocsr(), self.state, self.rhs)
-        solves = []
+        matrix = matrix.tocsr()
+        materials = []
         for rows, gamma, poles in laws:
             ids = rows[active[rows]].astype(np.int32)
             if not len(ids):
                 continue
             params = _midpoint_coefficients(1.0, -gamma, gamma, poles, step)
-            size = 2 * len(ids) * len(poles)
+            materials.append((ids, len(poles), params))
+        source = None
+        if self.sources and active.any():
+            source = self._source(backend, active, step)
+        if source is None and hasattr(backend, "planar_shear"):
+            fused = backend.planar_shear(matrix, self.state, step, materials)
+            if fused is not None:
+                return fused
+        curl = backend.matrix(matrix, self.state, self.rhs)
+        solves = []
+        for ids, poles, params in materials:
+            size = 2 * len(ids) * poles
             if size > np.iinfo(np.int32).max:
                 raise ValueError("DGTD polarization history exceeds kernel index range")
             history = backend.zeros(max(1, size))
             self.histories.append(history)
             solve = _bind_midpoint(
-                backend, len(poles), backend.buffer(ids), params, self.state, self.rhs, history
+                backend, poles, backend.buffer(ids), params, self.state, self.rhs, history
             )
             solves.append(partial(solve, step))
-        source = None
-        if self.sources and active.any():
-            source = self._source(backend, active, step)
 
         def shear(midpoint):
             curl()
@@ -431,11 +453,15 @@ class DGTDRuntime2D:
 
     def _source(self, backend, active, step):
         op = self.geometry.op
+        lines, ports, waves = self.sources
+        if hasattr(backend, "planar_sources"):
+            return backend.planar_sources(
+                op, self.rhs, (ports, waves), lines=lines, active=active, step=step
+            )
         forcing = np.zeros((op.k, op.n, 3))
         scaling = op.inverse_mass[:, None, :] * active[: op.size].reshape(forcing.shape)
         values = backend.zeros(op.size)
         add = backend.add_edge_impulse(self.rhs[: op.size], values)
-        lines, ports, waves = self.sources
         device = self.device
 
         def source(midpoint):
@@ -468,21 +494,29 @@ class DGTDRuntime2D:
         else:
             self.tick += 1
 
+    def _blocks(self, count):
+        for _ in range(count):
+            self._block(self.span)
+
     def _half_step(self):
         if self.graph:
             for _ in range(self.repeats):
                 self.graph()
             self.tick += self.steps
         else:
-            for _ in range(self.repeats):
-                self._block(self.span)
+            self._blocks(self.repeats)
 
     def magnetic(self):
         self.read_e()
         if self.pilot is not None or self.monitors:
             op = self.geometry.op
-            volume = self.volume.get() if self.device else self.volume
-            fields = volume.reshape(op.k, op.n, 3)
+            fields = None
+            probes = self.monitors[0] if self.monitors else None
+            if self.full_sample or (
+                probes and self.iteration in probes.snapshots and not probes.device_snapshots
+            ):
+                volume = self.volume.get() if self.device else self.volume
+                fields = volume.reshape(op.k, op.n, 3)
             if self.pilot is not None:
                 self.pilot.sample(fields)
             for monitor in self.monitors:

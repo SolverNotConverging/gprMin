@@ -1,6 +1,6 @@
 """Conforming two-sided DG traces on oriented, straight cuts of a triangle mesh."""
 
-from functools import lru_cache
+from functools import cached_property, lru_cache
 
 import numpy as np
 from scipy import sparse
@@ -75,6 +75,43 @@ def _indices(order):
         local = np.flatnonzero(powers[:, i] == 0)
         ids.append(local[np.argsort(powers[local, (i + 2) % 3])])
     return np.array(ids)
+
+
+class LineDFT:
+    """Stream edge-node spectra for a one-sided port or a two-sided DG cut."""
+
+    def __init__(self, ids, count):
+        self.ids, self.count = ids, count
+        self.device = None
+
+    @cached_property
+    def total(self):
+        """Allocate host storage only when the backend needs it."""
+        return np.zeros((self.count, *self.ids.shape[1:], 3), complex)
+
+    def bind_device(self, state):
+        """Keep all field samples on a backend with a streaming surface DFT."""
+        if not hasattr(state, "bind_surface_dft"):
+            return False
+        indices = (3 * self.ids[..., None] + np.arange(3)).ravel()
+        self.device = state.bind_surface_dft(indices, self.count)
+        self.state = state
+        return True
+
+    def sample(self, state, weights):
+        if self.device is not None:
+            self.device.record(self.state, weights)
+        else:
+            traces = state.reshape(-1, 3)[self.ids]
+            fields = traces[0] if len(traces) == 1 else traces.mean(axis=0)
+            self.total += weights[:, None, None, None] * fields
+
+    def spectrum(self):
+        """Average the two limits after the DFT, only at checkpoints or output."""
+        if self.device is None:
+            return self.total
+        data = self.device.sums.get().view(np.complex64)
+        return data.reshape(self.count, *self.ids.shape, 3).mean(axis=1, dtype=complex)
 
 
 class LineTrace:

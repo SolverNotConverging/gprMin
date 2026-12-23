@@ -12,7 +12,7 @@ from .geometry import quadrature
 from .line_modes import LineApertureFEM
 from .native_ports import _band, _modal_waveform, _row, mode_indices, write_modal_results
 from .plane_wave import PLANE_WAVES
-from .traces2d import LineTrace, line_derivative, port_line
+from .traces2d import LineDFT, LineTrace, line_derivative, port_line
 from .vector_modes import port_order
 from .vector_port import _drive_signals, _factor_rows
 
@@ -203,7 +203,7 @@ class LinePort:
             self._drive(launch, solved, steps)
         # Sample just the reference edge nodes. Stream their DFT so that
         # storage does not grow with the total number of time steps.
-        self.measured = np.zeros((len(self.frames), *trace.ids.shape[1:], 3), complex)
+        self.dft = LineDFT(trace.ids[1:] if self._forward_only else trace.ids, len(self.frames))
         bary, _ = quadrature(1, 2 * trace.p + 4 * trace.q + 5)
         transfer = fem.ref.basis(bary)
         self.projection = np.asarray(
@@ -241,15 +241,11 @@ class LinePort:
             rhs.reshape(-1)[self.dofs] += (a + (phase - i) * (b - a)) @ self.drive_basis
 
     def sample(self, state, iteration):
-        if self._forward_only:
-            fields = state.reshape(-1, 3)[self.trace.ids[1]]
-        else:
-            fields = self.trace.sample(state)
         phase = np.exp(-2j * np.pi * self.frequencies * (iteration * self.dt))
-        self.measured += (self.dt * phase)[:, None, None, None] * fields
+        self.dft.sample(state, self.dt * phase)
 
     def spectra(self, dt, count):
-        v, i = np.einsum("fmveqc,feqc->vmf", self.projection, self.measured)
+        v, i = np.einsum("fmveqc,feqc->vmf", self.projection, self.dft.spectrum())
         return v, i, (v + i) / 2, (v - i) / 2, np.isfinite(v) & np.isfinite(i), self.impedance
 
     def write_termination(self, group):
@@ -331,6 +327,9 @@ class Ports2D:
                 self.modal.append(
                     LinePort(op, obj, None if fields_only else drive, band, waveforms, dt, steps)
                 )
+
+    def bind_device(self, state):
+        return all(port.dft.bind_device(state) for port in self.modal)
 
     def sample(self, state, iteration):
         for port in self.modal:

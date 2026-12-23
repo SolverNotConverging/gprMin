@@ -164,22 +164,29 @@ class FieldSnapshot:
         path = Path(directory) / obj.filename
         self.path = path.with_suffix(ext) if path.suffix in (".h5", ".vtkhdf") else path.with_name(path.name + ext)
 
-    def write(self, data, backend=None):
+    def write(self, data, backend=None, *, active=COMPONENTS):
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
         sampled = None
-        components = [COMPONENTS.index(field) for field in self.fields]
+        components = [active.index(field) if field in active else -1 for field in self.fields]
         if hasattr(data, "gpudata"):
             from .cuda_observations import snapshot
 
             sampled = snapshot(backend, data, self.cells, self.weights, components)
         elif hasattr(data, "interpolate_snapshot"):
-            sampled = data.interpolate_snapshot(self.cells, self.weights, components)
+            sampled = data.interpolate_snapshot(
+                self.cells, self.weights, components, stride=len(active)
+            )
 
         def interpolate(field):
+            index = self.fields.index(field)
             if sampled is not None:
-                return sampled[self.fields.index(field)].reshape(self.shape)
-            values = np.einsum("ij,ij->i", data[self.cells, :, COMPONENTS.index(field)], self.weights)
+                return sampled[index].reshape(self.shape)
+            component = components[index]
+            if component < 0:
+                values = np.zeros(len(self.cells))
+            else:
+                values = np.einsum("ij,ij->i", data[self.cells, :, component], self.weights)
             values[self.cells < 0] = np.nan
             return values.reshape(self.shape)
 

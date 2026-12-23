@@ -105,27 +105,40 @@ def test_nonmatching_trace_power_and_constant_fields(mode, axis, profile):
 
 
 @pytest.mark.parametrize("mode", ["TM", "TE"])
-def test_nested_verlet_is_reversible_across_missing_tiers(mode):
+@pytest.mark.parametrize("device", ["cpu", pytest.param("metal", marks=pytest.mark.gpu)])
+def test_nested_verlet_is_reversible_across_missing_tiers(mode, device, request):
     grid, op = _patch(mode, "y")
     link = YeeCoupling2D(op, grid)
+    if device == "metal":
+        from gprMax.dgtd.metal import Metal
+
+        backend = Metal.standalone(op, request.getfixturevalue("metal_dgtd_device"))
+        tolerance = 2e-6
+    else:
+        backend = OpenMP(1)
+        tolerance = 1e-13
     runtime = DGTDRuntime2D.__new__(DGTDRuntime2D)
     runtime.geometry = SimpleNamespace(op=op, link=link, strides=np.array([1, 1, 4, 4, 8]))
     runtime.sources, runtime.histories = (), []
     runtime.dt, runtime.tick = op.dt_limit / 8, 0
     n = op.size + len(link.edge_ids) + len(link.h_ids)
     initial = np.random.default_rng(91).normal(size=n)
-    runtime.state, runtime.rhs = initial.copy(), np.zeros(n)
-    runtime._bind_verlet(OpenMP(1))
+    runtime.state, runtime.rhs = backend.buffer(initial.copy()), backend.zeros(n)
+    runtime._bind_verlet(backend)
     magnetic = np.r_[
         np.tile([name.startswith("H") for name in op.components], op.n * op.k),
         np.zeros(len(link.edge_ids), bool),
         np.ones(len(link.h_ids), bool),
     ]
-    for _ in range(2):
+    for index in range(2):
         runtime._block(8)
-        runtime.state[magnetic] *= -1
+        # On Metal this is a synchronized, writable view of the live shared buffer.
+        state = np.asarray(runtime.state)
+        if index == 0:
+            assert np.linalg.norm(state - initial) > 0.01 * np.linalg.norm(initial)
+        state[magnetic] *= -1
     assert runtime.tick == 16
-    np.testing.assert_allclose(runtime.state, initial, atol=1e-13, rtol=1e-13)
+    np.testing.assert_allclose(state, initial, atol=tolerance, rtol=tolerance)
 
 
 def test_physical_axes_ownership_and_moving_source():
@@ -197,8 +210,10 @@ def _run(
     native=False,
     refine=False,
     gpu=None,
+    metal=None,
     local=False,
     scan=False,
+    monitors=(),
     profile="auto",
     frequency=1.5e9,
 ):
@@ -231,9 +246,18 @@ def _run(
                 g.Cylinder(p1=xyz(0.17, 0.14, 0), p2=xyz(0.17, 0.14), r=0.015, material_id="pec")
             )
         patch.add(g.DGTDMesh(max_frequency=2 * frequency, geometry_order=2, match_yee=matched))
-        patch.add(g.DGTDSolver(field_order=2, time_integrator=method, mesh_refinement=refine))
+        patch.add(
+            g.DGTDSolver(
+                field_order=2,
+                time_integrator=method,
+                mesh_refinement=refine,
+                backend="metal" if metal else "auto",
+            )
+        )
         if native:
             patch.add(g.Rx(p1=xyz(0.18, 0.14), id="native", outputs=[component]))
+        for monitor in monitors:
+            patch.add(monitor)
         s.add(patch)
     s.add(
         g.Waveform(wave_type="ricker", amp=0.005 if mode == "TE" else 1, freq=frequency, id="pulse")
@@ -252,8 +276,9 @@ def _run(
         scenes=[s],
         outputfile=path,
         cpu_precision="double",
-        gpu_precision="double",
+        gpu_precision="single" if metal else "double",
         gpu=gpu,
+        metal=metal,
         hide_progress_bars=True,
         log_level=40,
         geometry_fixed=scan,
@@ -264,6 +289,8 @@ def _run(
     with h5py.File(path.with_suffix(".h5")) as out:
         if coupled:
             attrs = out["dgtd"].attrs
+            assert attrs["backend"] == ("Metal" if metal else "CUDA" if gpu else "OpenMP")
+            assert attrs["field_precision"] == ("single" if metal else "double")
             assert attrs["mode"] == f"2D {mode}{axis}"
             assert attrs["time_integrator"] == method
             selected = ("none" if debye else "broadband") if profile == "auto" else profile
@@ -367,10 +394,7 @@ def test_pec_hole_has_no_interior_yee_field(tmp_path):
     np.testing.assert_array_equal(actual[1], 0)
 
 
-@pytest.mark.integration
-@pytest.mark.gpu
-@requires_gmsh
-@pytest.mark.parametrize(
+coupled_cases = pytest.mark.parametrize(
     "mode,method,debye,profile",
     [
         ("TM", "lts-verlet", False, "auto"),
@@ -380,6 +404,12 @@ def test_pec_hole_has_no_interior_yee_field(tmp_path):
         ("TE", "lts-verlet", False, "compact"),
     ],
 )
+
+
+@pytest.mark.integration
+@pytest.mark.gpu
+@requires_gmsh
+@coupled_cases
 def test_coupled_cpu_cuda_parity(tmp_path, gpu_device, mode, method, debye, profile):
     kwargs = dict(
         mode=mode, axis="z", method=method, debye=debye, profile=profile, soil=profile == "compact"
@@ -387,3 +417,73 @@ def test_coupled_cpu_cuda_parity(tmp_path, gpu_device, mode, method, debye, prof
     host = _run(tmp_path / "cpu", **kwargs)
     device = _run(tmp_path / "cuda", gpu=[gpu_device], **kwargs)
     np.testing.assert_allclose(device, host, rtol=1e-8, atol=1e-10 * np.max(abs(host)))
+
+
+def _compare_metal(tmp_path, mode, axis, method, **kwargs):
+    options = dict(mode=mode, axis=axis, method=method, **kwargs)
+    host = _run(tmp_path / "cpu", **options)
+    device = _run(tmp_path / "metal", metal=True, **options)
+    assert device.dtype == np.float32
+    with h5py.File(tmp_path / "cpu.h5") as cpu, h5py.File(tmp_path / "metal.h5") as gpu:
+        assert cpu["dgtd"].attrs["mesh_sha256"] == gpu["dgtd"].attrs["mesh_sha256"]
+        if method == "lts-verlet":
+            strides = gpu["dgtd/element_time_stride"][:]
+            np.testing.assert_array_equal(strides, cpu["dgtd/element_time_stride"][:])
+            assert gpu["dgtd"].attrs["slow_triangles"] == np.count_nonzero(strides > 1)
+        if kwargs.get("native"):
+            component = ("E" if mode == "TM" else "H") + axis
+            path = f"dgtd/rxs/rx1/{component}"
+            host = np.vstack((host, cpu[path][:]))
+            device = np.vstack((device, gpu[path][:]))
+    # The through, interior and upstream signals have different scales.
+    # A large direct pulse must not hide an error on the other side of the patch.
+    norms = np.linalg.norm(host, axis=1)
+    assert np.all(norms > 0)
+    assert np.all(np.linalg.norm(device - host, axis=1) < 1e-5 * norms)
+
+
+@pytest.mark.integration
+@pytest.mark.gpu
+@requires_gmsh
+@coupled_cases
+def test_coupled_cpu_metal_parity(tmp_path, metal_dgtd_device, mode, method, debye, profile):
+    _compare_metal(
+        tmp_path, mode, "z", method, debye=debye, profile=profile, soil=profile == "compact"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.gpu
+@requires_gmsh
+@pytest.mark.parametrize(
+    "mode,axis,options",
+    [("TM", "x", dict(debye=True)), ("TE", "y", dict(local=True, profile="none"))],
+)
+def test_metal_rotated_native_receiver(tmp_path, metal_dgtd_device, mode, axis, options):
+    """Measure both a host drive through Debye soil and a line radiating out of the patch."""
+    _compare_metal(tmp_path, mode, axis, "lts-verlet", native=True, **options)
+
+
+@pytest.mark.integration
+@pytest.mark.gpu
+@requires_gmsh
+def test_metal_coupled_ntff(tmp_path, metal_dgtd_device):
+    """Check complex spectra at the DG contour and after cylindrical projection."""
+    for name, metal in (("cpu", None), ("metal", True)):
+        monitors = [
+            g.NTFFSurface(p1=(0.14, 0.12, inf), p2=(0.2, 0.16, inf), id="box"),
+            g.NTFFFrequencyTransform("box", "band", [1.0e9, 1.5e9, 2.0e9], window="hann"),
+            g.NTFFFarField(theta=90, phi=[0, 45, 90], transform_id="band", outputs=["Ez"]),
+        ]
+        _run(tmp_path / name, "TM", "z", metal=metal, local=True, monitors=monitors)
+    with h5py.File(tmp_path / "cpu.h5") as cpu, h5py.File(tmp_path / "metal.h5") as gpu:
+        for key in (
+            "surface_dft/scalar",
+            "surface_dft/normal_derivative",
+            "far_field/ff1/fields/Ez",
+        ):
+            path = "dgtd/ntff/box/frequency/band/" + key
+            expected, actual = cpu[path][:], gpu[path][:]
+            norm = np.linalg.norm(expected, axis=1)
+            assert np.all(norm > 0)
+            assert np.all(np.linalg.norm(actual - expected, axis=1) < 1e-5 * norm)

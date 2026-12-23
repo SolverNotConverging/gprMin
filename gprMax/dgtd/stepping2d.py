@@ -13,12 +13,12 @@ class _Rows:
 
     def __init__(self, backend, matrix, state, ids=None, stride=1):
         self.ids, self.stride = ids, stride
-        self.matrix = matrix if ids is None else matrix[ids]
-        size = self.matrix.shape[0]
-        self.bias, self.rhs = backend.zeros(size), backend.zeros(size)
+        m = matrix if ids is None else matrix[ids]
+        size = m.shape[0]
+        self.rhs = backend.zeros(size)
+        self.bias = None if hasattr(backend, "planar_matrix") else backend.zeros(size)
         self.inject = None
         if isinstance(backend, OpenMP):
-            m = self.matrix
             if max(m.nnz, *m.shape) > np.iinfo(np.int32).max:
                 raise ValueError("DGTD planar operator exceeds 32-bit index range")
             self.evaluate = partial(
@@ -31,8 +31,10 @@ class _Rows:
                 self.bias,
                 self.rhs,
             )
+        elif self.bias is None:
+            self.evaluate = backend.planar_matrix(m, state, self.rhs)
         else:
-            self.evaluate = backend.matrix(self.matrix, state, self.rhs, bias=self.bias)
+            self.evaluate = backend.matrix(m, state, self.rhs, bias=self.bias)
         if ids is not None:
             args = (
                 backend.buffer(ids),
@@ -46,6 +48,8 @@ class _Rows:
                 self.update = partial(backend.kernels.planar_ab, backend.threads, *args)
             else:
                 self.update = backend.ab_kernel("planar_ab", size, "PPPPPiid", *args)
+            if hasattr(backend, "planar_matrix"):
+                self.start = backend.kernel("planar_start", size, *args[:-1], backend.zeros(size))
 
     def refresh(self, forcing, time):
         if forcing is not None:
@@ -68,32 +72,57 @@ class PlanarStepper:
     """
 
     def __init__(self, backend, system, sources, plan, *, lines=None):
-        self.system, self.sources = system, sources
+        self.system = system
+        self.sources = () if hasattr(backend, "planar_sources") else sources
         self.state = backend.zeros(system.size)
-        self.drive = np.zeros(system.size) if sources else None
+        self.drive = np.zeros(system.size) if self.sources else None
         self.dt, self.ticks = plan.dt, plan.ticks
         self.tick = 0
-        self.rk = _Rows(backend, system.matrix, self.state)
-        self.stage = backend.integrator(self.state, backend.zeros(system.size), self.rk.rhs)
         self.tiers = []
         if plan.strides is not None:
             stride = plan.strides[system.owners]
             for step in np.unique(stride):
                 ids = np.flatnonzero(stride == step).astype(np.int32)
                 self.tiers.append(_Rows(backend, system.matrix, self.state, ids, int(step)))
-        if lines and lines.loads:
-            for rows in (self.rk, *self.tiers):
-                rows.inject = lines.bind(backend, system.op, rows)
+        # On Metal, run RK startup directly over the disjoint AB tiers. This
+        # avoids uploading the entire operator and all its sources a second time.
+        self.rk = None
+        if not self.tiers or not hasattr(backend, "planar_matrix"):
+            self.rk = _Rows(backend, system.matrix, self.state)
+            self.stage = backend.integrator(self.state, backend.zeros(system.size), self.rk.rhs)
+        for rows in (*self.tiers, self.rk):
+            if rows is None:
+                continue
+            if hasattr(backend, "planar_sources"):
+                rows.inject = backend.planar_sources(
+                    system.op, rows.rhs, sources, lines=lines, ids=rows.ids
+                )
+            elif lines and lines.loads:
+                rows.inject = lines.bind(backend, system.op, rows.rhs, ids=rows.ids)
 
     def fields(self):
         op = self.system.op
         state = self.state if isinstance(self.state, np.ndarray) else self.state.get()
         return state[: op.size].reshape(op.k, op.n, 3)
 
+    def _start_tiers(self, time):
+        """Save each tier's first-stage rate at the start of its own interval."""
+        for a, b, c in zip(RK_A, RK_B, RK_C):
+            for tier in self.tiers:
+                tier.refresh(None, time + c * self.dt)
+            # Finish every curl before changing any donor state.
+            for tier in self.tiers:
+                save = c == 0 and self.tick % tier.stride == 0
+                tier.start(int(save), a, b, self.dt)
+
     def step(self):
         for _ in range(self.ticks):
             time = self.tick * self.dt
             startup = self.tick < 2 * self.ticks
+            if self.rk is None and startup:
+                self._start_tiers(time)
+                self.tick += 1
+                continue
             if self.tiers:
                 if self.sources:
                     self.system.drive(self.drive, self.sources, time)

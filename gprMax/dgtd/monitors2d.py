@@ -8,7 +8,7 @@ from gprMax.user_objects import cmds_multiuse as multi
 from gprMax.user_objects import cmds_singleuse as single
 from gprMax.user_objects.cmds_output import Snapshot
 
-from .field_monitors import COMPONENTS, FieldSnapshot, array_points, components
+from .field_monitors import FieldSnapshot, array_points, components
 
 
 def stepped_objects(objects, mode, index):
@@ -116,27 +116,30 @@ class LineSources:
             if start <= time <= stop:
                 rhs[ids, :, component] -= weight * wave.calculate_value(time - start, self.dt)
 
-    def bind(self, backend, op, rows):
-        """Bind the few nonzero source rows directly on each standalone time tier."""
+    def bind(self, backend, op, rhs, *, ids=None, active=None):
+        """Bind loads to a compact standalone tier or an interleaved Verlet shear."""
         from .native_ports import _lift, _row
 
         loads = []
         for cells, component, weight, wave, start, stop, _, _ in self.loads:
             nodes = cells[:, None] * op.n + np.arange(op.n)
             values = -weight * op.inverse_mass[cells, component, None]
-            row = _row(3 * nodes + component, values, op.size)
-            row.resize((1, rows.matrix.shape[1]))
-            if rows.ids is not None:
-                row = row[:, rows.ids]
+            dofs = 3 * nodes + component
+            if active is not None:
+                values *= active[dofs]
+            row = _row(dofs, values, op.size)
+            if ids is not None:
+                # Sorted field rows precede all auxiliary rows in each tier.
+                row = row[:, ids[ids < op.size]]
             if row.nnz:
-                loads.append((_lift(backend, rows.rhs, row), wave, start, stop))
+                loads.append((_lift(backend, rhs, row), wave, start, stop))
 
         def inject(time):
             for add, wave, start, stop in loads:
                 if start <= time <= stop:
                     add(wave.calculate_value(time - start, self.dt))
 
-        return inject
+        return inject if loads else None
 
     def write(self, group):
         for i, (_, _, _, wave, start, stop, point, name) in enumerate(self.loads, 1):
@@ -157,6 +160,7 @@ class FieldMonitors2D:
     def __init__(self, op, objects, dt, steps, directory):
         self.op, self.dt = op, dt
         self.receivers, self.snapshots = [], {}
+        self.snapshot_state = None
         paths = set()
         for obj in objects:
             if isinstance(obj, Snapshot):
@@ -187,10 +191,16 @@ class FieldMonitors2D:
             if np.any(self.cells < 0):
                 raise ValueError("A receiver is outside the meshed DGTD plane")
 
+    @property
+    def device_snapshots(self):
+        return self.snapshot_state is not None
+
     def bind_device(self, backend, state):
         """Record resident field projections, transferring only completed traces."""
         from .native_ports import _Projection, _row
 
+        if self.snapshots and hasattr(state, "interpolate_snapshot"):
+            self.snapshot_state = state
         if self.receivers:
             rows = []
             for cell, weight in zip(self.cells, self.weights):
@@ -227,10 +237,9 @@ class FieldMonitors2D:
         elif self.receivers:
             self.data[iteration] = np.einsum("ki,kij->kj", self.weights, state[self.cells])
         if iteration in self.snapshots:
-            fields = np.zeros((*state.shape[:2], 6), dtype=state.dtype)
-            fields[:, :, [COMPONENTS.index(c) for c in self.op.components]] = state
+            fields = self.snapshot_state if self.device_snapshots else state
             for snap in self.snapshots[iteration]:
-                snap.write(fields)
+                snap.write(fields, active=self.op.components)
 
     def write(self, root, count):
         self.read(0, count)

@@ -19,7 +19,7 @@ from gprMax.user_objects.cmds_output import (
 )
 
 from .plane_wave import PLANE_WAVES, PlaneWave, wave_axes
-from .traces2d import LineTrace, in_plane, port_line, rectangle
+from .traces2d import LineDFT, LineTrace, in_plane, port_line, rectangle
 
 
 def _polarization(obj, mode):
@@ -181,8 +181,7 @@ class _ContourDFT:
             i = 0
         self.wave = None if i is None else waves[i]
         self.window = _window(transform.window, steps, np.float64)
-        self.ids = np.concatenate([a.ids for a in self.edges], axis=1)
-        self.total = np.zeros((len(f), *self.ids.shape[1:], 3), complex)
+        self.dft = LineDFT(np.concatenate([a.ids for a in self.edges], axis=1), len(f))
         self.requests = {}
 
     def request(self, obj, single):
@@ -210,8 +209,7 @@ class _ContourDFT:
 
     def sample(self, state, iteration):
         phase = np.exp(-2j * np.pi * self.frequencies * (iteration * self.dt))
-        fields = state.reshape(-1, 3)[self.ids].mean(axis=0)
-        self.total += (self.dt * self.window[iteration] * phase)[:, None, None, None] * fields
+        self.dft.sample(state, self.dt * self.window[iteration] * phase)
 
     def write(self, h5, count, incident_floor_db):
         def xyz(uv, w=0.0):
@@ -260,7 +258,7 @@ class _ContourDFT:
         positions = np.concatenate([a.points.reshape(-1, 2) for a in self.edges])
         normals = np.concatenate([np.tile(a.normal, (a.weights.size, 1)) for a in self.edges])
         weights = np.concatenate([a.weights.ravel() for a in self.edges])
-        fields = (self.edges[0].basis @ self.total).reshape(len(self.frequencies), -1, 3)
+        fields = (self.edges[0].basis @ self.dft.spectrum()).reshape(len(self.frequencies), -1, 3)
         tangent = np.column_stack((-normals[:, 1], normals[:, 0]))
         z = self.impedance
         k = 2 * np.pi * self.frequencies / self.speed
@@ -359,8 +357,11 @@ class Waves2D:
     def frequencies(self):
         return np.array([f for monitor in self.monitors.values() for f in monitor.frequencies])
 
+    def bind_device(self, state):
+        return all(monitor.dft.bind_device(state) for monitor in self.monitors.values())
+
     def spectra(self, count):
-        return [monitor.total.copy() for monitor in self.monitors.values()]
+        return [monitor.dft.spectrum().copy() for monitor in self.monitors.values()]
 
     def sample(self, state, iteration):
         for monitor in self.monitors.values():

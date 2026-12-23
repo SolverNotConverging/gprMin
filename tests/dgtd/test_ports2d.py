@@ -227,7 +227,10 @@ def test_plane_wave_rejects_nonplanar_axes(theta, psi, error):
 @needs_gmsh
 @pytest.mark.integration
 @pytest.mark.slow
-def test_two_port_tem_transmission(tmp_path):
+@pytest.mark.parametrize("metal", [None, pytest.param(True, marks=pytest.mark.gpu, id="metal")])
+def test_two_port_tem_transmission(tmp_path, metal, request):
+    if metal:
+        request.getfixturevalue("metal_dgtd_device")
     scene = g.Scene()
     scene.add(g.OMPThreads(n=1))
     scene.add(g.DomainMode(mode="TE"))
@@ -259,6 +262,8 @@ def test_two_port_tem_transmission(tmp_path):
         outputfile=tmp_path / "guide",
         hide_progress_bars=True,
         log_level=40,
+        metal=metal,
+        gpu_precision="single" if metal else "double",
     )
     loaded = g.EigenmodeStudyResult.from_hdf5(tmp_path / "guide_study.h5")
     np.testing.assert_array_equal(loaded.s, study.result.s)
@@ -269,20 +274,29 @@ def test_two_port_tem_transmission(tmp_path):
         np.testing.assert_allclose(loaded.s[:, i, i], 0, atol=0.003)
         np.testing.assert_allclose(loaded.s[:, 1 - i, i], expected, atol=0.003)
     with h5py.File(tmp_path / "guide1.h5") as h5:
+        assert h5["dgtd"].attrs["backend"] == ("Metal" if metal else "OpenMP")
+        assert not h5["study"].attrs["GeometryReused"]
         source, receiver = (h5[f"eigenmode_ports/port{i}"] for i in (1, 2))
         assert source["valid_S11"][:].all() and receiver["valid_S21"][:].all()
         np.testing.assert_allclose(source["S11"][:], 0, atol=0.003)
         np.testing.assert_allclose(
             receiver["S21"][:], np.exp(-2j * np.pi * source["frequency"][:] * 0.12 / c), atol=0.003
         )
+    with h5py.File(tmp_path / "guide2.h5") as h5:
+        assert h5["study"].attrs["GeometryReused"]
+        assert h5["eigenmode_ports/port2"].attrs["IsSource"]
+        assert not h5["eigenmode_ports/port1"].attrs["IsSource"]
 
 
 @needs_gmsh
 @pytest.mark.integration
 @pytest.mark.slow
-def test_pec_cylinder_width_against_cylindrical_harmonics(tmp_path):
+@pytest.mark.parametrize("metal", [None, pytest.param(True, marks=pytest.mark.gpu, id="metal")])
+def test_pec_cylinder_width_against_cylindrical_harmonics(tmp_path, metal, request):
     from scipy.special import jv
 
+    if metal:
+        request.getfixturevalue("metal_dgtd_device")
     scene = g.Scene()
     scene.add(g.OMPThreads(n=1))
     scene.add(g.DomainMode(mode="TM"))
@@ -315,10 +329,19 @@ def test_pec_cylinder_width_against_cylindrical_harmonics(tmp_path):
     domain.add(g.NTFFFrequencyTransform(surface_id="box", id="s", frequencies=[1.1e9]))
     phi = [0, 45, 90, 135, 180]
     domain.add(g.NTFFFarField(theta=90, phi=phi, transform_id="s", outputs=["scattering_width"]))
-    g.run(scenes=[scene], outputfile=tmp_path / "cylinder", hide_progress_bars=True, log_level=40)
+    g.run(
+        scenes=[scene],
+        outputfile=tmp_path / "cylinder",
+        hide_progress_bars=True,
+        log_level=40,
+        metal=metal,
+        gpu_precision="single" if metal else "double",
+    )
     with h5py.File(tmp_path / "cylinder.h5") as h5:
+        assert h5["dgtd"].attrs["backend"] == ("Metal" if metal else "OpenMP")
         transform = h5["ntff/box/frequency/s"]
         assert transform.attrs["scattering_width_incident_floor_db"] == -32
+        assert transform["scattering_width_valid"][0]
         measured = transform["far_field/ff1/fields/scattering_width"][0]
     k = 2 * np.pi * 1.1e9 / c
     n = np.arange(-15, 16)
