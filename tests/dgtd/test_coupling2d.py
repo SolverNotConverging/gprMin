@@ -1,0 +1,282 @@
+"""Power pairing, planar Yee ownership and through-patch pulse propagation."""
+
+from importlib.util import find_spec
+from math import inf
+from types import SimpleNamespace
+
+import h5py
+import numpy as np
+import pytest
+
+import gprMax as g
+from gprMax.dgtd import _RegionSpec
+from gprMax.dgtd.backends import OpenMP
+from gprMax.dgtd.coupling2d import YeeCoupling2D
+from gprMax.dgtd.operator2d import DGOperator2D
+from gprMax.dgtd.subgrid2d import DGTDRuntime2D, _coupled_rate
+from gprMax.grid.fdtd_grid import FDTDGrid
+from gprMax.materials import Material
+from gprMax.mode2d import mode2d_geometry
+
+
+def _patch(mode, axis):
+    """Five triangles with an off-lattice cut on the lower side."""
+    w = "xyz".index(axis)
+    grid = FDTDGrid()
+    grid.size = np.roll([12, 11, 1], w + 1)
+    grid.dl = np.roll([0.5, 0.75, 2.0], w + 1)
+    grid.dt = 0.3
+    grid.pmls["thickness"].update({key: 0 for key in grid.pmls["thickness"]})
+    grid.Ex = np.zeros(grid.size + 1)
+    grid.Hx = np.zeros_like(grid.Ex)
+    grid.solid = np.zeros(grid.size, dtype=np.uint32)
+    grid.ID = np.zeros((6, *grid.Ex.shape), dtype=np.uint32)
+    grid.materials = [Material(0, "free_space")]
+    grid.dgtd = _RegionSpec(
+        None,
+        order=3,
+        time_integrator="verlet",
+        solid_cad={},
+        interface_matching="auto",
+        mode=mode2d_geometry(f"2D {mode}{axis}"),
+    )
+    points = np.array([[3, 3], [4.7, 3], [8, 3], [8, 7], [3, 7], [5, 5]]) * [0.5, 0.75]
+    edges = np.array([[0, 1], [1, 2], [2, 3], [3, 4], [4, 0]])
+    tri = np.column_stack((edges, np.full(len(edges), 5)))
+    mesh = SimpleNamespace(
+        points=points,
+        tri=tri,
+        tri_nodes=tri,
+        bary=np.eye(3),
+        geometry_order=1,
+        tri_group=np.full(len(tri), "free_space"),
+        edge=edges,
+        edge_group=np.full(len(edges), "yee"),
+    )
+    op = DGOperator2D(mesh, grid.dgtd, grid.materials, {}, 1.0, 1.0)
+    return grid, op
+
+
+@pytest.mark.parametrize("axis", list("xyz"))
+@pytest.mark.parametrize("mode", ["TM", "TE"])
+def test_nonmatching_trace_power_and_constant_fields(mode, axis):
+    grid, op = _patch(mode, axis)
+    link = YeeCoupling2D(op, grid)
+    assert len(np.unique(link.edge_ids)) == len(link.edge_ids) == 18
+    assert len(np.unique(link.h_ids)) == len(link.h_ids)
+    assert np.count_nonzero(link.e_mass == 0.75 * 0.5 * 0.75) == (4 if op.tm else 0)
+    for ids in (link.edge_ids, link.h_ids, link.outer_e_ids, link.sample_e[0], link.sample_h[0]):
+        xyz = np.unravel_index(ids, (3, *grid.Ex.shape))[1:]
+        assert np.all(xyz[op.axes[-1]] == op.mode.live_index)
+
+    # Includes the clipped Yee dual areas at the four corners and the
+    # physical (non-diagonal) DG mass for both sides of an internal edge.
+    rng = np.random.default_rng(183)
+    rate = _coupled_rate(op, link)
+    state = rng.normal(size=rate.shape[0])
+    volume = state[: op.size].reshape(op.k, op.n, 3)
+    edge = state[op.size : op.size + len(link.edge_ids)]
+    magnetic = state[op.size + len(link.edge_ids) :]
+    energy_gradient = np.r_[
+        ((op.mass @ volume) / op.inverse_mass[:, None, :]).ravel(),
+        link.e_mass * edge,
+        link.h_mass * magnetic,
+    ]
+    assert abs(energy_gradient @ (rate @ state)) < 2e-12
+
+    # Power pairing alone cannot catch an incorrect common sign. A uniform
+    # field across the entire patch must give zero curl on every owned row.
+    residual = rate @ np.ones(rate.shape[1])
+    residual[-len(link.h_ids) :] += link.faraday_exterior @ np.ones(len(link.outer_e_ids))
+    np.testing.assert_allclose(residual, 0, atol=2e-12)
+
+
+@pytest.mark.parametrize("mode", ["TM", "TE"])
+def test_nested_verlet_is_reversible_across_missing_tiers(mode):
+    grid, op = _patch(mode, "y")
+    link = YeeCoupling2D(op, grid)
+    runtime = DGTDRuntime2D.__new__(DGTDRuntime2D)
+    runtime.geometry = SimpleNamespace(op=op, link=link, strides=np.array([1, 1, 4, 4, 8]))
+    runtime.sources, runtime.histories = (), []
+    runtime.dt, runtime.tick = op.dt_limit / 8, 0
+    n = op.size + len(link.edge_ids) + len(link.h_ids)
+    initial = np.random.default_rng(91).normal(size=n)
+    runtime.state, runtime.rhs = initial.copy(), np.zeros(n)
+    runtime._bind_verlet(OpenMP(1))
+    magnetic = np.r_[
+        np.tile([name.startswith("H") for name in op.components], op.n * op.k),
+        np.zeros(len(link.edge_ids), bool),
+        np.ones(len(link.h_ids), bool),
+    ]
+    for _ in range(2):
+        runtime._block(8)
+        runtime.state[magnetic] *= -1
+    assert runtime.tick == 16
+    np.testing.assert_allclose(runtime.state, initial, atol=1e-13, rtol=1e-13)
+
+
+def test_physical_axes_ownership_and_moving_source():
+    grid, op = _patch("TE", "x")
+    grid.pmls["thickness"]["x0"] = 20  # Invariant-axis clearance is immaterial.
+    link = YeeCoupling2D(op, grid)
+    assert link.can_reuse(grid)
+    grid.magneticdipoles.append(SimpleNamespace(coord=np.array([1, 2, 4])))
+    with pytest.raises(ValueError, match="Place Yee sources"):
+        link.can_reuse(grid)
+    grid.magneticdipoles.clear()
+    grid.pmls["thickness"]["z0"] = 3
+    with pytest.raises(ValueError, match="boundary or PML"):
+        YeeCoupling2D(op, grid)
+    grid.pmls["thickness"]["z0"] = 0
+    grid.solid[0, 2, 4] = 4
+    with pytest.raises(ValueError, match="homogeneous"):
+        YeeCoupling2D(op, grid)
+
+
+def _run(
+    path,
+    mode,
+    axis,
+    *,
+    coupled=True,
+    matched=False,
+    debye=False,
+    method="lts-verlet",
+    target=False,
+    native=False,
+    refine=False,
+    gpu=None,
+    local=False,
+    scan=False,
+):
+    def xyz(u, v, axial=inf):
+        return tuple(np.roll([u, v, axial], "xyz".index(axis) + 1))
+
+    s = g.Scene()
+    s.add(g.DomainMode(mode=mode))
+    upper = xyz(0.34, 0.28)
+    s.add(g.Domain(p1=upper))
+    s.add(g.Discretisation(p1=(0.005,) * 3))
+    s.add(g.TimeWindow(time=2.5e-9))
+    s.add(g.OMPThreads(n=2))
+    s.add(g.PMLThickness(thickness=6))
+    if debye:
+        s.add(g.Material(id="soil", er=3, mr=1, se=0.005, sm=0.1))
+        s.add(g.AddDebyeDispersion(poles=1, er_delta=[1], tau=[4e-11], material_ids=["soil"]))
+        s.add(g.Box(p1=xyz(0, 0, 0), p2=upper, material_id="soil"))
+    component = ("E" if mode == "TM" else "H") + axis
+    if coupled:
+        lo, hi = xyz(0.12, 0.10, 0), xyz(0.22, 0.18)
+        patch = g.SubGridDGTD(p1=lo, p2=hi, id="target")
+        if debye:
+            patch.add(g.Box(p1=lo, p2=hi, material_id="soil"))
+        if target:
+            patch.add(
+                g.Cylinder(p1=xyz(0.17, 0.14, 0), p2=xyz(0.17, 0.14), r=0.015, material_id="pec")
+            )
+        patch.add(g.DGTDMesh(max_frequency=3e9, geometry_order=2, match_yee=matched))
+        patch.add(g.DGTDSolver(field_order=2, time_integrator=method, mesh_refinement=refine))
+        if native:
+            patch.add(g.Rx(p1=xyz(0.18, 0.14), id="native", outputs=[component]))
+        s.add(patch)
+    s.add(g.Waveform(wave_type="ricker", amp=0.005 if mode == "TE" else 1, freq=1.5e9, id="pulse"))
+    source = g.HertzianDipole if mode == "TM" else g.MagneticDipole
+    if local:
+        patch.add(source(p1=xyz(0.16, 0.14), polarisation=axis, waveform_id="pulse"))
+    else:
+        s.add(source(p1=xyz(0.08, 0.14), polarisation=axis, waveform_id="pulse"))
+    s.add(g.Rx(p1=xyz(0.26, 0.14), id="through", outputs=[component]))
+    s.add(g.Rx(p1=xyz(0.18, 0.14), id="inside", outputs=[component]))
+    if scan:
+        s.add(g.RxSteps(p1=xyz(0.005, 0, 0)))
+    g.run(
+        scenes=[s],
+        outputfile=path,
+        cpu_precision="double",
+        gpu_precision="double",
+        gpu=gpu,
+        hide_progress_bars=True,
+        log_level=40,
+        geometry_fixed=scan,
+        n=2 if scan else 1,
+    )
+    if scan:
+        path = path.with_name(path.name + "2")
+    with h5py.File(path.with_suffix(".h5")) as out:
+        if coupled:
+            attrs = out["dgtd"].attrs
+            assert attrs["mode"] == f"2D {mode}{axis}"
+            assert attrs["time_integrator"] == method
+            assert attrs["interface_matching"] == "none"
+            assert "2D" in attrs["interface_matching_reason"]
+            assert attrs["yee_electric_poles"] == int(debye)
+            assert attrs["host_dt"] == pytest.approx(
+                attrs["integration_dt"] * 2 * attrs["substeps_per_half_step"], abs=1e-22
+            )
+        return np.array([out[f"rxs/rx{i}/{component}"][:] for i in (1, 2)])
+
+
+requires_gmsh = pytest.mark.skipif(find_spec("gmsh") is None, reason="requires DGTD mesher")
+
+
+@pytest.mark.integration
+@requires_gmsh
+@pytest.mark.parametrize(
+    "mode,axis,matched,debye,method",
+    [
+        ("TM", "x", True, False, "verlet"),
+        ("TE", "y", False, True, "lts-verlet"),
+        ("TM", "z", False, False, "lts-verlet"),
+        ("TE", "z", False, False, "verlet"),
+    ],
+)
+def test_yee_pulse_crosses_dg_patch(tmp_path, mode, axis, matched, debye, method):
+    reference = _run(tmp_path / "yee", mode, axis, coupled=False, debye=debye)
+    actual = _run(tmp_path / "dg", mode, axis, matched=matched, debye=debye, method=method)
+    # Check both the transmitted pulse and the staggered interior sample.
+    error = np.linalg.norm(actual - reference, axis=1) / np.linalg.norm(reference, axis=1)
+    assert error.max() < 0.10
+
+
+@pytest.mark.integration
+@requires_gmsh
+def test_local_steps_native_receiver_and_refinement(tmp_path):
+    host = _run(tmp_path / "pilot", "TM", "z", native=True, refine=True, scan=True)
+    with h5py.File(tmp_path / "pilot1.h5") as first, h5py.File(tmp_path / "pilot2.h5") as out:
+        dg = out["dgtd"]
+        assert first["dgtd"].attrs["mesh_sha256"] == dg.attrs["mesh_sha256"]
+        np.testing.assert_allclose(dg["rxs/rx1"].attrs["Position"], (0.185, 0.14, 0.0))
+        assert dg["mesh_refinement/pass_1"].attrs["samples"] > 0
+        stride = dg["element_time_stride"][:]
+        assert np.isin(stride, [1, 2, 4, 8]).all()
+        assert dg.attrs["substeps_per_half_step"] % stride.max() == 0
+        np.testing.assert_allclose(dg["rxs/rx1/Ez"][:], host[1], rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.integration
+@requires_gmsh
+def test_local_line_source_radiates_into_yee(tmp_path):
+    actual = _run(tmp_path / "line", "TM", "z", native=True, local=True)
+    assert np.max(abs(actual[0])) > 0
+    with h5py.File(tmp_path / "line.h5") as out:
+        assert out["dgtd/line_sources/src1"].attrs["component"] == "Ez"
+        np.testing.assert_allclose(out["dgtd/rxs/rx1/Ez"][:], actual[1], atol=1e-10)
+
+
+@pytest.mark.integration
+@requires_gmsh
+def test_pec_hole_has_no_interior_yee_field(tmp_path):
+    actual = _run(tmp_path / "disk", "TE", "z", target=True)
+    assert np.max(abs(actual[0])) > 0
+    np.testing.assert_array_equal(actual[1], 0)
+
+
+@pytest.mark.integration
+@pytest.mark.gpu
+@requires_gmsh
+@pytest.mark.parametrize("mode,method,debye", [("TM", "lts-verlet", False), ("TE", "verlet", True)])
+def test_coupled_cpu_cuda_parity(tmp_path, gpu_device, mode, method, debye):
+    kwargs = dict(mode=mode, axis="z", method=method, debye=debye)
+    host = _run(tmp_path / "cpu", **kwargs)
+    device = _run(tmp_path / "cuda", gpu=[gpu_device], **kwargs)
+    np.testing.assert_allclose(device, host, rtol=1e-8, atol=1e-10 * np.max(abs(host)))

@@ -39,6 +39,7 @@ def _objects(scene):
     ]
     accepted = (
         *native_objects(),
+        single.DomainMode,
         single.TimeWindow,
         single.Title,
         single.OutputDir,
@@ -53,12 +54,22 @@ def _objects(scene):
         multi.SurfaceImpedance,
         multi.Waveform,
     )
+    if scene.dgtd_domain.p2 is not None and np.isposinf(scene.dgtd_domain.p2).any():
+        accepted += (single.SrcSteps, single.RxSteps, multi.HertzianDipole, multi.MagneticDipole)
     for obj in children:
         if type(obj) not in accepted:
             raise ValueError(f"Unsupported standalone DGTD object: {type(obj).__name__}")
     if scene.dgtd_region is not None or scene.subgrid_objects:
         raise ValueError("A standalone DGTD domain cannot contain a Yee subgrid")
-    unique = (single.TimeWindow, single.Title, single.OutputDir, single.OMPThreads)
+    unique = (
+        single.TimeWindow,
+        single.Title,
+        single.OutputDir,
+        single.OMPThreads,
+        single.DomainMode,
+        single.SrcSteps,
+        single.RxSteps,
+    )
     for cls in unique:
         if sum(isinstance(obj, cls) for obj in children) > 1:
             raise ValueError(f"Multiple standalone DGTD {cls.__name__} declarations")
@@ -93,7 +104,7 @@ def _pml_thickness(children, op):
     length = np.median(
         [
             np.linalg.norm(physical[:, i] - physical[:, j], axis=1)
-            for i, j in combinations(range(4), 2)
+            for i, j in combinations(range(physical.shape[1]), 2)
         ]
     )
     return np.broadcast_to(counts, (6,)) * length
@@ -302,17 +313,18 @@ def _advance(backend, op, medium, children, pml, h5):
     h5["dgtd"].create_dataset("final_fields", data=final, compression="gzip", shuffle=True)
 
 
-def _solve(op, medium, children, pml, h5, model_config, solver):
+def _solve(op, medium, children, pml, h5, model_config, solver, *, advance=None):
+    advance = _advance if advance is None else advance
     if solver == "cpu":
         threads = model_config.ompthreads or set_omp_threads()
-        _advance(OpenMP(threads), op, medium, children, pml, h5)
+        advance(OpenMP(threads), op, medium, children, pml, h5)
         return
     if solver == "metal":
         from .metal import Metal
 
         backend = Metal.standalone(op, model_config.device["dev"])
         try:
-            _advance(backend, op, medium, children, pml, h5)
+            advance(backend, op, medium, children, pml, h5)
         finally:
             backend.queue.drain()
             backend._mapped.clear()
@@ -329,7 +341,7 @@ def _solve(op, medium, children, pml, h5, model_config, solver):
         )
         backend = CUDA(SimpleNamespace(grid=grid, source_module=SourceModule))
         try:
-            _advance(backend, op, medium, children, pml, h5)
+            advance(backend, op, medium, children, pml, h5)
         finally:
             del backend
     finally:
@@ -461,8 +473,11 @@ def run_domain(scene, model_config, cached_mesh=None):
 
         if not isinstance(study, EigenmodeStudy):
             raise ValueError("Standalone DGTD supports EigenmodeStudy for modal channel activation")
+    mode = next((o.requested_mode for o in children if isinstance(o, single.DomainMode)), None)
     spec = region.make_spec(
-        (*scene.grid_objects, *scene.output_objects), scene_geometry=scene.geometry_objects
+        (*scene.grid_objects, *scene.output_objects),
+        scene_geometry=scene.geometry_objects,
+        mode=mode,
     )
     backend_name = region.solver.backend if region.solver is not None else "auto"
     if backend_name == "cython":
@@ -495,6 +510,11 @@ def run_domain(scene, model_config, cached_mesh=None):
             obj, (multi.AddDebyeDispersion, multi.AddLorentzDispersion, multi.AddDrudeDispersion)
         ):
             obj.build(medium)
+    if spec.mode is not None:
+        from .standalone2d import run_domain_2d
+
+        model_config.mode = spec.mode.mode
+        return run_domain_2d(region, spec, medium, children, model_config, solver, cached_mesh)
     plan = _prepare(spec, medium, children, cached_mesh=cached_mesh)
     if (
         region.solver.mesh_refinement

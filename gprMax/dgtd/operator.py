@@ -79,6 +79,10 @@ def _sizing_options(spec, materials):
 
 
 def read_mesh(spec, dl=None, *, materials=(), export=False, targets=None):
+    if spec.mode is not None:
+        from .mesh2d import read_mesh_2d
+
+        return read_mesh_2d(spec, dl=dl, materials=materials, targets=targets)
     register_axes(spec, materials)
     if importlib.util.find_spec("gmsh") is None:
         raise ImportError("Install the DGTD extra with python -m pip install 'gprMax[dgtd]'")

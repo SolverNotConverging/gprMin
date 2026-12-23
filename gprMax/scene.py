@@ -403,17 +403,19 @@ class Scene:
                     from gprMax.dgtd.refinement import pilot_template
 
                     model.G.dgtd_pilot_template = pilot_template(self, config.sim_config.study)
-                self.dgtd_region.attach(
-                    model.G,
-                    config.sim_config.general["solver"],
-                    (*self.grid_objects, *self.output_objects),
-                )
 
             # Create pre-defined (built-in) materials
             create_built_in_materials(model.G)
 
             # Process commands that can only have a single instance
             self.process_single_use_objects(model)
+            if self.dgtd_region is not None:
+                self.dgtd_region.attach(
+                    model.G,
+                    config.sim_config.general["solver"],
+                    (*self.grid_objects, *self.output_objects),
+                    host_mode=config.get_model_config().mode,
+                )
 
             # Process multiple commands
             self.process_multi_use_objects(model)

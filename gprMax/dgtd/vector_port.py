@@ -566,6 +566,19 @@ class VectorPort:
             for row, drive_samples in zip(basis, _drive_signals(samples, dt, frequencies, coeff)):
                 self.lifts.append((_lift(backend, rhs, row), drive_samples))
 
+    def write_termination(self, group):
+        group.attrs["Termination"] = "Cartesian PML backing"
+        if self.virtual_guide is not None:
+            guide = self.virtual_guide
+            group.attrs.update(
+                Termination="VirtualWaveguide",
+                AxialSpacing_m=guide.spacing,
+                LengthCells=guide.length,
+                PMLCells=guide.pml,
+                SourceClearanceCells=guide.clearance,
+            )
+        group.attrs["PMLThickness_m"] = self.pml.thickness.max()
+
     def write_diagnostics(self, group):
         group.attrs.update(
             CrossSectionFEMOrder=self.element_order,

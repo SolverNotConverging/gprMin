@@ -1,10 +1,12 @@
-"""Geometry-first tetrahedral Maxwell solver for standalone domains and Yee-coupled DGTD subgrids."""
+"""Triangular and tetrahedral Maxwell solvers for standalone and Yee-coupled DGTD."""
 
 from dataclasses import dataclass, field
 from numbers import Integral, Real
 from pathlib import Path
 
 import numpy as np
+
+from gprMax.mode2d import Mode2DGeometry
 
 from .matching import PROFILES
 
@@ -45,7 +47,7 @@ def _geometry_origin(value):
 
 @dataclass(frozen=True)
 class _MeshSizing:
-    """Size Gmsh tetrahedra at max_frequency (Hz), using the material's phase wavelength.
+    """Size Gmsh elements at max_frequency (Hz), using the material's phase wavelength.
 
     elements_per_wavelength defaults to 10 / field order. interface_factor scales
     the smaller adjacent bulk target at a material jump or an opaque wall.
@@ -103,7 +105,7 @@ class _MeshSizing:
 
 @dataclass(frozen=True)
 class _RegionSpec:
-    """Geometry, mesh sizing and solver settings for a tetrahedral Maxwell domain.
+    """Geometry, mesh sizing and solver settings for a DG Maxwell domain.
 
     Physical volume names refer to materials in the model. The materials
     mapping overrides these names. Physical surfaces may be 'pec', 'pmc',
@@ -111,7 +113,9 @@ class _RegionSpec:
     length_scale converts Gmsh coordinates to metres. origin places the Gmsh
     coordinate origin in global metres. order is the field polynomial degree.
     geometry_order specifies the degree of the generated Gmsh coordinate map.
-    Set match_yee to triangulate rectangular CAD sides on the owning Yee lattice.
+    In 2D, mode records the invariant axis and the three active field components.
+    Physical surfaces carry material names and curves carry boundary conditions.
+    Set match_yee to mesh rectangular CAD sides on the owning Yee lattice.
     Subgrids use Verlet or LTS-Verlet. Standalone domains use RK4, AB3 or LTS-AB3.
     Supply mesh_sizing to generate a wavelength- and interface-graded mesh from CAD.
     """
@@ -131,6 +135,7 @@ class _RegionSpec:
     origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
     interface_matching: str = "none"
     geometry_order: str | int = "auto"
+    mode: Mode2DGeometry | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "origin", _geometry_origin(self.origin))

@@ -1,0 +1,210 @@
+*********************************
+Triangular DGTD in two dimensions
+*********************************
+
+A structure with uniform geometry, materials and excitation along one axis
+can be simulated on its cross section. Use a standalone ``DGTDDomain``
+or embed a ``SubGridDGTD`` in a two-dimensional Yee domain. Both use three
+fields per interpolation node and numerical fluxes on the three edges of
+each triangle. The Yee live layer belongs to the host grid only.
+
+Selecting the plane
+===================
+
+Set the upper extent of the invariant axis to ``inf``. The standalone lower
+corner is finite. Supply explicit bounds for both native and imported
+planar models. A coupled patch extends from zero to ``inf`` on the same
+axis as its host. Select the polarization once on the scene. A single
+infinite extent defaults to TM. All finite DGTD bounds retain the 3D solver.
+
+.. list-table:: Active components in the order stored in the standalone final field array
+   :header-rows: 1
+
+   * - Invariant axis
+     - Coordinates in the plane
+     - TM
+     - TE
+   * - x
+     - y, z
+     - Ex, Hy, Hz
+     - Ey, Ez, Hx
+   * - y
+     - z, x
+     - Ey, Hz, Hx
+     - Ez, Ex, Hy
+   * - z
+     - x, y
+     - Ez, Hx, Hy
+     - Ex, Ey, Hz
+
+.. code-block:: python
+
+    from math import inf
+
+    import gprMax as g
+
+    scene = g.Scene()
+    scene.add(g.DomainMode(mode="TM"))
+    scene.add(g.TimeWindow(time=3e-9))
+    scene.add(g.Material(id="soil", er=4, mr=1, se=0.01, sm=0))
+
+    dg = g.DGTDDomain(p1=(0, 0, 0), p2=(0.36, 0.36, inf))
+    dg.add(g.DGTDMesh(max_frequency=2e9, geometry_order=3))
+    dg.add(g.DGTDSolver(field_order=3, mesh_refinement=True))
+    dg.add(g.PMLThickness(thickness_m=0.045))
+    dg.add(g.Box(p1=(0, 0, 0), p2=(0.36, 0.18, inf), material_id="soil"))
+    dg.add(g.Cylinder(p1=(0.18, 0.105, 0), p2=(0.18, 0.105, inf),
+                      r=0.02, material_id="pec"))
+    dg.add(g.Waveform(wave_type="ricker", amp=1, freq=1e9, id="pulse"))
+    dg.add(g.HertzianDipole(p1=(0.13, 0.22, inf), polarisation="z", waveform_id="pulse"))
+    dg.add(g.Rx(p1=(0.23, 0.22, inf), outputs=["Ez"]))
+    scene.add(dg)
+    g.run(scenes=[scene], outputfile="cylinder_tm")
+
+For TEz change ``DomainMode`` to ``"TE"``, use a z-directed
+``MagneticDipole`` and request ``Hz``. The source represents an infinite
+line. Its amplitude is the transverse integral of the impressed current.
+The load uses the inverse physical triangle mass and is shared between
+incident elements at a common edge or vertex. Keep the drive away from
+walls, material discontinuities and the PML.
+
+Planar update
+=============
+
+For the cyclic axes :math:`(u,v,w)` above, :math:`w` is invariant.
+The two polarizations share a scalar and vector form. In TM set
+:math:`S=E_w`, :math:`V=(H_u,H_v)` and :math:`s=+1`. In TE set
+:math:`S=H_w`, :math:`V=(E_u,E_v)` and :math:`s=-1`.
+The lossless, source-free volume terms are
+
+.. math::
+
+   m_S \partial_t S = s (\partial_u V_v - \partial_v V_u), \qquad
+   m_V \partial_t V = s (-\partial_v S, \partial_u S).
+
+The constitutive factors :math:`m_S` and :math:`m_V` are the permittivity
+on electric components and the permeability on magnetic components.
+Along an edge with unit outward normal :math:`n` use the tangent
+:math:`t=(-n_v,n_u)`. The traces are :math:`S` and :math:`t\cdot V`,
+and the outward power density is :math:`-s S (t\cdot V)`. Both sides
+use the same tangent to evaluate the jump. A standalone mesh uses an
+impedance-weighted upwind flux. The numerical operator includes the
+edge correction lifted by the inverse physical mass.
+
+Geometry and numerical controls
+===============================
+
+* Use ``Box`` for a rectangle and a ``Cylinder`` parallel to the invariant
+  axis for a disk. A ``Triangle`` with ``thickness=inf`` forms a triangular
+  material region. A PEC or PMC ``Plate`` can form an opaque segment.
+  Declare overlapping regions in construction order.
+* For ``GmshGeometry``, place the sheet in the physical plane. Physical
+  surfaces identify materials. Physical curves identify boundary conditions.
+  Use ``pec``, ``pmc``, ``interface`` or, on a coupled exterior, ``yee``.
+  Generating from ``.geo`` supports grading and local refinement. Importing
+  ``.msh`` preserves the supplied mesh.
+* The field polynomial degree p ranges from 1 to 4. There are
+  :math:`(p+1)(p+2)/2` nodes per element and :math:`p+1` nodes on an edge.
+  Geometry degree q ranges from 1 to 3 and defaults to the smaller of p
+  and 3 for generated meshes. Curved triangles use mapped mass, derivative
+  and edge integrals. Materials can have diagonal constitutive tensors,
+  electric and magnetic conductivity, and Debye, Lorentz or Drude poles.
+* ``DGTDSolver`` accepts ``rk4``, ``ab3`` or ``lts-ab3`` for standalone
+  runs. The default is ``lts-ab3``. Local time stepping uses powers of two
+  and a short RK startup. The integrated polynomial for each rate spans
+  the subintervals of the local step. The spatial operator is assembled
+  once as a sparse matrix. Fields and polarization histories advance on
+  OpenMP, CUDA or Metal. The Metal fields are single precision.
+* Use ``PMLThickness(thickness_m=...)`` in metres. The invariant pair of
+  sides is disabled. The four physical sides use Cartesian coordinate
+  stretching, including both stretches at a corner. Specify zero thickness
+  for a closed PEC cavity.
+* ``DGTDMeshRefinement`` controls a P1 pilot, local refinement targets and
+  the maximum ratio of work to the original mesh. Each accepted remesh
+  restarts at zero field. ``DGTDConvergence`` tests field energy per metre
+  and changes in complex spectra during standalone time integration.
+  Check spatial convergence separately by varying mesh spacing and p.
+
+Four-sided Yee coupling
+=======================
+
+Use an ordinary 2D FDTD scene with ``Domain`` and ``Discretisation``.
+Add the patch to the scene and declare the interior geometry on the patch.
+In the example above the cylinder lies in soil. Keep soil on the host and
+place the cylinder only in the patch.
+
+.. code-block:: python
+
+    a, b = (0.135, 0.060, 0), (0.225, 0.150, inf)
+    patch = g.SubGridDGTD(p1=a, p2=b, id="target", interface_matching="auto")
+    patch.add(g.Box(p1=a, p2=b, material_id="soil"))
+    patch.add(g.Cylinder(p1=(0.18, 0.105, 0), p2=(0.18, 0.105, inf),
+                         r=0.02, material_id="pec"))
+    patch.add(g.DGTDMesh(max_frequency=2e9, geometry_order=2, match_yee=False))
+    patch.add(g.DGTDSolver(field_order=2, time_integrator="lts-verlet"))
+    scene.add(patch)
+
+Place all four sides on Yee grid lines. The adjacent DG elements and
+exterior Yee halo must share a passive isotropic medium. The host owns the
+outer PML and the sampling clock. Both ``verlet`` and ``lts-verlet`` use a
+centered interior flux and alternating interface traces. The default is
+``lts-verlet``. For TM the electric trace is linear between Yee endpoints.
+For TE the tangential electric trace is constant on each Yee edge. Integrals
+over each overlap give the drive and its power-adjoint feedback.
+``match_yee=True`` requests one mesh edge per Yee interval. Independent
+edge lengths are allowed by default.
+
+In 2D, ``interface_matching="auto"`` selects the geometric exchange and
+records ``"none"`` for the calibrated correction in HDF5. The 3D correction
+profiles have no 2D calibration. An explicit request for one raises an error.
+
+Diagnostics, ports and scattering
+==================================
+
+Use global xyz positions, with ``inf`` on the invariant axis for a point.
+Give ``RxArray`` a zero step on that axis. A ``Snapshot`` contains a single
+physical plane. ``SrcSteps`` and ``RxSteps`` move the respective points
+in the physical plane. Inactive Cartesian receiver components read as zero.
+The native mesh is in ``/dgtd`` with ``tri`` cells and ``edge`` boundaries.
+The standalone ``final_fields`` array has shape ``(triangles, nodes, 3)``.
+The ``field_components`` attribute identifies its channels. Native patch
+receivers are under ``/dgtd/rxs``. Inspect ``SampleInterval`` and
+``TimeSampleOffset`` for the time axis of each receiver channel.
+
+An ``EigenmodePort`` is a line normal to an in-plane axis. Set its
+invariant coordinate to ``inf`` at both endpoints. The line FEM uses the
+geometry nodes of the DG edges and a separate field order controlled by
+``element_order``. Propagating modes carry 1 W/m. The only line symmetries
+are ``C1`` and ``Cs``, with vector mirror parity in the latter case.
+There is no two-dimensional irreducible representation for
+``mode_polarizations``. Use ``EigenmodeBand``, ``EigenmodeExcitation``
+and ``EigenmodeStudy`` for broadband port results. Three-dimensional
+circuit terminals, virtual waveguides and surface impedance models require
+a 3D domain.
+
+For plane waves use an in-plane propagation vector and polarization
+compatible with the selected fields. Place the closed total-field contour
+and the near-to-far-field contour in a homogeneous lossless exterior away
+from the absorber. For a single incident wave use ``NTFFFarField`` with
+``outputs=("scattering_width",)`` and in-plane observation directions.
+The resulting ``fields/scattering_width`` is in metres.
+
+Reproducing the cylinder comparison
+===================================
+
+From the repository root with the DGTD extra installed, run
+
+.. code-block:: console
+
+    python -m examples.features.subgrids.dgtd_cylinder_2d --solver subgrid --mode TE
+    python -m examples.features.subgrids.dgtd_cylinder_2d --compare --output cylinder_2d
+
+Append ``--gpu 0`` for CUDA or ``--metal`` for Apple Silicon.
+The comparison subtracts a separate background run for each discretization,
+including the empty patch in the coupled control. It aligns the physical
+coordinates of the Yee cell-centred Hz samples and accounts for the
+magnetic half-step. For the axial electric drive the same amplitude works
+on both grids. The axial magnetic Yee dipole moment is the integrated DG
+strength multiplied by the invariant cell spacing. The 1 mm FDTD result
+is a numerical reference for this comparison. The analytic infinite-cylinder
+test in ``tests/dgtd/test_ports2d.py`` provides a separate check in free space.

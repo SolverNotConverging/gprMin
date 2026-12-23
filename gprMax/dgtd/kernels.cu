@@ -1,4 +1,16 @@
 /* maxwell.h is prepended by the existing PyCUDA SourceModule compiler. */
+__global__ void planar_ab(int count, const int *ids, double *state, const double *rhs,
+                          double *previous, double *older, int stride, int phase, double dt)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    state[ids[i]] += dt * dg_ab_mean(rhs[i], previous[i], older[i], stride, phase);
+    if (phase == stride - 1) {
+        older[i] = previous[i];
+        previous[i] = rhs[i];
+    }
+}
+
 // One block per tetrahedron. All 6*n threads read v before updating it.
 __global__ void native_pml(int count, int nodes, const int *cells, const int *elements,
     const double *loss, const int *offsets, const double *matrices,

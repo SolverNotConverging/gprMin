@@ -15,6 +15,8 @@ DG mesh. Use the :ref:`DGTD argument tables <dgtd-api-reference>` for
 the constructors and :doc:`DGTD_subgrid_theory` for the field exchange
 and energy balance.
 
+See :doc:`DGTD_2D` for coupling a triangular region to a TM or TE Yee grid.
+
 A first example with a dielectric sphere illuminated by a dipole
 ================================================================
 

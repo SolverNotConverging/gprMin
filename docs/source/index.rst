@@ -21,6 +21,7 @@ gprMax User Guide
     input_hash_cmds
     input_api
     DGTD
+    DGTD_2D
     DGTD_subgrid
     DGTD_theory
     DGTD_subgrid_theory

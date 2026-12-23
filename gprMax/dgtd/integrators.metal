@@ -23,6 +23,17 @@ inline float ab_predict(float u, float previous, float older, int ratio, int pha
     return u + t * (u - previous) + 0.5f * (t2 + t) * (u - 2 * previous + older);
 }
 
+kernel void planar_ab(device const int *ids, device float *state, device const float *rhs,
+                      device float *previous, device float *older, constant int &stride,
+                      constant int &phase, constant float &dt, uint i [[thread_position_in_grid]])
+{
+    state[ids[i]] += dt * ab_predict(rhs[i], previous[i], older[i], stride, phase);
+    if (phase == stride - 1) {
+        older[i] = previous[i];
+        previous[i] = rhs[i];
+    }
+}
+
 kernel void ab_mean(device const int *ids, device const float *state,
                     device const float *past1, device const float *past2, device float *mean,
                     constant int &ratio, constant int &phase, uint i [[thread_position_in_grid]])

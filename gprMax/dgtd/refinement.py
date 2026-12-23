@@ -445,7 +445,13 @@ def subgrid_pilot(policy, mesh, solver, targets, template):
         objects = [*scene.grid_objects, *region.children]
         bounds = np.array([np.zeros(3), np.asarray(grid.size) * grid.dl])
         steps = pilot_steps(policy, objects, bounds, grid.dt, grid.iterations)
-        pilot = grid.dgtd_pilot = Pilot(policy, op, steps, grid.dt)
+        if grid.dgtd.mode is None:
+            pilot = Pilot(policy, op, steps, grid.dt)
+        else:
+            from .refinement2d import Pilot2D
+
+            pilot = Pilot2D(op, policy)
+        grid.dgtd_pilot = pilot
         create_solver(model).solve(range(steps))
         return pilot
     finally:

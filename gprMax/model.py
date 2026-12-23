@@ -498,7 +498,10 @@ class Model:
 
         grid = self.G
         if getattr(grid, "dgtd", None) is not None:
-            from gprMax.dgtd.runtime import DGGeometry
+            if grid.dgtd.mode is not None:
+                from gprMax.dgtd.subgrid2d import DGGeometry2D as DGGeometry
+            else:
+                from gprMax.dgtd.runtime import DGGeometry
 
             # Include the HSG coupling surfaces in the choice of interface width.
             grid.dgtd_hsg_bounds = [

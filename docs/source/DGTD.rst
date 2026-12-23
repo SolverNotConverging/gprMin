@@ -8,6 +8,7 @@ can measure the reflected pulse at an antenna feed and obtain a frequency
 response from a single broadband run with either method. The first choice
 is how to represent the antenna in space.
 For constructor arguments, units and defaults, see :ref:`dgtd-api-reference`.
+For an invariant domain with a triangular mesh, see :doc:`DGTD_2D`.
 
 Choosing between FDTD and DGTD
 ==============================

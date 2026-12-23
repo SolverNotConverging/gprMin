@@ -20,6 +20,11 @@ of the file's local zero after unit conversion. Optional region corners
 its own extent when they are omitted. See :ref:`dgtd-api-reference` for
 the argument tables.
 
+For :doc:`2D DGTD <DGTD_2D>`, supply both corners with one positive
+``inf`` in ``p2``. Set ``DomainMode(mode="TM")`` or
+``DomainMode(mode="TE")`` on the scene. A triangular subgrid inherits
+the mode and invariant axis of the Yee domain.
+
 .. code-block:: python
 
     import gprMax as g

@@ -103,9 +103,13 @@ class _SourceConflict(_InterfaceConflict):
 class YeeCoupling:
     """Power-paired DGTD subgrid traces and adjacent staggered Yee samples."""
 
+    active_axes = (0, 1, 2)
+
     def _background(self, grid):
         """Read a representative exterior cell for the Yee mass matrices."""
-        self.background_id = grid.solid[tuple(self.lo - 1)]
+        corner = self.lo.copy()
+        corner[list(self.active_axes)] -= 1
+        self.background_id = grid.solid[tuple(corner)]
         medium = next(m for m in grid.materials if m.numID == self.background_id)
         if (
             medium.directional_materials is not None
@@ -127,8 +131,10 @@ class YeeCoupling:
         halo = self.halo
         # Interior Yee slots hold output samples. The actual material there
         # comes from the tetrahedra, including those that touch a shared face.
-        shell = [slice(lo - halo, hi + halo) for lo, hi in zip(self.lo, self.hi)]
-        for axis in range(3):
+        shell = [slice(None)] * 3
+        for axis in self.active_axes:
+            shell[axis] = slice(self.lo[axis] - halo, self.hi[axis] + halo)
+        for axis in self.active_axes:
             for side in (
                 slice(self.lo[axis] - halo, self.lo[axis]),
                 slice(self.hi[axis], self.hi[axis] + halo),
@@ -197,8 +203,8 @@ class YeeCoupling:
                 for s in getattr(grid, "ntff_surface_specs", {}).values()
             )
         for label, (start, stop) in surfaces:
-            for axis in range(3):
-                transverse = [d for d in range(3) if d != axis]
+            for axis in self.active_axes:
+                transverse = [d for d in self.active_axes if d != axis]
                 overlaps = np.all(start[transverse] <= self.hi[transverse] + halo) and np.all(
                     stop[transverse] >= self.lo[transverse] - halo
                 )
@@ -486,7 +492,10 @@ class YeeCoupling:
             (values.ravel(), (rows.ravel(), cols.ravel())), shape=(op.size, self.drive.shape[0])
         )
         lift = lift.tocsr() @ self.drive
+        return self._exchange_filter(lift, host_dt)
 
+    def _exchange_filter(self, lift, host_dt):
+        """Bound interface frequencies and filter unresolved slow impulses."""
         # B maps shared E to both magnetic fields. Its reverse map is -B*.
         # The edge mass belongs to the exterior medium, so large DG permittivity
         # can slow the volume waves without reducing these frequencies.
@@ -518,6 +527,8 @@ class YeeCoupling:
             cell = np.array(coords)
             a, b = (c + 1) % 3, (c + 2) % 3
             for axis, e_comp, sign in ((a, b, -1), (b, a, 1)):
+                if axis not in self.active_axes:
+                    continue
                 for offset, direction in ((unit[axis], 1), (0, -1)):
                     key = (e_comp, *(cell + offset))
                     value = direction * sign / (permeability * grid.dl[axis])

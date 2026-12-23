@@ -204,11 +204,14 @@ class Metal:
         self.metal, self.storage = metal, storage
         self.indirect = op.k * op.n <= _INDIRECT_NODE_LIMIT
         self.options = options
-        self.tile_cells, self.tile_threads = _AFFINE_TILES[op.n]
-        self.constants = (
-            f"constant int np = {op.n}, nf = {op.nf};\n"
-            f"constant int tile_cells = {self.tile_cells}, tile_threads = {self.tile_threads};\n"
-        )
+        if getattr(op, "mode", None) is not None:
+            self.constants = f"constant int np = {op.n}, nf = {op.ref.order + 1};\n"
+        else:
+            self.tile_cells, self.tile_threads = _AFFINE_TILES[op.n]
+            self.constants = (
+                f"constant int np = {op.n}, nf = {op.nf};\n"
+                f"constant int tile_cells = {self.tile_cells}, tile_threads = {self.tile_threads};\n"
+            )
         self.libraries, self.pipelines, self._mapped = {}, {}, {}
         self.encoder = self.recording = None
 

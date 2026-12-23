@@ -764,93 +764,88 @@ class NativePorts:
         times = self.dt * np.arange(self.iterations if count is None else count)
         for port in self.lumped + self.networks:
             port.write(h5, times)
-        spectra = {p.number: p.spectra(self.dt, count) for p in self.modal}
-        driven = [p for p in self.modal if p.waveform is not None]
-        for port in self.modal:
-            v, i, a, b, physical, impedance = spectra[port.number]
-            power = port.power_valid
-            indices = port.indices
-            g = h5.create_group(f"eigenmode_ports/port{port.number}")
+        write_modal_results(h5, self.modal, self.dt, count, self.additional_drive)
+
+
+def write_modal_results(h5, ports, dt, count, additional_drive):
+    """Write modal spectra and S parameters shared by line and surface ports."""
+    spectra = {p.number: p.spectra(dt, count) for p in ports}
+    driven = [p for p in ports if p.waveform is not None]
+    for port in ports:
+        v, i, a, b, physical, impedance = spectra[port.number]
+        power = port.power_valid
+        indices = port.indices
+        g = h5.create_group(f"eigenmode_ports/port{port.number}")
+        g.attrs.update(
+            Direction=port.direction,
+            Normal=port.normal,
+            ModeIndices=indices,
+            IsSource=port in driven,
+            Mode=port.mode_name,
+            P1=port.corners[0],
+            P2=port.corners[1],
+            BandMinHz=port.band.fmin,
+            BandMaxHz=port.band.fmax,
+            SpectralThreshold=port.band.spectral_threshold,
+            IncidentFloorDB=INCIDENT_FLOOR_DB,
+        )
+        g["beta_rad_per_m"] = port.beta
+        g["tracking_overlap"] = port.overlap
+        g["tracking_frequency"] = port.tracking_frequencies
+        if np.any(np.isfinite(port.line_impedance)):
+            g["line_impedance"] = port.line_impedance
+        g.attrs.update(
+            Tracking="auto",
+            Normalization="reciprocal traveling-wave coefficients",
+        )
+        if port in driven:
+            drive = port.drive_parameters
+            amplitude = float(drive.get("amplitude", np.sqrt(drive.get("power", 1.0))))
             g.attrs.update(
-                Direction=port.direction,
-                Normal=port.normal,
-                ModeIndices=indices,
-                IsSource=port in driven,
-                Mode=port.mode_name,
-                P1=port.corners[0],
-                P2=port.corners[1],
-                BandMinHz=port.band.fmin,
-                BandMaxHz=port.band.fmax,
-                SpectralThreshold=port.band.spectral_threshold,
-                IncidentFloorDB=INCIDENT_FLOOR_DB,
+                ExcitationMode=drive["mode"],
+                ExcitationModes=[drive["mode"]],
+                DriveAmplitudes=[amplitude],
+                DrivePowers=[amplitude**2],
+                DrivePhasesDegrees=[drive.get("phase_deg", 0.0)],
+                DriveDelays=[drive.get("delay_s", 0.0)],
+                DriveWaveformIDs=[drive.get("waveform", "auto")],
             )
-            g["beta_rad_per_m"] = port.beta
-            g["tracking_overlap"] = port.overlap
-            g["tracking_frequency"] = port.tracking_frequencies
-            if np.any(np.isfinite(port.line_impedance)):
-                g["line_impedance"] = port.line_impedance
-            g.attrs.update(
-                Tracking="auto",
-                Normalization="reciprocal traveling-wave coefficients",
+        port.write_termination(g)
+        g.attrs["LaunchOffset_m"] = port.launch_offset
+        port.write_diagnostics(g)
+        g["electric_coefficient_spectrum"], g["magnetic_coefficient_spectrum"] = v, i
+        for key, values in dict(
+            frequency=port.band.dft_frequencies,
+            mode_impedance=impedance,
+            incident=a,
+            outgoing=b,
+            coefficient_valid=physical,
+            power_wave_valid=power,
+        ).items():
+            g[key] = values
+        g["incident_valid"] = np.array(
+            [_incident_ratio_valid(*vals) for vals in zip(a, physical, power)]
+        )
+        single_drive = len(driven) == 1 and not additional_drive
+        reference = driven[0] if single_drive else port if port in driven else None
+        if reference is None:
+            continue
+        _, _, incident, _, propagation, _ = spectra[reference.number]
+        source_mode = reference.driven_index
+        row = reference.indices.index(source_mode)
+        incident, propagation = incident[row], propagation[row]
+        ref_power = reference.power_valid[row]
+        valid = physical & _incident_ratio_valid(incident, propagation, ref_power)
+        S = _divide(b, incident, valid)
+        power_valid = valid & power & ref_power
+        if single_drive:
+            g["S"], g["power_wave_valid_S"], g["coefficient_valid_S"] = S, power_valid, valid
+            if len(indices) == 1:
+                key = f"S{port.number}{reference.number}"
+                g[key], g[f"valid_{key}"] = S[0], valid[0]
+        elif port in driven:
+            g["active_S"], g["power_wave_valid_active_S"], g["coefficient_valid_active_S"] = (
+                S,
+                power_valid,
+                valid,
             )
-            if port in driven:
-                drive = port.drive_parameters
-                amplitude = float(drive.get("amplitude", np.sqrt(drive.get("power", 1.0))))
-                g.attrs.update(
-                    ExcitationMode=drive["mode"],
-                    ExcitationModes=[drive["mode"]],
-                    DriveAmplitudes=[amplitude],
-                    DrivePowers=[amplitude**2],
-                    DrivePhasesDegrees=[drive.get("phase_deg", 0.0)],
-                    DriveDelays=[drive.get("delay_s", 0.0)],
-                    DriveWaveformIDs=[drive.get("waveform", "auto")],
-                )
-            g.attrs["Termination"] = "Cartesian PML backing"
-            if port.virtual_guide is not None:
-                guide = port.virtual_guide
-                g.attrs.update(
-                    Termination="VirtualWaveguide",
-                    AxialSpacing_m=guide.spacing,
-                    LengthCells=guide.length,
-                    PMLCells=guide.pml,
-                    SourceClearanceCells=guide.clearance,
-                )
-            g.attrs["PMLThickness_m"] = port.pml.thickness.max()
-            g.attrs["LaunchOffset_m"] = port.launch_offset
-            port.write_diagnostics(g)
-            g["electric_coefficient_spectrum"], g["magnetic_coefficient_spectrum"] = v, i
-            for key, values in dict(
-                frequency=port.band.dft_frequencies,
-                mode_impedance=impedance,
-                incident=a,
-                outgoing=b,
-                coefficient_valid=physical,
-                power_wave_valid=power,
-            ).items():
-                g[key] = values
-            g["incident_valid"] = np.array(
-                [_incident_ratio_valid(*vals) for vals in zip(a, physical, power)]
-            )
-            single_drive = len(driven) == 1 and not self.additional_drive
-            reference = driven[0] if single_drive else port if port in driven else None
-            if reference is None:
-                continue
-            _, _, incident, _, propagation, _ = spectra[reference.number]
-            source_mode = reference.driven_index
-            row = reference.indices.index(source_mode)
-            incident, propagation = incident[row], propagation[row]
-            ref_power = reference.power_valid[row]
-            valid = physical & _incident_ratio_valid(incident, propagation, ref_power)
-            S = _divide(b, incident, valid)
-            power_valid = valid & power & ref_power
-            if single_drive:
-                g["S"], g["power_wave_valid_S"], g["coefficient_valid_S"] = S, power_valid, valid
-                if len(indices) == 1:
-                    key = f"S{port.number}{reference.number}"
-                    g[key], g[f"valid_{key}"] = S[0], valid[0]
-            elif port in driven:
-                g["active_S"], g["power_wave_valid_active_S"], g["coefficient_valid_active_S"] = (
-                    S,
-                    power_valid,
-                    valid,
-                )

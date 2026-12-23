@@ -1,4 +1,4 @@
-"""Geometry, physics-controlled mesh and time integration declarations for tetrahedral DG."""
+"""Geometry, physics-controlled mesh and time integration for nodal DG."""
 
 from dataclasses import dataclass, field
 from numbers import Real
@@ -37,8 +37,9 @@ _PRESETS = {
 class GmshGeometry:
     """A named Gmsh CAD model (.geo) or an already meshed model (.msh).
 
-    Physical volume names select materials. Physical surface names select PEC,
-    PMC, SIBC, interior interfaces or Yee coupling. Maps override these names.
+    Physical volumes in 3D and surfaces in 2D select materials. Boundary
+    surfaces in 3D and curves in 2D select PEC, PMC, interior interfaces or
+    Yee coupling. 3D also supports SIBC. Maps override these names.
     An imported .msh retains the linear, quadratic or cubic map stored in the file.
     length_scale converts CAD coordinates to metres. origin places the CAD
     origin in global metres: global_point = origin + length_scale * cad_point.
@@ -312,6 +313,30 @@ def _solid_definition(obj):
     return kind, {key: np.asarray(value).tolist() for key, value in kwargs.items()}
 
 
+def resolve_dg_mode(requested_mode, bounds, *, host_mode=None):
+    """Resolve a single invariant coordinate before passing finite points to CAD."""
+    from gprMax.mode2d import mode2d_geometry
+
+    axes = np.flatnonzero(np.isposinf(bounds[1])) if bounds is not None else ()
+    if requested_mode not in (None, "3D", "TM", "TE"):
+        raise ValueError("DomainMode requires TM, TE or 3D")
+    if host_mode is not None:
+        host = mode2d_geometry(host_mode)
+        if host is not None:
+            if len(axes) != 1 or axes[0] != host.invariant_axis or bounds[0][axes[0]] != 0:
+                raise ValueError("A 2D SubGridDGTD must span the host invariant axis from 0 to inf")
+            return host
+        if len(axes):
+            raise ValueError("A 2D SubGridDGTD requires a 2D Yee domain")
+    if not len(axes):
+        if requested_mode in ("TM", "TE"):
+            raise ValueError("2D DGTD requires one positive inf in p2")
+        return None
+    if len(axes) != 1 or requested_mode == "3D":
+        raise ValueError("Only a 2D DGTD domain accepts one infinite extent")
+    return mode2d_geometry(f"2D {requested_mode or 'TM'}{'xyz'[axes[0]]}")
+
+
 class _Region:
     def __init__(self, p1=None, p2=None, id="dgtd"):
         from gprMax.subgrids.user_objects import validate_subgrid_id
@@ -325,10 +350,11 @@ class _Region:
             bounds = np.asarray([p1, p2], dtype=float)
             if (
                 bounds.shape != (2, 3)
-                or not np.isfinite(bounds).all()
-                or np.any(bounds[0] >= bounds[1])
+                or not np.isfinite(bounds[0]).all()
+                or np.isposinf(bounds[1]).sum() > 1
+                or not np.all(bounds[0] < bounds[1])
             ):
-                raise ValueError("DGTD bounds require two finite, strictly ordered 3-D corners")
+                raise ValueError("DGTD bounds require ordered corners with at most one inf in p2")
             self.p1, self.p2 = (tuple(row) for row in bounds)
         self.geometry = None
         self.solids = []
@@ -356,17 +382,45 @@ class _Region:
             )
         self.children.append(obj)
 
-    def make_spec(self, objects=(), *, scene_geometry=()):
+    def make_spec(self, objects=(), *, scene_geometry=(), mode=None, host_mode=None):
         from .native_ports import validate_modal_options
         from .plane_wave import PLANE_WAVES, box_planes
 
+        bounds = None if self.p1 is None else (self.p1, self.p2)
+        plane = resolve_dg_mode(mode, bounds, host_mode=host_mode)
         integrator = self._time_integrator()
         port_objects = (*objects, *self.children) if isinstance(self, DGTDDomain) else self.children
         if self.solver.convergence is not None and isinstance(self, SubGridDGTD):
             raise ValueError(
                 "DGTD convergence stopping requires a standalone domain; the Yee host owns the subgrid clock"
             )
-        validate_modal_options(port_objects, self.solver.field_order)
+        if plane is None:
+            validate_modal_options(port_objects, self.solver.field_order)
+        else:
+            from gprMax.user_objects import cmds_multiuse as multi
+            from gprMax.user_objects.cmds_output import NetworkPort, NTFFAntennaPorts
+
+            if getattr(self, "interface_matching", "none") not in ("auto", "none"):
+                raise ValueError("2D Yee coupling has no calibrated interface matching profile")
+            unsupported = (
+                multi.VoltageSource,
+                multi.TransmissionLine,
+                multi.RationalNetwork,
+                multi.NetworkTerminal,
+                multi.NetworkExcitation,
+                multi.VirtualWaveguide,
+                NetworkPort,
+                NTFFAntennaPorts,
+                multi.SurfaceImpedance,
+            )
+            for obj in port_objects:
+                if isinstance(obj, unsupported):
+                    raise ValueError(f"{type(obj).__name__} requires 3D DGTD")
+                if (
+                    isinstance(obj, multi.EigenmodePort)
+                    and obj.kwargs.get("mode_polarizations") is not None
+                ):
+                    raise ValueError("A line aperture has no 2D irrep for mode_polarizations")
         geo = self.geometry
         cad = None
         if self.solids and scene_geometry:
@@ -375,7 +429,17 @@ class _Region:
             )
         solids = self.solids or [_solid_definition(obj) for obj in scene_geometry]
         incident = [obj for obj in port_objects if isinstance(obj, PLANE_WAVES)]
-        if solids or (
+        if plane is not None and geo is None:
+            from .waves2d import embedded_lines
+
+            cad = dict(
+                bounds=bounds,
+                solids=solids,
+                planes=embedded_lines(port_objects, plane),
+                impedance_walls=[],
+                outer="yee" if isinstance(self, SubGridDGTD) else "pec",
+            )
+        elif solids or (
             geo is None and (incident or isinstance(self, SubGridDGTD) and self.p1 is not None)
         ):
             if geo is not None or self.p1 is None:
@@ -442,7 +506,8 @@ class _Region:
             match_yee=self.mesh.match_yee,
             geometry_order=self.mesh.geometry_order,
             interface_matching=getattr(self, "interface_matching", "none"),
-            bounds=None if self.p1 is None else (self.p1, self.p2),
+            bounds=bounds,
+            mode=plane,
         )
 
     @property
@@ -472,14 +537,14 @@ class _Region:
         definitions = self.host_children + self.bulk_children
         return [obj for obj in self.children if obj not in definitions]
 
-    def attach(self, grid, backend, objects):
+    def attach(self, grid, backend, objects, *, host_mode=None):
         requested = self.solver.backend
         if requested == "cython":
             requested = "cpu"
         if requested not in ("auto", backend):
             raise ValueError(f"DGTD region {self.id!r} requests {requested} on a {backend} host")
         grid.dgtd_region = self
-        grid.dgtd = self.make_spec(objects)
+        grid.dgtd = self.make_spec(objects, host_mode=host_mode)
 
 
 def native_objects():
@@ -514,7 +579,7 @@ def native_objects():
 
 
 class DGTDDomain(_Region):
-    """Standalone geometry-first domain. Optional signed bounds are in global metres."""
+    """Standalone domain in global metres. One infinite upper extent selects triangles."""
 
     def _time_integrator(self):
         choice = self.solver.time_integrator
@@ -524,7 +589,11 @@ class DGTDDomain(_Region):
 
 
 class SubGridDGTD(_Region):
-    """Couple a tetrahedral volume to the main Yee grid.
+    """Couple a triangular plane or tetrahedral volume to the main Yee grid.
+
+    For TM and TE, span the invariant axis from zero to inf. The four
+    physical sides use a geometric exchange. Set interface_matching to
+    "none" or "auto". Calibrated correction profiles apply only in 3D.
 
     Boundary electric edges and adjacent exterior magnetic samples share the
     fine clock. The adjacent layer of Yee cells needs a homogeneous,
@@ -556,6 +625,10 @@ class SubGridDGTD(_Region):
         if choice not in ("auto",) + SUBGRID_INTEGRATORS:
             raise ValueError("A DGTD subgrid supports Verlet or LTS-Verlet")
         accepted = native_objects()
+        if self.p2 is not None and np.isposinf(self.p2).any():
+            from gprMax.user_objects.cmds_multiuse import HertzianDipole, MagneticDipole
+
+            accepted += (HertzianDipole, MagneticDipole)
         for obj in self.runtime_children:
             if type(obj) not in accepted:
                 raise ValueError(f"Unsupported object in coupled DGTD region: {type(obj).__name__}")

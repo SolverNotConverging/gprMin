@@ -1,0 +1,319 @@
+"""Compile, advance and record a standalone triangular TM or TE scene."""
+
+import logging
+from copy import copy
+from dataclasses import replace
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from time import perf_counter
+from types import SimpleNamespace
+
+import h5py
+import numpy as np
+
+import gprMax.config as config
+from gprMax.user_objects import cmds_multiuse as multi
+from gprMax.user_objects import cmds_output as output
+from gprMax.user_objects import cmds_singleuse as single
+
+from .backends import field_precision
+from .bulk import register_axes
+from .convergence import ConvergenceMonitor
+from .evolution2d import Evolution2D, pml_profile
+from .lts import dyadic_strides
+from .mesh2d import read_mesh_2d, write_mesh_2d, write_preview_2d
+from .monitors2d import FieldMonitors2D, LineSources, stepped_objects
+from .operator2d import DGOperator2D
+from .ports2d import Ports2D
+from .refinement import pilot_objects, pilot_settings, pilot_steps, write_report
+from .refinement2d import Pilot2D, refine2d
+from .standalone import _pml_thickness, _solve
+from .stepping2d import PlanarStepper
+from .waves2d import Waves2D
+
+logger = logging.getLogger(__name__)
+
+
+class _Stopping(ConvergenceMonitor):
+    """Share the DG energy and spectral stopping test using planar trace data."""
+
+    def __init__(self, spec, op, probes, sources, ports, waves, steps):
+        self.spec, self.dt = spec, probes.dt
+        self.probes, self.ports, self.waves = probes, ports, waves
+        self.surfaces = []
+        self.energy = op.energy
+        self.frequencies = np.unique(np.r_[spec.frequencies, ports.frequencies, waves.frequencies])
+        if spec.frequencies and not probes.receivers:
+            raise ValueError("Explicit DGTD convergence frequencies require a receiver")
+        if not self.frequencies.size:
+            raise ValueError("DGTD convergence needs receiver frequencies, a port or NTFF")
+        if self.frequencies.max() >= 0.5 / self.dt:
+            raise ValueError("DGTD convergence frequencies must be below Nyquist")
+        positive = self.frequencies[self.frequencies > 0]
+        if not positive.size and spec.interval is None:
+            raise ValueError("DC-only convergence needs a check interval")
+        interval = spec.interval or 1 / positive.min()
+        self.stride = max(1, int(np.ceil(interval / self.dt)))
+        self.eligible = max(spec.min_time, max(probes.snapshots, default=0) * self.dt)
+        self.peak_energy = 0.0
+        self.previous, self.history = {}, []
+        self.start = self.streak = 0
+        self.dft = 0
+        self.offset = 0
+        threshold = 0.1 * min(spec.dft_tolerance, np.sqrt(spec.energy_tolerance))
+
+        def last(values, delay=0):
+            amplitude = np.abs(values)
+            ids = np.flatnonzero(amplitude > threshold * amplitude.max(initial=0))
+            if len(ids):
+                self.eligible = max(self.eligible, delay + self.dt * ids[-1])
+
+        for _, _, _, wave, start, stop, _, _ in sources.loads:
+            last(
+                [
+                    wave.calculate_value(t - start, self.dt) if start <= t <= stop else 0
+                    for t in np.arange(steps) * self.dt
+                ]
+            )
+        for port in ports.modal:
+            if port.drive_signals is not None:
+                last(np.abs(port.drive_signals).max(axis=0))
+        for wave in waves.waves:
+            travel = np.dot(abs(wave.uv_direction), wave.hi - wave.lo) / wave.speed
+            active = np.arange(len(wave.table)) * wave.dt <= wave.stop - wave.start
+            last(wave.table[active], wave.start + travel)
+
+    def spectra(self, index):
+        count = index + 1
+        for kind, monitor in (("port", self.ports), ("surface", self.waves)):
+            for i, spectrum in enumerate(monitor.spectra(count)):
+                yield (kind, i), spectrum.reshape(len(spectrum), 1, -1)
+        if self.probes.receivers:
+            t = self.dt * np.arange(self.offset, count)
+            phase = np.exp(-2j * np.pi * self.frequencies[:, None] * t)
+            data = self.probes.read(self.offset, count).reshape(len(t), -1)
+            self.dft += self.dt * (phase @ data)
+            self.offset = count
+            yield "receivers", self.dft[..., None]
+
+    def write(self, group, steps, count, converged):
+        super().write(group, steps, count, converged)
+        group.move("field_energy_J", "field_energy_J_per_m")
+
+
+def _prepare(spec, materials, objects, cached=None, targets=None):
+    medium = copy(materials)
+    medium.materials, medium.waveforms = list(materials.materials), []
+    if cached is None:
+        mesh = read_mesh_2d(spec, materials=medium.materials, targets=targets)
+    else:
+        mesh = cached
+        register_axes(spec, medium.materials)
+    op = DGOperator2D(
+        mesh,
+        spec,
+        medium.materials,
+        medium.surface_impedance_models,
+        config.sim_config.em_consts["e0"],
+        config.m0,
+    )
+    if op.yee:
+        raise ValueError("Standalone DGTD cannot contain a Yee interface")
+    widths, rates = pml_profile(op, objects, _pml_thickness(objects, op))
+    limits = op.element_step_limits(rates.sum(axis=2).max(axis=1))
+    if spec.time_integrator != "rk4":
+        # Bound negative-real damping even when an RK-sized Courant was requested.
+        limits *= min(1.0, 0.25 / spec.courant)
+    ticks = 1 << (spec.lts_levels - 1) if spec.time_integrator == "lts-ab3" else 1
+    medium.dt = ticks * limits.min()
+    window = next((s for s in objects if isinstance(s, single.TimeWindow)), None)
+    if window is None:
+        raise ValueError("Standalone DGTD requires a TimeWindow")
+    window.build(medium)
+    if window.time is not None:
+        medium.dt = window.time / (medium.iterations - 1)
+    dt = medium.dt / ticks
+    strides = None if spec.time_integrator == "rk4" else dyadic_strides(limits, dt, ticks)
+    for obj in objects:
+        if isinstance(obj, multi.Waveform):
+            obj.build(medium)
+    return SimpleNamespace(
+        op=op,
+        medium=medium,
+        widths=widths,
+        rates=rates,
+        ticks=ticks,
+        dt=dt,
+        strides=strides,
+        refinement=mesh.refinement,
+        pilot=None,
+    )
+
+
+def _bind(plan, objects):
+    medium, op = plan.medium, plan.op
+    waveforms = {w.ID: w for w in medium.waveforms}
+    plan.sources = LineSources(op, objects, waveforms, plan.dt)
+    plan.waves = Waves2D(
+        op,
+        objects,
+        waveforms,
+        medium.dt,
+        medium.iterations,
+        incident_floor_db=medium.rcs_incident_floor_db,
+    )
+    plan.ports = Ports2D(
+        op,
+        objects,
+        waveforms,
+        medium.dt,
+        medium.iterations,
+        fields_only=config.sim_config.geometry_only,
+    )
+
+
+def _advance(backend, op, medium, objects, plan, h5):
+    steps = medium.iterations
+    directory = (
+        config.get_model_config().set_snapshots_dir()
+        if any(isinstance(o, output.Snapshot) for o in objects)
+        else None
+    )
+    probes = FieldMonitors2D(op, objects, medium.dt, steps, directory)
+    sources, ports, waves = plan.sources, plan.ports, plan.waves
+    stopping = None
+    if medium.convergence is not None and plan.pilot is None:
+        stopping = _Stopping(medium.convergence, op, probes, sources, ports, waves, steps)
+    incident = []
+    if waves.waves:
+        incident.append(waves)
+    if any(port.drive_signals is not None for port in ports.modal):
+        incident.append(ports)
+    stepper = PlanarStepper(backend, Evolution2D(op, plan.rates), incident, plan, lines=sources)
+    device = not isinstance(stepper.state, np.ndarray)
+    if device:
+        probes.bind_device(backend, stepper.state)
+    full_sample = not device or plan.pilot is not None or ports.modal or waves.monitors
+    converged = False
+    tic = perf_counter()
+    for i in range(steps):
+        check = stopping and i and i % stopping.stride == 0
+        state = None
+        if full_sample or check or i in probes.snapshots or i + 1 == steps:
+            state = stepper.fields()
+        if plan.pilot is not None:
+            plan.pilot.sample(state)
+        else:
+            probes.sample(state, i)
+            ports.sample(state, i)
+            waves.sample(state, i)
+            if check:
+                converged = stopping.check(i, state)
+        if converged or i + 1 == steps:
+            break
+        stepper.step()
+        if hasattr(backend, "submit"):
+            backend.submit()
+    if not np.isfinite(state).all():
+        raise FloatingPointError("Nonfinite 2D DGTD fields")
+    if plan.pilot is not None:
+        return
+    count = i + 1
+    group = h5["dgtd"]
+    group.attrs.update(
+        time_loop_seconds=perf_counter() - tic, field_energy_J_per_m=op.energy(state)
+    )
+    group.create_dataset("final_fields", data=state, compression="gzip", shuffle=True)
+    h5.attrs["Iterations"] = count
+    if stopping:
+        stopping.write(group.create_group("convergence"), steps, count, converged)
+    sources.write(group)
+    probes.write(h5, count)
+    ports.write(h5, count)
+    waves.write(h5, count)
+    if medium.study is not None:
+        medium.study.collect_dgtd(h5, config.sim_config.current_model, {})
+        medium.study.write_hdf5(h5)
+
+
+def _refine(region, spec, medium, objects, base, model_config, solver):
+    policy, mesh, options = pilot_settings(region, spec.mesh_sizing.max_frequency)
+    pilot_spec = replace(
+        spec, order=1, mesh_sizing=mesh.sizing(None), time_integrator="rk4", courant=options.courant
+    )
+
+    def simulate(targets):
+        children = pilot_objects(objects)
+        plan = _prepare(pilot_spec, medium, children, targets=targets)
+        plan.medium.iterations = pilot_steps(
+            policy, children, plan.op.mesh.vertices, plan.dt, plan.medium.iterations
+        )
+        plan.pilot = Pilot2D(plan.op, policy)
+        _bind(plan, children)
+        _solve(plan.op, plan.medium, children, plan, None, model_config, solver, advance=_advance)
+        return plan.pilot
+
+    return refine2d(
+        policy, base, simulate, lambda targets: _prepare(spec, medium, objects, targets=targets)
+    )
+
+
+def run_domain_2d(region, spec, medium, children, model_config, solver, cached_mesh):
+    """Build a 2D model, then atomically publish a completed HDF5 solution."""
+    objects = stepped_objects(children, spec.mode, model_config.model_num)
+    plan = _prepare(spec, medium, objects, cached_mesh)
+    if (
+        region.solver.mesh_refinement
+        and cached_mesh is None
+        and not config.sim_config.geometry_only
+    ):
+        plan = _refine(region, spec, medium, objects, plan, model_config, solver)
+        plan.op.mesh.refinement = plan.refinement
+    op, medium = plan.op, plan.medium
+    path = Path(model_config.output_file_path_ext)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _bind(plan, objects)
+    plan.ports.export(model_config.output_file_path)
+    if config.sim_config.geometry_only:
+        write_preview_2d(path.with_suffix(".dgtd.msh"), op.mesh, spec)
+        return op.mesh
+    logger.info(
+        "%s DGTD P%d Q%d, %d triangles, %d samples, dt=%g s, %s",
+        op.mode.mode,
+        spec.order,
+        op.geometry_order,
+        op.k,
+        medium.iterations,
+        medium.dt,
+        solver,
+    )
+    with NamedTemporaryFile(suffix=".h5", dir=path.parent, delete=False) as tmp:
+        temporary = Path(tmp.name)
+    try:
+        with h5py.File(temporary, "w") as h5:
+            h5.attrs.update(
+                dt=medium.dt, Iterations=medium.iterations, Title=medium.title, Mode=op.mode.mode
+            )
+            group = h5.create_group("dgtd")
+            write_mesh_2d(group, op.mesh)
+            backend = {"cpu": "OpenMP", "cuda": "CUDA", "metal": "Metal"}[solver]
+            group.attrs.update(
+                id=region.id,
+                backend=backend,
+                field_precision=field_precision(backend),
+                time_integrator=spec.time_integrator,
+                dt=medium.dt,
+                integration_dt=plan.dt,
+                field_components=op.components,
+                pml_thickness_m=plan.widths.ravel(),
+                pml_formulation="Cartesian UPML" if op.pml_nodes.any() else "none",
+            )
+            if plan.strides is not None:
+                group["element_time_stride"] = plan.strides
+            if plan.refinement is not None:
+                write_report(group, plan.refinement)
+            _solve(op, medium, objects, plan, h5, model_config, solver, advance=_advance)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return op.mesh

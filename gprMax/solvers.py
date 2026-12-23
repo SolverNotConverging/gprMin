@@ -226,6 +226,10 @@ def create_solver(model: Model) -> Solver:
         from .dgtd.runtime import DGTDRuntime
 
         try:
+            if grid.dgtd.mode is not None:
+                from .dgtd.subgrid2d import DGTDRuntime2D
+
+                return Solver(updates, DGTDRuntime2D(grid, updates))
             if isinstance(updates, MetalUpdates):
                 from .dgtd.metal import MetalRuntime
 
