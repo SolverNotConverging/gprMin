@@ -205,6 +205,11 @@ including the empty patch in the coupled control. It aligns the physical
 coordinates of the Yee cell-centred Hz samples and accounts for the
 magnetic half-step. For the axial electric drive the same amplitude works
 on both grids. The axial magnetic Yee dipole moment is the integrated DG
-strength multiplied by the invariant cell spacing. The 1 mm FDTD result
-is a numerical reference for this comparison. The analytic infinite-cylinder
-test in ``tests/dgtd/test_ports2d.py`` provides a separate check in free space.
+strength multiplied by the invariant cell spacing.
+
+The reference is the standalone DGTD echo with the ``fine`` mesh preset,
+P3 fields, Q3 geometry and adaptive mesh refinement. The comparison reports
+relative L2 differences for 1 mm FDTD, 5 mm FDTD and the 5 mm Yee grid with
+a P2 Q2 DGTD subgrid. The difference plots use the peak absolute reference
+echo for each polarization. The analytic infinite-cylinder test in
+``tests/dgtd/test_ports2d.py`` provides a separate check in free space.

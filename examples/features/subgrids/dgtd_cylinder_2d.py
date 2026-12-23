@@ -2,6 +2,7 @@
 
 Run python -m examples.features.subgrids.dgtd_cylinder_2d --solver dgtd --mode TM
 or use --compare to run four discretizations, both polarizations and controls.
+The fine standalone P3 Q3 DGTD mesh with AMR is the comparison reference.
 """
 
 import argparse
@@ -13,7 +14,13 @@ import numpy as np
 
 import gprMax as g
 
-CASES = ("fine", "fdtd", "dgtd", "subgrid")
+REFERENCE = "dgtd"
+CASES = {
+    "dgtd": ("Fine DGTD · P3 Q3 + AMR", "#047b71", "-"),
+    "fine": ("1 mm FDTD", "#243b53", "--"),
+    "fdtd": ("5 mm FDTD", "#bc6816", ":"),
+    "subgrid": ("5 mm FDTD + P2 Q2 subgrid", "#7756ab", "-."),
+}
 
 
 def scene(case="dgtd", mode="TM", *, target=True):
@@ -81,7 +88,7 @@ def echo(directory, case, mode, time):
 
 
 def compare(directory):
-    """Plot the cylinder echo and report relative L2 differences to 1 mm Yee."""
+    """Compare each background-subtracted echo with the fine standalone DGTD echo."""
     import matplotlib.pyplot as plt
 
     time = np.linspace(0, 4.59e-9, 2200)
@@ -94,18 +101,17 @@ def compare(directory):
         gridspec_kw={"width_ratios": (1.7, 1)},
     )
     fig.suptitle("Air–soil interface   /   Buried PEC cylinder   /   1 GHz", fontsize=15)
-    labels = ("1 mm FDTD", "5 mm FDTD", "P3 Q3 DGTD + AMR", "5 mm FDTD + P2 Q2 subgrid")
-    colors = ("#243b53", "#bc6816", "#047b71", "#7756ab")
+    print(f"Reference echo from {CASES[REFERENCE][0]}")
     for row, (mode, unit, factor) in enumerate((("TM", "Ez  (V/m)", 1), ("TE", "Hz  (mA/m)", 1e3))):
-        traces = [factor * echo(directory, case, mode, time) for case in CASES]
-        ref = traces[0]
+        traces = {case: factor * echo(directory, case, mode, time) for case in CASES}
+        ref = traces[REFERENCE]
         left, right = axes[row]
         left.set_ylabel(f"{mode}z     {unit}")
-        for i, (values, label, color, style) in enumerate(
-            zip(traces, labels, colors, ("-", ":", "--", "-."))
-        ):
-            left.plot(time * 1e9, values, color=color, label=label, ls=style, lw=1.8)
-            if i:
+        for case, (label, color, style) in CASES.items():
+            values = traces[case]
+            legend = f"{label} (reference)" if case == REFERENCE else label
+            left.plot(time * 1e9, values, color=color, label=legend, ls=style, lw=1.8)
+            if case != REFERENCE:
                 error = np.linalg.norm(values - ref) / np.linalg.norm(ref)
                 print(f"{mode}z   {label:30s}   {error:7.2%}")
                 right.plot(
@@ -124,7 +130,7 @@ def compare(directory):
             if row:
                 ax.set_xlabel("Time (ns)")
     axes[0, 0].set_title("Cylinder echo after background subtraction")
-    axes[0, 1].set_title("Difference (% of reference peak)")
+    axes[0, 1].set_title("Difference (% of fine DGTD peak)")
     axes[0, 0].legend(frameon=False, fontsize=9, loc="upper right")
     fig.savefig(directory / "cylinder_echoes.png", dpi=160)
     plt.close(fig)
