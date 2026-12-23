@@ -23,7 +23,7 @@ CASES = {
 }
 
 
-def scene(case="dgtd", mode="TM", *, target=True):
+def scene(case="dgtd", mode="TM", *, target=True, interface_matching="auto"):
     """Use the same physical line drive and probe within each polarization."""
     if case not in CASES or mode not in ("TM", "TE"):
         raise ValueError("Choose a supported discretization and TM or TE")
@@ -49,7 +49,7 @@ def scene(case="dgtd", mode="TM", *, target=True):
     owner = exterior
     if case == "subgrid":
         a, b = (0.135, 0.060, 0.0), (0.225, 0.150, inf)
-        owner = g.SubGridDGTD(p1=a, p2=b, id="target", interface_matching="auto")
+        owner = g.SubGridDGTD(p1=a, p2=b, id="target", interface_matching=interface_matching)
         owner.add(g.Box(p1=a, p2=b, material_id="soil"))
         owner.add(g.DGTDMesh(max_frequency=2e9, geometry_order=2))
         owner.add(g.DGTDSolver(field_order=2, time_integrator="lts-verlet"))
@@ -142,6 +142,12 @@ def main():
     parser.add_argument("--mode", choices=("TM", "TE"), default="TM")
     parser.add_argument("--output", type=Path, default=Path("cylinder_2d"))
     parser.add_argument("--compare", action="store_true")
+    parser.add_argument(
+        "--interface-matching",
+        choices=("auto", "none", "compact"),
+        default="auto",
+        help="Yee interface profile for the three cells between the insert and lower PML",
+    )
     parser.add_argument("--geometry-only", action="store_true")
     device = parser.add_mutually_exclusive_group()
     device.add_argument("--gpu", type=int)
@@ -159,7 +165,9 @@ def main():
         for case in CASES if args.compare else [args.solver]:
             for target in (1, 0) if args.compare else [1]:
                 g.run(
-                    scenes=[scene(case, mode, target=target)],
+                    scenes=[
+                        scene(case, mode, target=target, interface_matching=args.interface_matching)
+                    ],
                     outputfile=args.output / f"{case}_{mode}_{target}",
                     geometry_only=args.geometry_only,
                     **backend,

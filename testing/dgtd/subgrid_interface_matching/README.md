@@ -1,5 +1,63 @@
 # Matching a DGTD subgrid to the Yee grid
 
+## Triangular 2D inserts
+
+Run the following from the checkout to reproduce the TM and TE profiles
+and check their response. The fit caches the pulse sensitivities under
+`runs/dgtd_2d/fit`. Use a new `--cache` path after changing the solver.
+
+```console
+python -m testing.dgtd.subgrid_interface_matching.fit_matching2d --check
+python -m testing.dgtd.subgrid_interface_matching.validate_matching2d
+python -m testing.dgtd.subgrid_interface_matching.cavity2d
+```
+
+The fit uses a 12 × 16 cell P2 insert and two arrays of seven receivers.
+The incident fields are line pulses, plus axial and 30° plane waves in
+vacuum. Each shot is repeated with a uniform Yee grid, geometric masses
+and perturbations of the three active columns per row and the trace
+weight. The optimizer redistributes the entries in each column while
+preserving its sum. It rewards lower mean and worst-case upstream
+residuals, bounds the downstream error and screens the planar Yee
+operator at the tangential band edge. The downstream limits on the
+linearized **squared** error ratios are 0.92 for vacuum and 1.02 for the
+dielectric. The guard leaves room for dispersion through the insert.
+
+For validation, a separate 18 × 18 cell empty insert uses LTS-Verlet
+and two arrays of five receivers. Each array error is the L2 norm of
+the difference from an all-Yee run divided by the corresponding all-Yee
+signal norm. The table gives the RMS across eight shots covering both
+polarizations, axial and 45° plane waves in vacuum, and line pulses in
+vacuum and conductive soil. The late residual uses the last quarter of
+each record and the full-record signal norm.
+
+| Profile | Upstream | Downstream | Late residual |
+|---|---:|---:|---:|
+| `none` | 3.019% | 11.189% | 0.014% |
+| `compact` | 1.416% | 10.608% | 0.022% |
+| `broadband` | 1.337% | 10.536% | 0.023% |
+
+Each profile reduced the full upstream and downstream errors in all
+eight shots. This depends on the pulse and geometry. For example, with
+40 cells per wavelength and a TE line only eight cells from the patch,
+the upstream residual at one near-field receiver went from 0.511% to
+0.523% with broadband matching.
+
+The cavity driver compares early and late positive field energy after
+the source stops. Over 10,000 full-Courant steps in closed vacuum
+cavities with 4 × 4 and 10 × 10 inserts, the two matched profiles gave
+late-to-early mean ratios of 0.989 to 1.002. This is a finite-duration
+stability check. The staggered energy oscillates during the run.
+
+The buried-cylinder example uses a separate fine P3 Q3 DGTD reference.
+Run `python -m examples.features.subgrids.dgtd_cylinder_2d --compare` and
+repeat with `--interface-matching none --output cylinder_unmatched`.
+The three cells before the lower PML allow compact matching. The
+background-subtracted relative echo errors fell from 1.58% to 1.04%
+for TM and from 1.37% to 0.97% for TE.
+
+## Tetrahedral 3D inserts
+
 The baseline is **unmatched Whitney coupling** (`interface_matching="none"`).
 A separate uniform Yee run provides the incident field and the transmission
 reference. All four other settings use the same vacuum insert, probes and

@@ -154,9 +154,58 @@ over each overlap give the drive and its power-adjoint feedback.
 ``match_yee=True`` requests one mesh edge per Yee interval. Independent
 edge lengths are allowed by default.
 
-In 2D, ``interface_matching="auto"`` selects the geometric exchange and
-records ``"none"`` for the calibrated correction in HDF5. The 3D correction
-profiles have no 2D calibration. An explicit request for one raises an error.
+.. _dgtd-2d-interface-matching:
+
+Reducing reflection at the four sides
+--------------------------------------
+
+The default ``interface_matching="auto"`` tries the following profiles in
+order. The same profile applies to all four sides and both integration
+schedules. A narrower profile can fit closer to a source, material
+interface, boundary or PML.
+
+.. list-table:: Planar interface profiles
+   :header-rows: 1
+
+   * - Profile
+     - Exterior Yee rows
+     - Correction
+   * - ``"broadband"``
+     - 4
+     - Adjust the Yee masses and couple neighboring electric traces along each side.
+   * - ``"compact"``
+     - 3
+     - Adjust the Yee masses.
+   * - ``"none"``
+     - 1
+     - Use geometric overlap integrals and clipped dual areas.
+
+The fitted profiles require P2 fields, a square in-plane Yee lattice at
+the full 2D Courant step, and a nondispersive host. The interface medium
+must be vacuum or a nonmagnetic dielectric with relative permittivity 4,
+zero magnetic loss and :math:`0 \leq \sigma \Delta \leq 5\times10^{-5}`
+S. For a 5 mm cell this includes soil with conductivity up to 0.01 S/m.
+The invariant-axis spacing does not enter the fit. Other materials and
+orders can use ``"none"``. An explicit request for an unavailable profile
+raises an error. The ``"broadband-phase"`` correction is specific to 3D.
+During adaptive refinement the P1 pilot uses geometric coupling. Each
+P2 candidate and the final solve use the requested matching policy.
+
+TM uses a separate fit for the axial electric vertices, with the three
+exterior quarter cells counted at each corner. TE uses the electric edges
+on each side. The broadband correction takes first differences along
+each side, leaving shared TM corner vertices unchanged. Applying the
+correction and its transpose in opposite directions preserves the power
+pairing. The correction is fitted to reduce artificial reflections over a
+pulse bandwidth. Individual frequencies and near-field samples can still
+show larger errors.
+
+Inspect the ``/dgtd`` attributes ``interface_matching_requested``,
+``interface_matching``, ``interface_matching_rows`` and
+``interface_matching_reason`` to confirm the selected profile. Matched
+runs also store the coefficients, sample indices, masses and geometric
+fractions in ``/dgtd/yee_storage``. Its ``trace_weight`` attribute is
+zero for compact matching.
 
 Diagnostics, ports and scattering
 ==================================
@@ -200,6 +249,8 @@ From the repository root with the DGTD extra installed, run
     python -m examples.features.subgrids.dgtd_cylinder_2d --compare --output cylinder_2d
 
 Append ``--gpu 0`` for CUDA or ``--metal`` for Apple Silicon.
+The three Yee cells between the patch and lower PML allow ``"compact"``
+matching. Add ``--interface-matching none`` to run the geometric control.
 The comparison subtracts a separate background run for each discretization,
 including the empty patch in the coupled control. It aligns the physical
 coordinates of the Yee cell-centred Hz samples and accounts for the

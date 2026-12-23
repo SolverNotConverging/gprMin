@@ -389,6 +389,9 @@ frequency from a physical resonance by changing the sampling frequency.
 Reducing reflection at the interface
 =====================================
 
+This section describes the six faces of a 3D box. For TM and TE in a
+plane see :ref:`dgtd-2d-interface-matching`.
+
 Even in vacuum, the same tangential electric field can produce different
 magnetic responses on the two grids. This mismatch reflects part of the
 incident wave. To reduce the return, gprMax adjusts electric and magnetic

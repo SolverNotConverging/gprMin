@@ -114,8 +114,8 @@ def test_mode_contract():
         g.DGTDDomain(lo, (1.0, 1.0, 1.0)).make_spec(mode="TM")
     with pytest.raises(ValueError, match="invariant axis"):
         g.SubGridDGTD(lo, (1.0, 1.0, np.inf)).make_spec(host_mode="2D TEy")
-    with pytest.raises(ValueError, match="calibrated"):
-        g.SubGridDGTD(lo, (1.0, 1.0, np.inf), interface_matching="compact").make_spec()
+    with pytest.raises(ValueError, match="only available in 3D"):
+        g.SubGridDGTD(lo, (1.0, 1.0, np.inf), interface_matching="broadband-phase").make_spec()
 
 
 def _scene(family, axis, method="lts-ab3", *, dispersion=False, refine=False):

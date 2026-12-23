@@ -279,7 +279,6 @@ class YeeCoupling:
 
     def _resolve_matching(self, grid, op, background, cubic, start, stop):
         """Resolve the entire footprint before transforming either exchange map."""
-        self.retry_matching = False
         factor = None
         if self.requested_profile != "none":
             factor = grid.dt * config.c * np.sqrt(3) / grid.dl[0]
@@ -307,6 +306,11 @@ class YeeCoupling:
                 )
             candidates = (WHITNEY,)
             reason = "DG and Yee materials differ at the interface"
+        self._select_storage(grid, candidates, reason, start, stop, YeeStorage)
+
+    def _select_storage(self, grid, candidates, reason, start, stop, storage_type):
+        """Check every affected Yee sample before accepting a 2D or 3D profile."""
+        self.retry_matching = False
         reasons = [reason]
         for candidate in candidates:
             self.matching = candidate
@@ -314,7 +318,9 @@ class YeeCoupling:
             self.storage = None
             try:
                 if candidate.rows is not None:
-                    for axis, left, right in zip("xyz", self.lo - start, stop - self.hi):
+                    for d in self.active_axes:
+                        axis = "xyz"[d]
+                        left, right = self.lo[d] - start[d], stop[d] - self.hi[d]
                         for side, gap in (("min", left), ("max", right)):
                             if gap < self.halo:
                                 width = "three" if self.halo == 3 else "four"
@@ -322,7 +328,7 @@ class YeeCoupling:
                                     f"{width} exterior Yee cells required at {axis}-{side}, "
                                     f"only {gap} available before the boundary or PML"
                                 )
-                    self.storage = YeeStorage(self, grid)
+                    self.storage = storage_type(self, grid)
                 self.check_ownership(grid)
             except _InterfaceConflict as exc:
                 if candidate.rows is None:

@@ -8,8 +8,9 @@ from scipy.sparse import diags
 
 from .bulk import pole_matrices
 from .coupling import YeeCoupling, _field_indices, _Triplets
-from .matching import WHITNEY
+from .matching2d import matching_candidates
 from .reference import Simplex
+from .yee_storage2d import YeeStorage2D, trace_transform
 
 
 def _overlaps(start, stop, nodes, quad, weights):
@@ -62,15 +63,6 @@ class YeeCoupling2D(YeeCoupling):
         self.active_axes = op.axes[:2]
         self.tm = op.mode.polarisation == "TM"
         self.requested_profile = spec.interface_matching
-        if self.requested_profile not in ("auto", "none"):
-            raise ValueError("2D DGTD interface_matching must be 'auto' or 'none'")
-        self.matching = WHITNEY
-        self.halo, self.storage, self.retry_matching = 1, None, False
-        self.selection_reason = (
-            "No calibrated 2D interface matching profile"
-            if self.requested_profile == "auto"
-            else "explicit selection"
-        )
         if not len(op.yee):
             raise ValueError("A 2D DGTD subgrid needs four exterior sides tagged 'yee'")
 
@@ -82,11 +74,10 @@ class YeeCoupling2D(YeeCoupling):
             raise ValueError("DGTD outer rectangle must lie on Yee grid lines")
         self.lo, self.hi = np.zeros(3, dtype=int), np.ones(3, dtype=int)
         self.lo[axes], self.hi[axes] = np.rint(bounds).astype(int)
+        start = np.array([grid.pmls["thickness"][a + "0"] for a in "xyz"])
+        stop = grid.size - [grid.pmls["thickness"][a + "max"] for a in "xyz"]
         for axis in axes:
-            label = "xyz"[axis]
-            start = grid.pmls["thickness"][label + "0"]
-            stop = grid.size[axis] - grid.pmls["thickness"][label + "max"]
-            if self.lo[axis] - 1 < start or self.hi[axis] + 1 > stop:
+            if self.lo[axis] - 1 < start[axis] or self.hi[axis] + 1 > stop[axis]:
                 raise ValueError(
                     "DGTD needs one exterior Yee cell before each in-plane boundary or PML"
                 )
@@ -115,12 +106,25 @@ class YeeCoupling2D(YeeCoupling):
         self.h_ids = _field_indices(hkeys, grid.Hx.shape)
         self.h_mass = mu * area * fraction
         self._split_faraday(edges, hkeys, grid, mu)
+        candidates, reason = matching_candidates(spec, dl, grid.dt, background)
+        self._select_storage(grid, candidates, reason, start, stop, YeeStorage2D)
+        if self.storage is not None:
+            # Change both halves of Faraday before taking its mass adjoint.
+            # The same trace map must appear in the DG lift and feedback.
+            self.e_mass /= self.storage.e.rate_scale(self.edge_ids)
+            scale = self.storage.h.rate_scale(self.h_ids)
+            self.h_mass /= scale
+            magnetic = diags(scale)
+            self.faraday_shared = (magnetic @ self.faraday_shared).tocsr()
+            self.faraday_exterior = (magnetic @ self.faraday_exterior).tocsr()
+            if self.matching.weight:
+                transform = trace_transform(self, edges, self.matching.weight)
+                mass, lift = mass @ transform, lift @ transform
         inverse = diags(-1 / self.e_mass)
         self.curl = (inverse @ self.faraday_shared.T @ diags(self.h_mass)).tocsr()
         self.feedback = (inverse @ mass.T).tocsr()
         self.omega = self._exchange_filter(lift, grid.dt)
         self.magnetic_lift = lift
-        self.check_ownership(grid)
         self.sample_e = self._samples(op, grid, magnetic=False)
         self.sample_h = self._samples(op, grid, magnetic=True)
 

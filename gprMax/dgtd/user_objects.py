@@ -400,8 +400,8 @@ class _Region:
             from gprMax.user_objects import cmds_multiuse as multi
             from gprMax.user_objects.cmds_output import NetworkPort, NTFFAntennaPorts
 
-            if getattr(self, "interface_matching", "none") not in ("auto", "none"):
-                raise ValueError("2D Yee coupling has no calibrated interface matching profile")
+            if getattr(self, "interface_matching", "none") == "broadband-phase":
+                raise ValueError("DGTD interface_matching='broadband-phase' is only available in 3D")
             unsupported = (
                 multi.VoltageSource,
                 multi.TransmissionLine,
@@ -591,9 +591,12 @@ class DGTDDomain(_Region):
 class SubGridDGTD(_Region):
     """Couple a triangular plane or tetrahedral volume to the main Yee grid.
 
-    For TM and TE, span the invariant axis from zero to inf. The four
-    physical sides use a geometric exchange. Set interface_matching to
-    "none" or "auto". Calibrated correction profiles apply only in 3D.
+    For TM and TE, span the invariant axis from zero to inf. On a square
+    in-plane Yee grid at full Courant, a P2 Verlet patch has separate
+    "compact" (three rows) and "broadband" (four rows) profiles for each
+    polarization. They support vacuum and nonmagnetic, nondispersive
+    er=4 media with se * dx <= 5e-5 S. "auto" tries broadband, compact,
+    then geometric coupling ("none") as material and clearance permit.
 
     Boundary electric edges and adjacent exterior magnetic samples share the
     fine clock. The adjacent layer of Yee cells needs a homogeneous,
@@ -602,14 +605,14 @@ class SubGridDGTD(_Region):
     DG coupling face. Both "auto" and "none" use geometric Whitney coupling
     with the full electric polarization response in that case.
 
-    In vacuum interface_matching="auto" tries "broadband" (four Yee rows, transverse
+    In 3D vacuum interface_matching="auto" tries "broadband" (four Yee rows, transverse
     correction and distinct edge and corner weights), then "compact"
     (three rows of diagonal masses), then "none" (geometric Whitney).
     "broadband-phase" adds a projected transmission delay to "broadband"
     for near-axial propagation through a finite box. It is opt-in.
     For nondispersive conductive P2 cubes, "auto" tries four- and three-row
     profiles for the medium and size, falling back to "none". Explicit
-    matched profiles require vacuum. All fits require cubic cells, the
+    matched 3D profiles require vacuum. The 3D fits require cubic cells, the
     full Yee Courant step and a Verlet integrator. The rows remain on their usual
     host and interface clocks under LTS. Explicit selections never fall back.
     DGTDMesh(match_yee=...) controls boundary triangulation independently.

@@ -60,6 +60,10 @@ class DGGeometry2D:
             policy, mesh, solver = pilot_settings(region, grid.dgtd.mesh_sizing.max_frequency)
             template = grid.dgtd_pilot_template
             del grid.dgtd_pilot_template
+            # The private P1 pilot has no calibrated profile. Keep the
+            # requested P2 matching on the base and every candidate mesh.
+            pilot_scene, _ = template
+            pilot_scene.dgtd_region.interface_matching = "none"
             geometry = refine2d(
                 policy,
                 geometry,
@@ -158,6 +162,9 @@ class DGGeometry2D:
         write_mesh_2d(group, self.mesh)
         group.attrs.update(self.metadata)
         group.attrs.update(backend=backend, field_precision=field_precision(backend))
+        if self.link.storage is not None:
+            self.link.storage.write(group)
+            group["yee_storage"].attrs["trace_weight"] = self.link.matching.weight
         if self.strides is not None:
             group.create_dataset("element_time_stride", data=self.strides, compression="gzip")
         if self.refinement is not None:
