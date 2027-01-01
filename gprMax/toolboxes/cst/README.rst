@@ -48,149 +48,166 @@ If either folder already exists, the run stops before meshing. Use
 ``--output trial.cst`` or ``target="trial.cst"`` in Python to create a
 separate copy with results in ``trial/``. Choose an unused name.
 
-DGTD simulation settings
-------------------------
+Ports and excitations
+---------------------
 
-The toolbox reads the geometry, materials, boundaries, frequency band,
-excitations and supported monitors. It uses the saved uniform sweep when
-available. **DGTD ignores CST's mesh adaptation, simulation duration
-and stopping criteria.** It builds a new tetrahedral mesh and sets its
-own time step and convergence checks.
+Set the frequency band, port modes, excitations and monitors in CST.
+Check ``excitation_plan`` in the ``--inspect`` output before a long run.
 
-Time limit and early stopping
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+* Select **All** to compute the full S-matrix. DGTD runs one simulation
+  per port and mode. Selecting a subset gives the corresponding columns.
+* Select a **simultaneous excitation** for an array. DGTD drives the
+  selected ports together with the saved amplitudes and phases. The
+  active S-parameter of each driven channel is its outgoing wave divided
+  by its incident wave. Each selected combination needs one run.
+  The main project contains the independent sweep if selected, or the
+  first combination otherwise. Each additional case has its own project
+  under ``DGTD/``, starting with ``combination_2.cst``.
 
-Run ``python -m gprMax.toolboxes.cst model.cst --inspect`` and read
-``time_limit_s`` for the maximum simulated time in seconds. Early stopping can
-shorten the run. In ``convergence.json``, ``time_s`` gives the final
-simulated time and ``reason`` records ``converged``, ``time_window`` or
-``disabled``.
+The toolbox reads each waveguide port's mode count. DGTD tracks the modes
+across the band and inserts frequency anchors by midpoint refinement.
+The excitation pulse also contains frequencies outside the sweep.
+If it spans a modal cutoff, DGTD may solve many additional port profiles
+near that frequency. These extra solves leave the requested S-parameter
+frequencies unchanged.
+The mode viewer starts at the solved frequency nearest the CST display
+frequency. DGTD uses the saved uniform sweep if it covers the band and
+otherwise samples 51 frequencies. It includes any extra far-field monitor
+frequencies in the modal calculation to measure port power there.
 
-By default, the toolbox uses **the larger of two time limits**.
-The ``automatic_limits`` section of ``--inspect`` reports both in seconds.
+For a lossy waveguide, the modal impedance can be complex. If a valid
+outgoing-to-incident amplitude ratio lacks power-wave normalization at
+any frequency, the entire trace appears under **1D Results → DGTD Modal
+Coefficients**. Its squared magnitude generally differs from the power
+ratio. Use the power matrix in the DGTD output for power calculations.
+Power-wave traces appear under **S-Parameters** or **Active S-Parameters**.
 
-* **Pulse duration** (``pulse_limit_s``). The toolbox constructs a reference
-  bandpass pulse from the project frequency range and allows 20 pulse
-  widths. One width is twice the delay to the pulse centre plus one
-  reference sampling interval. DGTD sets its own time step from the mesh.
-* **Travel time** (``domain_limit_s``). The toolbox allows 20 round trips
-  along the diagonal of the full physical domain. The diagonal includes
-  the surrounding air and excludes the PML. Symmetry cuts leave this
-  distance unchanged. Use ``--round-trips 30`` or ``round_trips=30`` to
-  allow 30 round trips.
+A rectangular face port becomes a fitted current sheet with the picked
+width. For a discrete line port or a lumped load, the initial radius is
+one hundredth of the free-space wavelength at the upper band edge.
+Contact dimensions and nearby terminals can reduce it. DGTD keeps the
+radius fixed as the mesh changes. Check ``feeds`` in ``--inspect``
+or ``feeds.json`` in the run directory for the dimensions in metres.
 
-For example, the pulse limit for a 2 to 3 GHz band is **74.424 ns**.
-If one round trip takes 1.6 ns, 20 trips take 32 ns and the pulse
-limit applies. If one trip takes 15 ns, the limit rises to **300 ns**.
+DGTD settings
+-------------
 
-The toolbox estimates one round trip as ``2 * diagonal_m * travel_index / c``,
-where ``c`` is the speed of light in vacuum. It uses the largest estimated
-refractive index among the bulk materials present, with a minimum of 1.
-For each material it takes the square root of the product of the largest
-relative permittivity and permeability components. The estimate includes
-the static contributions of Debye and Lorentz poles. Loss, Drude terms
-and resonant decay can affect the time a particular model needs.
-
-After the excitation decays, DGTD checks the residual field energy and
-the relative change in the complex discrete Fourier transform (DFT).
-The nominal check interval is half a period at the lower band edge,
-or **0.25 ns** at 2 GHz. DGTD rounds the interval up to a whole
-number of time steps. Both tests must pass at three successive checks
-by default.
-
-An explicit duration overrides both estimates. To request the full 20 ns,
-use ``--duration-ns 20 --no-convergence`` or ``duration=20e-9, energy_db=None``.
-With early stopping enabled, 20 ns is an upper limit.
-
-Default settings
-^^^^^^^^^^^^^^^^
+DGTD reads the CST geometry, materials and boundaries. It builds its own
+mesh and chooses its own time step, time limit and stopping criteria.
+CST solver settings for these quantities have no effect.
 
 .. list-table::
    :header-rows: 1
-   :widths: 27 27 46
+   :widths: 24 24 52
 
    * - Command line
-     - Python argument
-     - Default
-   * - ``--duration-ns``
-     - ``duration`` (s)
-     - ``None`` selects the longer of 20 pulse widths and the round-trip estimate.
-   * - ``--round-trips``
-     - ``round_trips``
-     - 20 round trips along the domain diagonal.
-   * - ``--energy-db``
-     - ``energy_db``
-     - −40 dB, or ``1e-4`` of the peak sampled energy.
-   * - ``--dft-tolerance``
-     - ``dft_tolerance``
-     - ``1e-3`` maximum relative change in the complex DFT.
-   * - ``--consecutive``
-     - ``consecutive``
-     - 3 successive checks meeting both thresholds.
-   * - ``--no-convergence``
-     - ``energy_db=None``
-     - Early stopping is enabled. This option disables it.
+     - Python
+     - Default and choices
+   * - ``--mesh``
+     - ``mesh``
+     - The default is ``coarse``. From coarsest to finest, the DGTD presets are
+       ``extremely_coarse``, ``extra_coarse``, ``coarser``, ``coarse``, ``normal``,
+       ``fine``, ``finer``, ``extra_fine`` and ``extremely_fine``.
+       Both interfaces accept ``very_coarse`` and ``very_fine`` as aliases for
+       ``extra_coarse`` and ``extra_fine``.
    * - ``--refinements``
      - ``refinements``
-     - 0 local refinement passes. Options are 0, 1 or 2.
-   * - ``--fixed-feed-mesh``
-     - ``feed_refinement=False``
-     - Local feed sizing is enabled independently of ``refinements``.
-   * - ``--max-size-mm``
-     - ``max_size`` (m)
-     - ``None`` selects an automatic maximum size from the band and boundary spacing.
-   * - ``--order``
-     - ``order``
-     - 2 (quadratic field polynomials).
-   * - ``--pml-mm``
-     - ``pml`` (m)
-     - 20 mm (``0.020`` m).
-   * - ``--points``
-     - ``points``
-     - Saved uniform sweep covering the band, otherwise 51 points.
-   * - ``--angular-step``
-     - ``angular_step``
-     - 5 degrees for far-field samples.
-   * - ``--precision``
-     - ``precision``
-     - ``"native"``.
+     - 0. Request 1 or 2 local refinement passes.
+   * - ``--pml-db``
+     - ``pml_db``
+     - −120 dB target for reflection at normal incidence in vacuum.
+   * - ``--duration-ns``
+     - ``duration`` (s)
+     - The longer of 20 reference pulse widths and 10 domain round trips.
+   * - ``--energy-db``
+     - ``energy_db``
+     - −30 dB, or 0.001 of peak sampled energy.
+   * - ``--dft-tolerance``
+     - ``dft_tolerance``
+     - ``0.01`` maximum relative change in the complex DFT.
+   * - ``--no-convergence``
+     - ``energy_db=None``
+     - Early stopping is enabled. This option runs the full time window.
    * - ``--gpu``
      - ``gpu``
-     - ``None`` selects the CPU. Use ``0`` for the first CUDA device.
+     - CPU. Use ``0`` for the first CUDA device.
+   * - ``--modes-only``
+     - ``modes_only=True``
+     - Off. Preview the waveguide modes without time stepping or refinement.
 
-Changing the settings
----------------------
+DGTD uses quadratic fields and automatic local feed sizing. With
+refinement enabled, the terminal reports the decision for each pass,
+the mesh size and the estimated work when a candidate mesh is available.
+The same diagnostics appear in ``convergence.json``, together with
+the final simulated time (``time_s``) and stopping reason (``reason``).
 
-This command allows one local mesh refinement pass and limits the
-simulation to 20 ns. It requires four successive checks at −50 dB
-residual energy or less and a relative DFT change of at most ``5e-4``.
+The outer PML is a quarter wavelength thick at the upper band edge. The
+target sets its cubic conductivity profile. Actual reflection depends
+on the mesh and incidence angle.
+
+Time limit and convergence
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Read ``time_limit_s`` in ``--inspect`` for the maximum simulated time.
+The ``automatic_limits`` section gives the two estimates in seconds.
+
+* ``pulse_limit_s`` allows 20 widths of the reference bandpass pulse.
+  One width is twice the delay to the pulse centre plus one sampling interval.
+* ``domain_limit_s`` allows 10 round trips along the full domain diagonal,
+  including the surrounding air and excluding the PML. The estimate uses
+  the largest bulk refractive index in the model, including static Debye
+  and Lorentz contributions. Symmetry cuts leave the estimate unchanged.
+
+For a 2 to 3 GHz band the pulse limit is 74.424 ns. If one round trip
+takes 1.6 ns, the pulse limit applies. If it takes 15 ns, the time limit
+rises to 150 ns. An explicit duration overrides both estimates.
+
+After the excitation decays, DGTD checks energy and the discrete Fourier
+transform (DFT) every half period at the lower band edge, rounded up to
+a whole number of steps. Both thresholds must hold for three consecutive
+checks. The progress bar shows energy, DFT change and the pass count.
+``ETA`` estimates wall time to convergence. ``window`` gives the time
+remaining to the limit when an earlier stop is uncertain.
+
+Example
+-------
+
+To use a finer mesh and one refinement pass on a separate project copy,
+choose either the command line or Python.
 
 .. code-block:: console
 
-   python -m gprMax.toolboxes.cst model.cst --output trial.cst --refinements 1 --duration-ns 20 --energy-db -50 --dft-tolerance 5e-4 --consecutive 4
-
-Python
-------
-
-Use ``run_project("model.cst")`` for the default run. The script below
-prints the automatic time limit before applying the same overrides as
-the command above. Choose one method per output name. Python takes
-durations in seconds and lengths in metres.
+   python -m gprMax.toolboxes.cst model.cst --output trial.cst --mesh fine --refinements 1
 
 .. code-block:: python
 
-   from gprMax.toolboxes.cst import read_project, run_project, transient_settings
+   from gprMax.toolboxes.cst import run_project
 
-   model = read_project("model.cst")
-   limit, policy = transient_settings(model)
-   print(f"Default time limit {limit * 1e9:.3f} ns")
-   run_project(
-       "model.cst", target="trial.cst",
-       refinements=1, duration=20e-9,
-       energy_db=-50, dft_tolerance=5e-4, consecutive=4,
-   )
+   run_project("model.cst", target="trial.cst", mesh="fine", refinements=1)
 
-Run ``python -m gprMax.toolboxes.cst --help`` for all options.
+Far fields in CST
+------------------
+
+Open a monitor under **Farfields**. Change the theta and phi steps in
+the plot settings to evaluate new directions from the saved complex
+surface currents. CST adjusts each step to divide 180° evenly. The 5°
+grid in the DGTD file does not limit the CST plot. Finer sampling changes
+the plot resolution without changing the simulated fields.
+
+For **co-polarization** and **cross-polarization**, select **Ludwig 3**
+and linear polarization. Set the reference axes to match the antenna,
+then select the co-polar or cross-polar component. Both components come
+from the same complex vector field.
+
+For a port-driven antenna, choose **Directivity**, **Gain** or
+**Realized Gain**. Directivity normalizes the radiation pattern by
+radiated power. Gain uses accepted power and therefore includes losses
+in the antenna. Realized gain uses incident power and also accounts for
+mismatch. Open **1D Results → Power** for the three
+powers at the monitor frequencies, normalized to 1 W incident.
+For an ideal voltage source, DGTD uses a 50 Ω reference. If the toolbox
+warns that port power is unavailable at a frequency, use only directivity
+there. Plane-wave projects report radar cross section (RCS).
 
 Supported inputs and limits
 ---------------------------
@@ -206,7 +223,7 @@ Supported inputs and limits
      - Saved parameters and declarative history for a 3D tetrahedral frequency-domain project
      - Time-domain or hexahedral models, live sweeps, VBA execution and 2D models
    * - Geometry
-     - Bricks, straight picked Z-face extrusions, solid spheres and axis-aligned circular cylinders
+     - Bricks, straight picked Z-face extrusions, solid spheres and axis-aligned circular cylinders or tubes
      - General CAD import, Boolean operations and tapered or twisted extrusions
    * - Materials
      - Vacuum, PEC, isotropic or diagonal media, density, conductivity, Debye, Lorentz or Drude electric dispersion and impedance walls
@@ -216,10 +233,10 @@ Supported inputs and limits
      - Periodic boundaries, asymmetric background spacing and Floquet ports
    * - Excitation
      - Matched waveguide ports, discrete edge and rectangular face ports, a single voltage drive, passive RLC loads or a linear plane wave
-     - Mixed modal and discrete S-matrices, current ports, arbitrary circuits and automatic de-embedding
+     - Mixed modal and discrete S-matrices, time-offset combinations, current ports, arbitrary circuits and automatic de-embedding
    * - Results
      - S-parameters and supported in-band frequency monitors for electric fields, magnetic fields and far fields
-     - Time monitors, monitor subvolumes and gain or efficiency export
+     - Time monitors and monitor subvolumes
 
 Checking imported materials
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^

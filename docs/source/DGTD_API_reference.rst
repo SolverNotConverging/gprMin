@@ -23,6 +23,10 @@ Read the command tables
 In a **standalone** model, use the **3D DG** or **2D DG** column. Add
 one ``DGTDDomain`` to the scene. Put the time window and other run
 settings on the scene. Add imported geometry directly to the domain.
+The scene and its standalone domain share one set of declarations.
+For example, ``scene.add(g.PMLThickness(0))`` and
+``domain.add(g.PMLThickness(0))`` set the same boundary thickness.
+Choose one location for that setting.
 
 In a **coupled** model, read two columns. **Yee host** covers commands
 on the main scene, including ``Domain`` and each ``SubGridDGTD``. Use
@@ -241,11 +245,11 @@ Convergence
      - Default
      - Expected input
    * - ``dft_tolerance``
-     - ``1e-3``
+     - ``1e-2`` (1%)
      - Maximum fractional change of a complex spectral amplitude between checkpoints. In 3D, NTFF uses the area-weighted norm of each surface-current distribution. KSIR checks each field component and its normal derivative separately.
-   * - ``energy_tolerance``
-     - ``1e-6``
-     - Upper bound on the ratio of current field energy to its sampled peak. The integral includes physical and auxiliary guide elements and uses the instantaneous permittivity and permeability. The solver reports joules in 3D and joules per metre in 2D. Material, wall and circuit auxiliary-state energies are separate from this diagnostic.
+   * - ``energy_db``
+     - ``-30`` dB
+     - Maximum field energy level in dB relative to its sampled peak. Supply a finite negative value. More negative values require greater decay. The integral includes physical and auxiliary guide elements and uses the instantaneous permittivity and permeability. The solver reports joules in 3D and joules per metre in 2D. Material, wall and circuit auxiliary-state energies are separate from this diagnostic.
    * - ``interval``, ``consecutive``
      - One period / ``3``
      - Positive interval in seconds between checks and number of successive passing intervals.
@@ -254,7 +258,7 @@ Convergence
      - Earliest time in seconds at which a qualifying interval may start. Set this to cover the propagation delay or ring-down of interest.
    * - ``frequencies``
      - Inferred
-     - Frequencies in Hz for receiver and terminal traces. Eigenmode, NTFF and KSIR monitors use their own frequency lists. A model with only receivers or lumped ports must supply a list. Explicit frequencies require a receiver or recorded terminal.
+     - Frequencies in Hz for receiver and terminal traces. The solver uses eigenmode or transform bins when available, then active analytical source frequencies. Supply a list for sampled or impulse sources without a frequency monitor. An explicit list requires a receiver or recorded terminal.
 
 Mesh, field order and CAD imports
 ---------------------------------
@@ -289,7 +293,7 @@ DGTD preview uses ``run(geometry_only=True)`` and writes a fitted mesh.
 DGTDMesh
 ^^^^^^^^
 
-Use this command for native solids, STEP assemblies or a ``.geo`` file. A ``.msh`` file already supplies the discretization. Preset sizes stay fixed when you change the field order. For an imported ``.geo`` model with its own Gmsh sizing fields, ``DGTDMesh(preset=None)`` uses the sizes in the CAD file.
+Use this command for native solids, STEP assemblies or a ``.geo`` file. A ``.msh`` file already supplies the discretisation. Preset sizes stay fixed when you change the field order. For an imported ``.geo`` model with its own Gmsh sizing fields, ``DGTDMesh(preset=None)`` uses the sizes in the CAD file.
 
 .. list-table::
    :class: api-parameters
@@ -386,7 +390,7 @@ Add this command when changing the polynomial representation, time update or bac
      - Finite, nonpositive incident power threshold in dB relative to the full-band peak. Sets the default for DGTD RCS and 2D scattering width.
    * - ``receiver_trace``
      - ``"lowest"``
-     - Use the lowest-numbered element at a shared trace. Choose ``"average"`` for equal weighting on homogeneous interior traces in 2D and 3D. See :ref:`dgtd-point-dipoles`.
+     - Use the lowest-numbered element at a shared trace. Choose ``"average"`` for equal weighting on homogeneous interior traces in 2D and 3D. See :ref:`dgtd-receivers`.
 
 .. _dgtd-args-refinement:
 
@@ -900,7 +904,7 @@ internal measurement plane in a continuing physical feed.
      - One frequency in Hz fixes the launch profile. For multiple anchors, the combined anchors and measurement bins must cover the significant drive spectrum. The solver retains every measurement bin in either case.
    * - ``tracking_config``
      - ``None``
-     - A mapping or ``EigenmodeTrackingConfig``. Both 2D and 3D use ``residual_tolerance``, ``extra_candidates``, ``tracking_overlap``, ``assignment_margin``, ``unmatched_cost``, ``midpoint_refinement``, ``midpoint_tolerance``, ``max_depth``, ``min_relative_step`` and ``max_solves``. Vector ports also use ``cluster_gap`` and ``subspace_margin``. For :ref:`full verification <dgtd-open-verification>`, set ``verification_overlap``, ``beta_drift_tolerance`` and ``edge_fraction_max``.
+     - A mapping or ``EigenmodeTrackingConfig``. Both 2D and 3D use ``residual_tolerance``, ``extra_candidates``, ``tracking_overlap``, ``assignment_margin``, ``unmatched_cost``, ``midpoint_refinement``, ``midpoint_tolerance``, ``max_depth``, ``min_relative_step`` and ``max_solves``. For vector ports, ``cluster_gap`` limits the normalised spread of squared effective indices. ``subspace_margin`` controls the separation required to match a group by field overlap. For :ref:`full verification <dgtd-open-verification>`, set ``verification_overlap``, ``beta_drift_tolerance`` and ``edge_fraction_max``.
    * - ``tracking``, ``verification``
      - ``"auto"``, ``"fast"``
      - Automatic tracking on the modal FEM mesh. Choose ``verification="full"`` to compare against a refined aperture. See :ref:`dgtd-open-verification`.
@@ -914,8 +918,8 @@ internal measurement plane in a continuing physical feed.
      - ``None``
      - A global transverse axis or real three-vector for a Cnv E1 doublet or a repeated Cn pair with m = ±1, n ≥ 3 and independent transverse electric moments. The positive port normal crossed with this direction gives its partner.
    * - ``plot_fields``
-     - ``False``
-     - Write a transverse electric and magnetic field plot per mode at the central solved sample. DGTD subgrids include the subgrid ID in the plot name, for example ``run_feed_Port1_Mode1.png``.
+     - ``None``
+     - Set ``True`` to plot the transverse electric and magnetic fields of each mode at the central solved frequency. The default enables plots only for geometry-only Yee runs. DGTD subgrids include the region ID in filenames such as ``run_feed_Port1_Mode1.png``.
 
 EigenmodeFieldOutput
 ^^^^^^^^^^^^^^^^^^^^
@@ -1267,13 +1271,13 @@ implementation when the source belongs to a DGTD domain or subgrid.
      - Polar angle from +z and azimuth from +x toward +y, in degrees. The DG source uses the specified angles directly.
    * - ``m_vec``
      - Vector source
-     - Three signed integers specifying a nonzero wave normal. With scene ``Discretisation``, standalone DGTD and Yee both normalize ``(mx/dx, my/dy, mz/dz)``. A native DG mesh without reference spacing and a DGTD subgrid normalize ``(mx, my, mz)`` directly.
+     - Three signed integers specifying a nonzero wave normal. With scene ``Discretisation``, standalone DGTD and Yee both normalise ``(mx/dx, my/dy, mz/dz)``. A native DG mesh without reference spacing and a DGTD subgrid normalise ``(mx, my, mz)`` directly.
    * - ``axis``
      - Axial source
      - ``"x"``, ``"y"`` or ``"z"`` for propagation in the positive axis direction.
    * - ``psi``
      - Required
-     - Polarization angle in degrees with the Yee convention. For propagation along +x, 0 gives electric polarization along −y and 90 gives +z.
+     - Polarisation angle in degrees with the Yee convention. For propagation along +x, 0 gives electric polarisation along −y and 90 gives +z.
    * - ``waveform_id``
      - Required
      - ID of the incident electric waveform in V/m.
@@ -1439,7 +1443,7 @@ one fine step for either field. Yee sources keep their host sampling.
 The field transform and receivers use the output clock.
 Resolve the signal on both clocks and check the result after reducing
 the output interval. If no current is applied during the run, extend
-the time window or check the source gate before normalizing.
+the time window or check the source gate before normalising.
 
 The HDF5 groups ``sar/local`` and ``radiometry/weight`` are relative to
 the file root for standalone runs, to ``/dgtd`` for a single subgrid and
@@ -1568,7 +1572,7 @@ Accumulate the DG traces at the requested frequencies.
      - Distinct frequency samples in Hz between zero and Nyquist.
    * - ``window``
      - ``"rectangular"``
-     - Time window for the transform. Port-normalized gain and efficiency require a rectangular window.
+     - Time window for the transform. Port-normalised gain and efficiency require a rectangular window.
    * - ``save_surface_dft``
      - ``True``
      - Store quadrature points, normals, weights and transformed electric and magnetic surface currents.
@@ -1628,7 +1632,7 @@ Sample a product grid of polar angles and azimuths. This is an array of observat
 NTFFAntennaPorts
 ^^^^^^^^^^^^^^^^
 
-Use incident and accepted power from the region’s ports to normalize antenna gain and efficiency.
+Use incident and accepted power from the region’s ports to normalise antenna gain and efficiency.
 
 .. list-table::
    :class: api-parameters
@@ -1678,7 +1682,7 @@ data. They are used outside ``scene.add(...)``.
   :py:obj:`.ArrayStateResult`.
 * In 3D, select and store embedded patterns with
   :py:obj:`.EmbeddedFarFieldSpec` and :py:obj:`.EmbeddedFarFieldBank`.
-  Inspect the synthesized pattern in :py:obj:`.ArrayFarFieldResult`.
+  Inspect the synthesised pattern in :py:obj:`.ArrayFarFieldResult`.
 * Re-evaluate a saved surface transform with
   :py:obj:`.evaluate_saved_surface_dft`. To generate observation
   coordinates use :py:obj:`.spherical_observation_points`.
@@ -1700,14 +1704,14 @@ of the last two columns. The **Yee host** column describes ``scene.add(...)``
 and **Inside subgrid** describes ``subgrid.add(...)`` on a ``SubGridDGTD``.
 Coordinates alone do not transfer a command from the host to the subgrid.
 
-* **Accepted** means the solver uses the command. Some entries name its
+* **Yes** means the solver uses the command. Some entries name its
   effect or the required owner instead.
-* **Restricted** means the solver accepts only some configurations. The
+* **Check** means the solver accepts only some configurations. The
   :download:`command map <_includes/solver_api.csv>` lists the conditions.
 * **Ignored** means the setting appears in ``scene.validate().ignored``
   and a normal run warns. Pass ``strict=True`` to ``validate`` or ``run``
   to turn this into an error.
-* **Rejected** means the placement or feature is unsupported. A check
+* **No** means the placement or feature is unsupported. A check
   may happen when adding the object, preparing the model or running it.
   A successful preview does not check every physical constraint.
 
@@ -1723,49 +1727,49 @@ Coordinates alone do not transfer a command from the host to the subgrid.
      - Inside subgrid
    * - ``Domain``
      - Required
-     - Rejected
+     - No
      - Required
-     - Rejected
+     - No
    * - ``DGTDDomain``
-     - Rejected
+     - No
      - Required
-     - Rejected
-     - Rejected
+     - No
+     - No
    * - ``SubGridDGTD``
      - Makes a coupled model
-     - Rejected
+     - No
      - One per subgrid
-     - Rejected
+     - No
    * - ``Discretisation``
      - Cell sizes
      - Reference spacing and automatic mesh sizing
      - Cell sizes
-     - Rejected
+     - No
    * - ``DGTDMesh``, ``DGTDSolver``
      - Ignored
      - Scene or domain
      - Ignored
-     - Accepted
+     - Yes
    * - ``DGTDMeshRefinement``, ``DGTDHPRefinement``
      - Ignored
      - Scene or solver
      - Ignored
      - In the subgrid solver only
    * - ``TimeWindow``
-     - Accepted
-     - Accepted
+     - Yes
+     - Yes
      - Host and all subgrids
-     - Rejected
+     - No
    * - ``TimeStepStabilityFactor``
      - Yee step
      - Scales default Courant factor
      - Yee step
-     - Rejected
+     - No
    * - ``Convergence``
-     - Restricted
+     - Check
      - Scene or solver
-     - Rejected
-     - Rejected
+     - No
+     - No
 
 On a bounded standalone DGTD domain an explicit ``DGTDMesh`` or a fixed
 ``.msh`` file disables the mesh sizing role of ``Discretisation``. Its
@@ -1785,34 +1789,34 @@ on a standalone domain.
      - Yee host
      - Inside subgrid
    * - ``GmshGeometry``, ``STEPGeometry``
-     - Rejected
+     - No
      - Domain only
-     - Rejected
-     - Accepted
+     - No
+     - Yes
    * - ``Box``, ``Material``
-     - Accepted
-     - Accepted
-     - Accepted
-     - Accepted
+     - Yes
+     - Yes
+     - Yes
+     - Yes
    * - ``Edge``, ``MagneticEdge``, ``GeometryObjectsRead``, ``GeometryView``
-     - Accepted
-     - Rejected
-     - Accepted
-     - Rejected
+     - Yes
+     - No
+     - Yes
+     - No
    * - ``MagneticAveraging``, ``DispersiveAveraging``
-     - Accepted
+     - Yes
      - Ignored
-     - Accepted
-     - Rejected
+     - Yes
+     - No
    * - ``PMLThickness``
      - Outer grid
      - Outer domain
      - Outer grid
-     - Rejected
+     - No
    * - ``Waveform``, ``ExcitationFile``
-     - Accepted
-     - Accepted
-     - Accepted
+     - Yes
+     - Yes
+     - Yes
      - Shared with host
    * - ``HertzianDipole``, ``MagneticDipole``
      - Yee source
@@ -1825,15 +1829,15 @@ on a standalone domain.
      - Yee fields
      - DGTD fields
    * - ``EigenmodePort``
-     - Restricted
-     - Restricted
-     - Restricted
-     - Restricted
+     - Check
+     - Check
+     - Check
+     - Check
    * - ``VirtualWaveguide``
-     - Restricted
-     - Rejected
-     - Restricted
-     - Rejected
+     - Check
+     - No
+     - Check
+     - No
 
 For a matched DGTD guide use ``EigenmodePort(matched=True, ...)``. Check
 the 2D and 3D restrictions before moving an aperture, terminal network or
@@ -1876,8 +1880,8 @@ Browse the :ref:`dgtd-api-reference` by task or use the downloadable table.
 
 :download:`Download the complete command map (CSV) <_includes/solver_api.csv>`
 and filter **Public name**. The map separates 2D and 3D for standalone
-DGTD and for subgrids. **Restricted** means that only certain options,
-dimensions, geometries or backends work. Check **Notes** for these limits,
+DGTD and for subgrids. **Restricted** in the CSV corresponds to **Check** in
+the tables. See **Notes** for the supported configurations,
 the required owner and differences in units. **Nested** means to pass the
 object as an argument to another command. **N/A** covers cases outside that
 column, including result types and post-processing helpers.

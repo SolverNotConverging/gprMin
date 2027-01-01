@@ -7,8 +7,8 @@ from pathlib import Path
 
 import h5py
 
-from .curves import read_rcs, read_scattering, write_curves
-from .farfield import display_mesh, farfield_entries
+from .curves import read_rcs, read_scattering, write_curves, write_powers
+from .farfield import antenna_powers, display_mesh, farfield_entries
 from .modes import mode_entries
 from .native import write_metadata
 from .project import read_project
@@ -71,7 +71,9 @@ def _excitation(model, solution, curves):
 def publish(project, target=None, *, modes=None, solution=None, scattering=(), active=False):
     """Write CST results beside project, or create a separate copy at target."""
     output = check_target(project, target)
-    return _publish(project, output, modes=modes, solution=solution, scattering=scattering, active=active)
+    return _publish(
+        project, output, modes=modes, solution=solution, scattering=scattering, active=active
+    )
 
 
 def _publish(project, target, *, modes=None, solution=None, scattering=(), active=False):
@@ -91,12 +93,19 @@ def _publish(project, target, *, modes=None, solution=None, scattering=(), activ
         result.mkdir()
         curves, entries, views = {}, [], []
         if scattering:
-            curves, omitted = read_scattering(scattering, active=active)
+            curves, omitted, modal = read_scattering(scattering, active=active)
             if omitted:
-                warnings.warn(f"Excluded {omitted} invalid power-wave samples", stacklevel=2)
+                warnings.warn(f"Excluded {omitted} invalid scattering samples", stacklevel=2)
+            if modal:
+                warnings.warn(
+                    f"Exported {len(modal)} traces under DGTD Modal Coefficients. "
+                    "Their squared magnitudes do not generally give power ratios.",
+                    stacklevel=2,
+                )
             entries = write_curves(
                 result,
                 curves,
+                modal=modal,
                 single_mode=all(p.modes == 1 for p in model.ports.values()),
                 active=active,
             )
@@ -105,6 +114,7 @@ def _publish(project, target, *, modes=None, solution=None, scattering=(), activ
                 views = mode_entries(result, model, f)
         if not solutions:
             write_metadata(result, model, display_mesh(model, None))
+        power_count = 0
         seen = set()
         for i, path in enumerate(solutions):
             with h5py.File(path, "r") as f:
@@ -151,10 +161,16 @@ def _publish(project, target, *, modes=None, solution=None, scattering=(), activ
                     if plane:
                         curves = read_rcs(far)
                         entries = write_curves(result, curves, area=True)
-                    views.extend(farfield_entries(result, model, far, mesh, excitation))
+                    powers = antenna_powers(model, far)
+                    if powers is not None:
+                        entries.extend(
+                            write_powers(result, excitation, far["frequencies"][:], powers)
+                        )
+                        power_count += len(powers)
+                    views.extend(farfield_entries(result, model, far, mesh, excitation, powers))
         for view in views:
             entries.extend(view)
-        size = len(curves) + len(views)
+        size = len(curves) + power_count + len(views)
         index = ["MWS Result File Version 20150206", f"size=i:{size}", "", *entries]
         (result / "Model.res").write_text("\n".join(index) + "\n", encoding="ascii", newline="\r\n")
         folder = target.with_suffix("")

@@ -243,7 +243,7 @@ def test_convergence_waits_for_drive_between_outputs(tmp_path, source):
         if dt:
             policy = g.Convergence(
                 frequencies=(1e9,), interval=32 * dt, consecutive=2,
-                energy_tolerance=0.5, dft_tolerance=0.5,
+                energy_db=10 * np.log10(0.5), dft_tolerance=0.5,
             )
             point = (0.028, 0.024, np.inf)
             region.add(g.Waveform(wave_type="impulse", amp=1, freq=1e9, id="pulse"))

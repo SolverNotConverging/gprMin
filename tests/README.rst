@@ -69,7 +69,7 @@ plugin keeps each test file together; new paths outside the named groups
 run in ``remaining``. When rebalancing, use elapsed times from CI, not test
 counts. Compare the node IDs from ``--collect-only -q`` for the full selection
 against the combined shards, checking for missing and duplicate tests.
-The required ``CPU tests`` check reports the outcome of the entire matrix.
+The required ``CPU tests`` check requires all four partitions and the DGTD job to pass.
 
 Run only compact integration tests::
 

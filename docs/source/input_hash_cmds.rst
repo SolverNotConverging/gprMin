@@ -52,11 +52,11 @@ Unless otherwise specified, the SI system of units is used throughout gprMax:
 
 It is important to note that gprMax converts spatial and temporal parameters given in **metres** and **seconds** to integer values corresponding to **FDTD cell coordinates** and **iteration number** respectively. Therefore, rounding to the nearest integer number of the user defined values is performed.
 
-The fundamental spatial and temporal discretization steps are denoted as :math:`\Delta x` , :math:`\Delta y`, :math:`\Delta z` and :math:`\Delta t` respectively.
+The fundamental spatial and temporal discretisation steps are denoted as :math:`\Delta x` , :math:`\Delta y`, :math:`\Delta z` and :math:`\Delta t` respectively.
 
 The commands have been grouped into six categories:
 
-* **Essential** - required to run any model, such as the domain size and spatial discretization
+* **Essential** - required to run any model, such as the domain size and spatial discretisation
 * **General** - provide further control over the model
 * **Material** - used to introduce different materials into the model
 * **Object construction** - used to build geometric shapes with different constitutive parameters
@@ -150,13 +150,13 @@ the full model, not the boundaries between ranks.
 #dx_dy_dz:
 ----------
 
-Allows you to specify the discretization of space in the x , y and z directions respectively (i.e. :math:`\Delta x` , :math:`\Delta y`, :math:`\Delta z`). The syntax of the command is:
+Allows you to specify the discretisation of space in the x , y and z directions respectively (i.e. :math:`\Delta x` , :math:`\Delta y`, :math:`\Delta z`). The syntax of the command is:
 
 .. code-block:: none
 
     #dx_dy_dz: f1 f2 f3
 
-where ``f1`` is the spatial step in the x direction (:math:`\Delta x`), ``f2`` is the spatial step in the y direction (:math:`\Delta y`) and ``f3`` is the spatial step in the z direction (:math:`\Delta z`). The spatial discretization controls the maximum permissible time step :math:`\Delta t` with which the solution advances in time in order to reach the required simulated time window. The relation between :math:`\Delta t` and :math:`\Delta x` , :math:`\Delta y`, :math:`\Delta z` is:
+where ``f1`` is the spatial step in the x direction (:math:`\Delta x`), ``f2`` is the spatial step in the y direction (:math:`\Delta y`) and ``f3`` is the spatial step in the z direction (:math:`\Delta z`). The spatial discretisation controls the maximum permissible time step :math:`\Delta t` with which the solution advances in time in order to reach the required simulated time window. The relation between :math:`\Delta t` and :math:`\Delta x` , :math:`\Delta y`, :math:`\Delta z` is:
 
 .. math:: \Delta t \leq \frac{1}{c\sqrt{\frac{1}{(\Delta x)^2}+\frac{1}{(\Delta y)^2}+\frac{1}{(\Delta z)^2}}},
 
@@ -1403,7 +1403,7 @@ Allows you to add rough surfaces to a ``#fractal_box`` in the model. A fractal d
 * ``str1`` is an identifier for the ``#fractal_box`` that the rough surface should be applied to.
 * ``i1`` is an optional parameter which controls the seeding of the random number generator used to create the fractals. By default (if you don't specify this parameter) the random number generator will be seeded by trying to read data from ``/dev/urandom`` (or the Windows analogue) if available or from the clock otherwise.
 
-Up to six ``#add_rough_surface commands`` can be given for any ``#fractal_box`` corresponding to the six surfaces.
+Up to six ``#add_surface_roughness`` commands can be given for any ``#fractal_box`` corresponding to the six surfaces.
 
 The surface must discretise to at least 2 cells in size in at least one of its two in-plane directions. A footprint that is a single cell in both directions (including one that only rounds down to it, e.g. 1.4 x 1.4 cells) cannot express any roughness variation and is rejected with an error; a 1-cell-wide strip (e.g. 1 x N cells) still varies along its long direction and is accepted.
 
@@ -2293,7 +2293,7 @@ port/mode channels.
   degenerate pair to that global transverse electric direction. The second
   follows the positive port-normal axis crossed with the first, independently
   of propagation sign. A real vector such as ``1,1,0`` is also accepted and
-  normalized. Omitting this option preserves the current automatic assignment
+  normalised. Omitting this option preserves the current automatic assignment
   (Python default ``None``). Physical selection requires a 3-D cross-section.
   Automatic tracking resolves subgroups before applying this single direction
   within each doublet; legacy tracking uses declared pairs. The deprecated
@@ -2313,7 +2313,7 @@ For a z-normal circular TE11 pair, for example:
 
     #eigenmode_port: 1 0 0 0.02 0.05 0.05 0.02 + 1,2 auto y degenerate=1,2 mode_polarizations=y
 
-Mode 1 then means global y electric polarization and mode 2 means global -x,
+Mode 1 then means global y electric polarisation and mode 2 means global -x,
 including in the standard modal plots. Excitation syntax is unchanged.
 See :doc:`eigenmode_port` for the runnable example.
 
@@ -2327,7 +2327,7 @@ automatic anchor list. Port 1 drives mode 1 and port 2 is passive.
     #eigenmode_port: 2 0.011 0.001 0.001 0.011 0.007 0.005 - 1 auto matched=true
     #eigenmode_excitation: 1 1 auto
 
-For independently tracked modes, consecutive anchors are checked using normalized modal-field overlap. If
+For independently tracked modes, consecutive anchors are checked using normalised modal-field overlap. If
 explicit multiple anchors show a severe mismatch, such as at a degeneracy or
 mode crossing, the run stops and recommends one explicit anchor. With
 ``auto``, a failure confined to a spectral guard outside the requested band
@@ -2349,7 +2349,7 @@ Matched guide options
 ^^^^^^^^^^^^^^^^^^^^^
 
 Add ``matched=true`` to ``#eigenmode_port`` for the default guide. To
-customize it, keep ``matched=true`` and supply any of the following
+customise it, keep ``matched=true`` and supply any of the following
 settings on the same line.
 
 .. code-block:: none
@@ -2374,7 +2374,7 @@ If the referenced port is selected by ``#eigenmode_excitation``, the modal
 source is placed inside the auxiliary guide. Otherwise the guide is passive.
 All ports may be passive when every ``#eigenmode_port`` is matched. The
 solver then saves raw incident and outgoing modal spectra. S-parameter
-normalization requires an active port.
+normalisation requires an active port.
 
 The first device-side cell defines the matched guide. No uniform feed
 extension is needed behind the port. On the FDTD main grid a port clear
@@ -2432,7 +2432,7 @@ integers; omitting them exports all prepared physical ports. For example,
 Repeat the command with distinct filenames for separate exports. Missing or
 unprepared ports raise an error. Export currently requires a serial 3D main
 grid; MPI and reduced 2D/subgrid requests are unsupported. The output retains
-the tracked basis, including any assigned degenerate-mode polarizations.
+the tracked basis, including any assigned degenerate-mode polarisations.
 
 #eigenmode_excitation:
 ----------------------
@@ -2442,7 +2442,7 @@ the tracked basis, including any assigned degenerate-mode polarizations.
 Selects one active port and mode after the band and ports have been defined.
 Repeat the command to drive several distinct port/mode channels. Omit it only
 when every port is matched. A passive model writes raw modal spectra and
-cannot normalize an S matrix.
+cannot normalise an S matrix.
 
 .. code-block:: none
 
@@ -2460,7 +2460,7 @@ cannot normalize an S matrix.
   spectrum is checked before any modal solve. Significant DC or Nyquist bins
   are discarded with a warning. More than one percent spectral power outside
   the requested band remains an error. Use a band-limited waveform, or select
-  ``auto`` to synthesize one automatically for a finite frequency band.
+  ``auto`` to synthesise one automatically for a finite frequency band.
 * ``f1`` is an optional non-zero amplitude scale. All simultaneous drives
   must use the same base waveform.
 * ``f2`` is an optional constant phase in degrees. It defaults to zero.
@@ -2484,10 +2484,12 @@ For a simultaneous two-port state, for example:
     #eigenmode_excitation: 1 1 auto 1 0 0 n
     #eigenmode_excitation: 2 1 auto 0.5 90 0 n
 
-Exactly one active channel produces an S-parameter column. With two or more
-active channels, gprMax stores the driven incident/outgoing modal waves and
-drive metadata but does not create ``S`` datasets or an S-parameter CSV. Use
-an eigenmode study for the independently excited complete S matrix.
+One active channel produces an S-parameter column. For simultaneous
+drives, gprMax stores incident and outgoing modal waves, drive metadata
+and active reflection coefficients in ``active_S`` and
+``<output>_active_sparameters.csv``. These coefficients depend on the
+drive weights. Use an eigenmode study to measure the complete S matrix
+with independent excitations.
 
 A single-frequency band cannot use the automatic finite-band pulse. Supply a
 matching continuous waveform and one explicit modal anchor instead.
@@ -2497,7 +2499,7 @@ cell-centred transverse fields onto their requested modes. gprMax writes
 ``<output>_sparameters.csv`` and the corresponding ``/eigenmode_ports`` HDF5
 groups. Source-port rows contain modal S11 results; other ports contain S21
 and modal-conversion results. See :doc:`eigenmode_port` for the phasor convention,
-FDFD formulation, power normalization, TF/SF injection, broadband synthesis,
+FDFD formulation, power normalisation, TF/SF injection, broadband synthesis,
 and output definitions.
 
 .. note::
@@ -3096,14 +3098,9 @@ The following conventions apply to every NTFF command:
   solvers. MPI uses the CPU field-update backend;
 * CPU collection uses the Cython/OpenMP implementation. Accelerator surface
   state and time-domain output storage remain on the device during FDTD
-  iterations and are transferred to the host once, after the solve. CUDA and
-  OpenCL are hardware-qualified on the development server. Metal has
-  source-generation and dispatch coverage, plus a homogeneous,
-  frequency-domain KSIR integration test for execution on Apple hardware.
-  This test does not qualify symmetry completion, time-domain transforms,
-  equivalent-current transforms, or layered media on Metal. Hosted CI does
-  not run Apple GPU tests. With MPI, every surface patch is sampled by the
-  rank which owns its inside Yee sample; the neighbouring outside sample is read from
+  iterations. The solver transfers them to the host after the solve. With MPI, the
+  rank that owns the inside Yee sample collects each surface patch.
+  It reads the neighbouring outside sample from
   the normal one-cell halo. There is therefore no additional NTFF
   communication inside the FDTD iteration. Compact time histories are reduced
   and frequency-domain surface phasors are assembled on the coordinator after
@@ -3329,7 +3326,7 @@ If
     \mathbf L=\oint_S\mathbf M_s
       e^{+jk\hat{\mathbf r}\cdot(\mathbf r'-\mathbf r_0)}\,\mathrm dS',
 
-the stored range-normalized electric far field is
+the stored range-normalised electric far field is
 
 .. math::
 
@@ -3482,7 +3479,7 @@ metadata, and accumulated far-field traces on the device until finalisation.
 --------------------
 
 Associates a complete set of physical antenna ports with a frequency
-transform so that accepted power, gain, realized gain, and efficiency can be
+transform so that accepted power, gain, realised gain, and efficiency can be
 calculated:
 
 .. code-block:: none
@@ -3601,7 +3598,7 @@ component names, and both the ID and any desired components must precede
 
 The spherical radius is explicit because these commands return the actual
 finite-distance field, including all ``1/R`` and ``1/R^2`` terms. It is not a
-normalization constant.
+normalisation constant.
 
 The output file stores both ``fully_supported_lengths`` and ``valid_lengths``.
 Use the former by default: it stops before retarded propagation causes any
@@ -3637,7 +3634,7 @@ equivalent-current NTFF:
     #ntff_time_far_field_array: theta1 theta2 dtheta phi1 phi2 dphi surface_id [output_id [output1 output2 ...]]
 
 The default outputs are ``Etheta Ephi``. Any Cartesian or spherical electric
-or magnetic component may be requested. These are range-normalized far-zone
+or magnetic component may be requested. These are range-normalised far-zone
 waveforms, not finite-distance receivers, so the commands deliberately have no
 radius. If :math:`\tau=t-r/c_b`, the electric result is
 
@@ -3682,7 +3679,7 @@ symmetry-completed surfaces.
 #ntff_layered_time_far_field: and #ntff_layered_time_far_field_array:
 ---------------------------------------------------------------------
 
-Request range-normalized transient far fields from a
+Request range-normalised transient far fields from a
 ``#ntff_layered_time`` transform:
 
 .. code-block:: none
@@ -3715,7 +3712,7 @@ previously declared transform:
 
 The Cartesian and spherical component defaults match their time-domain
 counterparts. These results retain the full outgoing Green function and are
-not range normalized. Their arrays have shape ``(nfrequencies, npoints)``;
+not range normalised. Their arrays have shape ``(nfrequencies, npoints)``;
 ``npoints`` is one for these two commands.
 
 .. code-block:: none
@@ -3738,7 +3735,7 @@ The inclusive bounds and zero-increment rule are the same as for
 #ksir_far_field:
 ----------------
 
-Requests a range-normalized far field in one spherical direction:
+Requests a range-normalised far field in one spherical direction:
 
 .. code-block:: none
 
@@ -3752,7 +3749,7 @@ magnetic components may be requested. The derived outputs are
 forms are separate outputs; gprMax does not silently convert one into the
 other.
 
-For the range-normalized electric field, radiation intensity is
+For the range-normalised electric field, radiation intensity is
 
 .. math::
 
@@ -3820,7 +3817,7 @@ simulation for an unambiguous RCS result. RCS and port-normalised gain belong
 to different excitation workflows and cannot be combined in one result.
 
 Unlike the exact spherical receiver commands, ``#ksir_far_field`` has no
-radius. Each field component is the range-normalized quantity
+radius. Each field component is the range-normalised quantity
 
 .. math::
 
@@ -3857,7 +3854,7 @@ can be converted using
 The requested :math:`(\theta,\phi)` specifies the observation direction. For
 monostatic RCS it must be opposite to the incident propagation direction. For
 example, a plane wave propagating along ``+x`` is observed in backscatter at
-``theta=90`` and ``phi=180`` degrees. The far-field normalization and
+``theta=90`` and ``phi=180`` degrees. The far-field normalisation and
 engineering phase convention are also written as HDF5 attributes.
 
 .. code-block:: none
@@ -3892,8 +3889,8 @@ Request conventional equivalent-current frequency-domain far fields:
 
 ``transform_id`` must refer to ``#ntff_frequency`` or
 ``#ntff_layered_frequency``. Angles, default field
-components, range and increment rules, range normalization, derived radiation
-quantities, RCS, and antenna-port normalization are identical to the
+components, range and increment rules, range normalisation, derived radiation
+quantities, RCS, and antenna-port normalisation are identical to the
 corresponding ``#ksir_far_field`` commands. Because the underlying surface
 integral is independent, requesting both formulations on the same
 ``#ntff_surface`` provides a useful numerical cross-check.

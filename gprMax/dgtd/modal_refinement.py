@@ -8,7 +8,7 @@ from scipy.constants import c, epsilon_0, mu_0
 from scipy.optimize import linear_sum_assignment
 
 from gprMax.eigenmode_config import EigenmodeTrackingConfig, midpoint_limits, subdivide_passband
-from gprMax.eigenmode_tracking import assign_individual_modes, write_anchor_diagnostics
+from gprMax.eigenmode_tracking import _persistent_groups, assign_individual_modes, write_anchor_diagnostics
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,22 @@ def tracking_vectors(electric, magnetic):
 def _eigenvalues(frame):
     # The Yee operator's eigenvalues are the negative squared effective indices.
     return -(frame.beta * c / (2 * np.pi * frame.frequency)) ** 2
+
+
+def spectral_groups(frame, gap):
+    """Yield candidate groups and their relative spread in squared effective index."""
+    roots = _eigenvalues(frame)
+    for group in _persistent_groups(roots, gap):
+        if len(group) < 2:
+            continue
+        ids = list(group)
+        # Squaring removes the sign. Never combine opposite propagation branches.
+        beta = frame.beta[ids]
+        if np.any(abs(beta[:, None] - beta) > abs(beta[:, None] + beta)):
+            continue
+        values = roots[ids]
+        spread = np.max(abs(values[:, None] - values)) / max(1.0, max(abs(values)))
+        yield group, spread
 
 
 def assign_profiles(score, config, previous, current, ids=None, available=None):

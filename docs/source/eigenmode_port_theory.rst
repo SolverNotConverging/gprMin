@@ -12,7 +12,7 @@ of incident and outgoing waves.
 
 Choose the scalar or vector eigenproblem for your model. For the signs
 of phase and attenuation, see :ref:`eigenmode-conventions`. For the
-power normalization and scattering data in a run, compare
+power normalisation and scattering data in a run, compare
 :ref:`eigenmode-power` with :ref:`eigenmode-results`. The
 :doc:`eigenmode_port` guide includes complete Python models. For a
 :ref:`DGTD port <dgtd-eigenmode-port>`, see the finite-element aperture
@@ -109,7 +109,7 @@ electric and magnetic conductivity, including static electric conductivity
 in dispersive media. Bulk material poles and their associated Drude or
 inclusive conductivity terms are still evaluated from their analytic
 physical-frequency response, rather than the exact FDTD ADE transfer.
-Dispersive materials therefore retain a time-discretization mismatch in
+Dispersive materials therefore retain a time-discretisation mismatch in
 their pole response that should be checked by convergence.
 
 .. _eigenmode-scalar-operator:
@@ -325,7 +325,7 @@ For TE, the selected ``H_a`` eigenvector gives:
    E_w = -i eta0 inv(eps_w) D_AMPERE H_a
 
 The other three field components are identically zero for the selected 2D
-polarization. The reconstructed electric fields are in V/m and magnetic
+polarisation. The reconstructed electric fields are in V/m and magnetic
 fields are in A/m.
 
 1D normalization and phase alignment
@@ -680,7 +680,7 @@ of freedom from the eigenproblem:
 
 Removing electric samples does not, in general, justify setting their paired
 transverse magnetic samples to zero. Write :math:`s=i n_{\mathrm{op}}` and use
-the solver's normalized transverse magnetic vector :math:`h`, so that the
+the solver's normalised transverse magnetic vector :math:`h`, so that the
 unconstrained equations are :math:`s e=P h` and :math:`s h=Q e`. Split magnetic
 samples into :math:`a`, whose paired transverse electric update is live, and
 :math:`c`, whose paired electric sample is PEC. The latter have no live Ampere
@@ -703,7 +703,7 @@ electric operator is therefore
 
 For conventional voxel PEC walls the forcing :math:`P_{ca}Q_a` vanishes on the
 free electric columns, and the usual sparse product suffices. Otherwise the
-solver applies this Schur complement through a sparse factorization of
+solver applies this Schur complement through a sparse factorisation of
 :math:`P_{cc}`. With spectral shift :math:`\lambda_{\rm shift}`, shift-invert iteration factors the sparse block system
 
 .. math::
@@ -960,7 +960,7 @@ refer to their final Yee-component locations. The workflow is:
    2D FDTD model or the 2D full-vector problem for a 3D FDTD model, using the
    owning grid's time step and normal cell spacing.
 5. Reconstruct all modal E and H components, zero constrained degrees of
-   freedom, apply either real-power or balanced E/H normalization, and choose
+   freedom, apply either real-power or balanced E/H normalisation, and choose
    a consistent global phase.
 6. Map local modal arrays back to global x/y/z component slots. If the local
    coordinate mapping is left-handed, reverse H so that the Poynting direction
@@ -1006,17 +1006,17 @@ propagation-constant branch and reconstructs the dependent fields. A
 propagating mode is then scaled to one watt in 3D or one watt per metre in 2D.
 A non-propagating mode has no independent forward real power and instead
 receives a finite balanced E/H field scale for tracking and diagnostics; that
-scale is not a one-watt normalization.
+scale is not a one-watt normalisation.
 
-This normalization defines the scale of the modal profile at the source
+This normalisation defines the scale of the modal profile at the source
 plane. Multiplying the source waveform amplitude by a factor multiplies both
 incident E and H by that factor; for a monochromatic mode, time-average power
 therefore scales with the square of the waveform amplitude only where the
-mode has valid real-power normalization.
+mode has valid real-power normalisation.
 
 The one-watt propagating profiles form the source-synthesis and real-power
 bank. Modal monitoring also retains a second, tracked reference bank. Before
-a reference profile is used in a generalized-only bin, both its E and H
+a reference profile is used in a generalised-only bin, both its E and H
 fields are multiplied by the same factor so that
 
 .. math::
@@ -1052,7 +1052,7 @@ by :math:`\eta_0`, the rotation is
 
 Only tangential components enter this test because longitudinal mode
 components can be intrinsically in quadrature while not participating in the
-TF/SF correction. After rotation, the normalized imaginary residual is
+TF/SF correction. After rotation, the normalised imaginary residual is
 
 .. math::
 
@@ -1087,7 +1087,7 @@ The desired real field is
 
    \operatorname{Re}\{F C(\omega)\exp(j\omega t)\}.
 
-gprMax realizes this with two real bases:
+gprMax realises this with two real bases:
 
 .. math::
 
@@ -1156,7 +1156,7 @@ Sub-threshold tails in that stop band are discarded; the scalar waveform
 reconstruction error includes their removal. DC and Nyquist bins are excluded
 before this propagation calculation.
 
-Linear interpolation of individually normalized modes does not in general
+Linear interpolation of individually normalised modes does not in general
 preserve unit power. gprMax constructs the cross-power matrix
 
 .. math::
@@ -1342,12 +1342,12 @@ tangential E samples are shared with the main-grid aperture. At an internal
 cut the duplicate main-grid continuation behind the aperture is disconnected.
 At an exterior face the rear normal E sample belongs to the auxiliary grid. The
 3D axis/direction variants use compiled Cython kernels. Reduced 2D coupling
-uses vectorized operations on the live field layer, preserving its native
+uses vectorised operations on the live field layer, preserving its native
 staggering without introducing invariant-axis side walls.
 
 On CPU, CUDA and Metal without MPI, bulk electric dispersion is supported in
 both 3D and reduced TE/TM matched guides. Conductivity and instantaneous
-polarization storage are included in the electric update coefficients. For
+polarisation storage are included in the electric update coefficients. For
 each dispersive aperture sample, the curl result above is completed by
 
 .. math::
@@ -1413,7 +1413,7 @@ constant.
 
 The DFT-bin monitor basis is selected independently from source synthesis. A
 power-wave-valid bin uses the interpolated one-watt propagating bank. A
-generalized-only bin uses ``anchor_mode_reference_valid`` instead. It first
+generalised-only bin uses ``anchor_mode_reference_valid`` instead. It first
 selects the applicable contiguous evanescent reference run inside the solved
 candidate range; interpolation never crosses cutoff or spans disconnected
 evanescent runs. Outside that range, it uses the nearest tracked reference
@@ -1432,7 +1432,7 @@ not correctly separate forward and backward amplitudes at one plane.
 A bin that enters the numerical spatial stop band after interpolation loses
 power-wave validity. It retains its selected propagating-bank weights,
 fields, and propagation constant, with final cell-centred balanced
-normalization for generalized coefficients. It does not select a different
+normalisation for generalised coefficients. It does not select a different
 physical-cutoff branch. Existing conditioning and separation checks still
 determine whether those coefficients can be reported.
 
@@ -1478,13 +1478,13 @@ at receiving port :math:`j`,
 
 Consequently the explicitly numbered source port gives S11 and a downstream
 multimode port gives one S21 result for every requested destination mode.
-These are generalized modal-amplitude ratios. ``reference_basis_valid`` records
+These are generalised modal-amplitude ratios. ``reference_basis_valid`` records
 only pre-solve reference eligibility. ``coefficient_valid`` then marks each
 coefficient that survives both the electric and magnetic conditioned solves,
 finite half-cell phase reconstruction, and finite-value checks.
 ``coefficient_valid_S`` additionally requires a usable source coefficient and
 a -60 dB incident-spectrum floor evaluated separately for power-wave and
-generalized-only source bins. Bins remain present in the arrays, but unusable
+generalised-only source bins. Bins remain present in the arrays, but unusable
 S entries are NaN. ``power_wave_valid`` further requires destination-mode
 power-wave support and a valid destination power matrix. ``power_wave_valid_S`` includes
 those destination gates and additionally requires the launched source mode and
@@ -1506,13 +1506,13 @@ Here :math:`s_i` is a singular value and :math:`p_{\rm mach}` is the gap
 between 1 and the next larger representable number in the stored field precision. If all
 singular values pass, gprMax solves the complete system directly. If not, a
 truncated full-system SVD fallback is considered only when the active set
-contains both power-wave and generalized-only coordinates. The discarded
+contains both power-wave and generalised-only coordinates. The discarded
 right-singular subspace must have Frobenius projection no larger than
 :math:`10^{-3}` onto the power-wave coordinates; otherwise the complete solve
 is rejected. Among accepted fallbacks, only coordinates whose ambiguity in
 the discarded subspace is no larger than :math:`10^{-3}` in *both* the
 electric and magnetic solves become ``coefficient_valid``. This can preserve a
-power-wave coordinate when only a generalized-only coordinate is singular,
+power-wave coordinate when only a generalised-only coordinate is singular,
 but it rejects a nullspace that mixes physical modes.
 
 ``condition_number`` reports the larger electric/magnetic full-system
@@ -1539,7 +1539,7 @@ The same Gram matrices define the Hermitian forward-wave power form
    W=\frac{1}{2}\left(G^E+G^H\right),\qquad
    P(c)=\operatorname{Re}\{c^\mathrm{H}Wc\}.
 
-The implementation symmetrizes :math:`W` against round-off and checks that it
+The implementation symmetrises :math:`W` against round-off and checks that it
 is finite and positive semidefinite. Keeping the off-diagonal terms is
 essential for degenerate, nearly degenerate, or merely non-orthogonal
 finite-grid profiles. Individual coefficient magnitudes therefore are not
@@ -1564,7 +1564,7 @@ interference term which must be retained.
 
 At each frequency this quadratic form is evaluated on the valid propagating
 mode subspace. All off-diagonal terms within that subspace are retained, but
-generalized-only rows and columns are excluded. An invalid propagating mode
+generalised-only rows and columns are excluded. An invalid propagating mode
 invalidates the accepted-power result rather than being silently omitted.
 
 For active port :math:`p`, let :math:`D_p` select its explicitly driven modes.
@@ -1581,11 +1581,11 @@ Thus a one-channel run retains the previous single-mode definition, while a
 simultaneous multimode run keeps the cross terms between non-orthogonal driven
 modes on the same physical port. Passive modal receivers have zero generator
 incident power, but their signed accepted power remains in the multiport
-balance used for gain. This distinction makes realized gain use launched
+balance used for gain. This distinction makes realised gain use launched
 source power while gain uses the net power accepted by the radiating
-structure. The power adapter applies the power-normalization and power-matrix
-masks, so generalized below-cutoff coefficients do not enter gain,
-accepted-power, or energy-balance normalization.
+structure. The power adapter applies the power-normalisation and power-matrix
+masks, so generalised below-cutoff coefficients do not enter gain,
+accepted-power, or energy-balance normalisation.
 
 Interpreting a lossy mode
 -------------------------
@@ -1656,7 +1656,7 @@ into :math:`A(f)` and :math:`B(f)`. The complete matrix satisfies
 Solving this system accounts for measured incident waves at nominally passive
 channels. A missing or ill-conditioned incident basis invalidates the affected
 matrix bins. For reciprocal linear, time-invariant materials and consistent
-modal normalization, phase conventions, and reference planes,
+modal normalisation, phase conventions, and reference planes,
 :math:`S_{ij}=S_{ji}`. Reciprocity alone does not require
 :math:`S_{11}=S_{22}`; that equality in example 4 additionally follows from
 the device's symmetry.
@@ -1705,9 +1705,9 @@ accepted power :math:`P_{\mathrm{acc}}`, and externally driven incident power
 
 The power adapter uses the physical power-wave subspace and its full power
 matrix. Finite below-cutoff coefficients do not enter gain or energy-balance
-normalization. The ``port_power/modal_ports`` output repeats the modal waves,
+normalisation. The ``port_power/modal_ports`` output repeats the modal waves,
 mode indices, power matrix, and physical masks at the NTFF frequencies so
-that the normalization can be audited.
+that the normalisation can be audited.
 
 Material and sampling assumptions
 ---------------------------------
@@ -1724,5 +1724,5 @@ Material and sampling assumptions
 
 The :ref:`tracking checks <tracking-open-guide>` test window sensitivity
 separately from the :ref:`power-wave validity checks <eigenmode-results>`.
-For the discretization and measurement settings to vary in a convergence
+For the discretisation and measurement settings to vary in a convergence
 study, see :ref:`eigenmode-convergence`.

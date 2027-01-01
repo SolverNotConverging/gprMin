@@ -24,7 +24,7 @@ Selecting the plane
 Set the upper extent of the invariant axis to ``inf``. The standalone lower
 corner is finite. Supply explicit bounds for both native and imported
 planar models. A DGTD subgrid extends from zero to ``inf`` on the same
-axis as its host. Select the polarization once on the scene. A single
+axis as its host. Select the polarisation once on the scene. A single
 infinite extent defaults to TM. All finite DGTD bounds retain the 3D solver.
 
 .. list-table:: Active components in the order stored in the standalone final field array
@@ -75,7 +75,7 @@ Geometry and numerical controls
   edge. A delayed pulse can start between two saved samples. Convergence
   waits for the scheduled excitation. The integrated polynomial for each rate spans
   the subintervals of the local step. The spatial operator is assembled
-  once as a sparse matrix. Fields and polarization histories advance on
+  once as a sparse matrix. Fields and polarisation histories advance on
   OpenMP, CUDA or Metal. The default Metal fields are single precision.
 * Use ``PMLThickness(thickness_m=...)`` in metres. The invariant pair of
   sides is disabled. The four physical sides use Cartesian coordinate
@@ -174,7 +174,7 @@ Place all four sides on Yee grid lines. The adjacent DG elements and
 exterior Yee halo must agree locally. Use a passive isotropic medium or
 :ref:`layers separated by parallel grid lines <dgtd-layers>`. The host owns the
 outer PML and the sampling clock. Both ``verlet`` and ``lts-verlet`` use a
-centered interior flux and alternating interface traces. The default is
+centred interior flux and alternating interface traces. The default is
 ``lts-verlet``. For TM the electric trace is linear between Yee endpoints.
 For TE the tangential electric trace is constant on each Yee edge. Integrals
 over each overlap give the drive and its power-adjoint feedback.
@@ -242,7 +242,7 @@ Impedance walls on triangular meshes
 An opaque surface impedance can represent a good conductor whose skin
 depth is too small to resolve in the mesh. The DGTD mesh follows the
 conductor contour and omits its interior. Use the same ``SurfaceImpedance`` definition
-on a standalone domain or a DGTD subgrid in either polarization.
+on a standalone domain or a DGTD subgrid in either polarisation.
 For the plane, component ordering and choice of time integrator, see
 :ref:`dgtd-2d`. See :doc:`impedance_surfaces` for the metal fit options.
 
@@ -293,7 +293,7 @@ Line-port endpoint conditions
 The :ref:`modal boundary term <dgtd-line-impedance-theory>` depends
 on the complex wall impedance at the solve frequency. Stay inside
 the fit frequency band of a dispersive wall. A lossy mode can have a
-valid complex coefficient even when its power normalization fails.
+valid complex coefficient even when its power normalisation fails.
 
 For the flux and wall-state equations, see :ref:`dgtd-wall-theory`.
 The :ref:`coupled update <dgtd-wall-verlet>` uses the same wall fit.

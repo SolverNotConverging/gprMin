@@ -8,7 +8,7 @@ from dataclasses import fields, is_dataclass
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from types import FunctionType, ModuleType
+from types import BuiltinFunctionType, FunctionType, ModuleType
 from uuid import uuid4
 
 import h5py
@@ -62,21 +62,35 @@ def declarations(cases, objects):
 
 def _callable_signature(func):
     """Half-step samples alone miss gated, shifted and subcycled evaluations."""
-    if isinstance(func, FunctionType):
-        # Include captured pulse parameters and referenced module-level constants.
-        names = {}
-        for key in func.__code__.co_names:
-            if key in func.__globals__:
-                value = func.__globals__[key]
-                names[key] = value.__name__ if isinstance(value, ModuleType) else value
-        try:
-            return fingerprint(
-                sha256(marshal.dumps(func.__code__)).hexdigest(),
-                func.__defaults__, func.__kwdefaults__, names,
-                tuple(cell.cell_contents for cell in func.__closure__ or ()),
-            )
-        except (TypeError, ValueError, RecursionError):
-            pass
+    seen = {}
+
+    def describe(value):
+        if isinstance(value, ModuleType):
+            return ("module", value.__name__)
+        if isinstance(value, BuiltinFunctionType) and isinstance(value.__self__, ModuleType):
+            return ("builtin", value.__module__, value.__qualname__)
+        if isinstance(value, np.ufunc) and getattr(np, value.__name__, None) is value:
+            return ("numpy", value.__name__)
+        if not isinstance(value, FunctionType):
+            return value
+        # Number functions in traversal order so recursive helpers terminate.
+        if value in seen:
+            return ("ref", seen[value])
+        seen[value] = len(seen)
+        names = {
+            key: describe(value.__globals__[key])
+            for key in value.__code__.co_names if key in value.__globals__
+        }
+        defaults = [describe(arg) for arg in value.__defaults__ or ()]
+        keywords = {k: describe(v) for k, v in (value.__kwdefaults__ or {}).items()}
+        closure = [describe(cell.cell_contents) for cell in value.__closure__ or ()]
+        return ("python", sha256(marshal.dumps(value.__code__)).hexdigest(),
+                names, defaults, keywords, closure)
+
+    try:
+        return fingerprint(describe(func))
+    except (TypeError, ValueError, RecursionError):
+        pass
     # Opaque callables may depend on state that cannot be compared across runs.
     # Allow a fresh study but do not reuse its columns in another invocation.
     return uuid4().hex

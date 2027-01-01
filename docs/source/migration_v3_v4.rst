@@ -467,7 +467,9 @@ properties, source resistance, network loads, mesh spacing or a complete
 antenna's geometry require fresh model builds. Moving a point source does
 not move the antenna around it. Study cases supply their run count; do not
 combine a study with ordinary source/receiver stepping controls. Studies
-currently do not support MPI task farming or domain decomposition.
+cannot use MPI task farming. For MPI domain decomposition, standalone
+DGTD supports ``GPRStudy`` and ``PlaneWaveStudy`` with the
+:ref:`distributed solver restrictions <dgtd-mpi>`.
 
 Backend support is feature-specific. HSG subgrids support CPU, CUDA and
 Apple Metal. They do not support OpenCL or distributed MPI execution.

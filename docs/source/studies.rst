@@ -63,7 +63,7 @@ The following ownership rules apply to Yee models. For standalone DGTD see
 * GPRStudy, SourceStudy and PortStudy manage main-grid objects. GPR studies
   can use supported reduced 2-D point-source models; terminal ports need 3-D.
 * EigenmodeStudy can manage ports on the main grid or one HSG subgrid
-  on CPU, CUDA or Metal. Ordinary dimensionality and virtual-guide restrictions still
+  on CPU, CUDA or Metal. Ordinary dimensionality and matched guide restrictions still
   apply; see :doc:`eigenmode_port`.
 * PlaneWaveStudy uses a main-grid TFSF source and may enclose complete
   subgrids, but those subgrids cannot contain another excitation.
@@ -96,12 +96,12 @@ via ``Study.from_csv``.
 * ``PlaneWaveStudy`` changes the angle, axial direction or integer vector
   of a single total-field/scattered-field source. Its box or contour stays
   fixed. The ``resolved_case`` record includes the actual unit direction and
-  electric polarization in global Cartesian coordinates.
+  electric polarisation in global Cartesian coordinates.
 * ``SourceStudy`` switches 3D transmission lines, magnetic frills and
   rational-network drives while keeping passive loads connected.
   An inactive frill still terminates its aperture in the coax impedance.
 * ``PortStudy`` excites one finite-resistance voltage port per case and
-  assembles a power-normalized S matrix in declaration order. The physical
+  assembles a power-normalised S matrix in declaration order. The physical
   DG gap has zero numerical shunt correction. A converged short record is
   zero-padded when computing the voltage-port spectra so all columns share
   the requested frequency bins. The stored time traces keep their actual lengths.
@@ -577,9 +577,9 @@ incident-matrix de-embedding. If :math:`F_{\mathrm{runs}}` contains the raw
 field from each case, gprMax solves
 :math:`F_{\mathrm{runs}}=F_{\mathrm{emb}}A` for the embedded modal basis.
 A retained full-sphere quadrature is treated in the same way, so
-radiated power, directivity, gain, realized gain, and efficiencies include
+radiated power, directivity, gain, realised gain, and efficiencies include
 the coherent cross terms. Only physical propagating power-wave bins marked by
-``power_wave_valid_S`` are used for these power metrics; generalized evanescent
+``power_wave_valid_S`` are used for these power metrics; generalised evanescent
 coefficients remain available in ``S`` but are not treated as watts.
 No embedded-field storage or full-sphere evaluation is performed unless a
 codebook explicitly selects a far-field output. With a selection, storage is
@@ -798,4 +798,4 @@ For complete hash and Python modal models, plots and array-state examples,
 use examples 4 and 5 in :doc:`eigenmode_port`. Keep modal coefficient
 masks separate from power-wave masks and use the aggregate result for a
 complete matrix. The same chapter explains geometry-only mode inspection,
-virtual-guide constraints, cutoff and degenerate-mode tracking.
+matched guide constraints, cutoff and degenerate-mode tracking.

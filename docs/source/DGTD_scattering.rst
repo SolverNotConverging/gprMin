@@ -11,7 +11,7 @@ Measure the scattering from a conducting sphere
 -----------------------------------------------
 
 The PEC sphere driver uses an axial wave travelling along +x with electric
-polarization along +z. Its 40 mm TF/SF box encloses the 32 mm diameter
+polarisation along +z. Its 40 mm TF/SF box encloses the 32 mm diameter
 sphere. A concentric 42 mm NTFF box records the scattered field for
 comparison with :ref:`Mie theory <dgtd-mie-reference>`.
 
@@ -372,7 +372,7 @@ contributes equally to the RMS error. See :ref:`dgtd-cut-error` for the norm.
 PEC sphere and the Mie reference
 ================================
 
-For the scattering and incident-field normalization see :ref:`dgtd-rcs-theory`.
+For the scattering and incident-field normalisation see :ref:`dgtd-rcs-theory`.
 
 The PEC Mie series supplies the reference for a sphere of radius 16 mm in
 vacuum. A pulsed plane wave illuminates the sphere through a 40 mm
@@ -397,7 +397,7 @@ with the same observation surface, physical domain and record length.
 
    The forward direction is zero degrees and backscatter is 180 degrees.
    The panels use absolute RCS in dB relative to one square metre. This
-   retains amplitude errors that normalization to a pattern peak would hide.
+   retains amplitude errors that normalisation to a pattern peak would hide.
 
 Download the :download:`absolute RCS samples <../../testing/dgtd/pec_sphere/results/absolute_rcs.csv>`
 and :download:`mesh and timing comparison <../../testing/dgtd/pec_sphere/results/comparison.csv>`.

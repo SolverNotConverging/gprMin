@@ -114,7 +114,7 @@ def test_modal_convergence_preserves_scattering_and_clips_receiver(tmp_path, mat
         return h5py.File(tmp_path / f"{name}.h5")
 
     policy = g.Convergence(
-        dft_tolerance=0.025, energy_tolerance=1e-3, interval=1.5e-10, consecutive=2
+        dft_tolerance=0.025, energy_db=-30, interval=1.5e-10, consecutive=2
     )
     with solve("full") as full, solve("early", policy) as early:
         report = early["convergence"]
@@ -179,7 +179,7 @@ def test_impedance_guide_convergence_keeps_refined_basis_and_requested_bins(
         ))
         if stop:
             scene.add(g.Convergence(
-                dft_tolerance=0.025, energy_tolerance=1e-3, interval=1.2e-10, consecutive=2,
+                dft_tolerance=0.025, energy_db=-30, interval=1.2e-10, consecutive=2,
             ))
         g.run(
             scenes=[scene], outputfile=tmp_path / name, hide_progress_bars=True, log_level=40,

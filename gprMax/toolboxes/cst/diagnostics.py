@@ -1,4 +1,4 @@
-"""Report stopping checks and changes between accepted DGTD meshes."""
+"""Report stopping checks and automatic DGTD mesh refinement."""
 
 import json
 import math
@@ -6,8 +6,6 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-
-from .curves import read_scattering
 
 
 def run_summary(solution):
@@ -29,21 +27,33 @@ def run_summary(solution):
         if "mesh_refinement" in mesh:
             refinement = mesh["mesh_refinement"]
             result["base_mesh_sha256"] = refinement.attrs["base_mesh_sha256"]
+            if "base_tetrahedra" in refinement.attrs:
+                result["base_tetrahedra"] = int(refinement.attrs["base_tetrahedra"])
             for step in refinement.values():
                 a = step.attrs
-                result["refinement"].append(
-                    dict(
-                        accepted=bool(a["accepted"]),
-                        reason=a["reason"],
-                        mesh_sha256=a.get("candidate_mesh_sha256"),
-                    )
+                details = dict(
+                    accepted=bool(a["accepted"]),
+                    reason=a["reason"],
+                    mesh_sha256=a.get("candidate_mesh_sha256"),
                 )
+                for key in (
+                    "pilot_seconds",
+                    "pilot_tetrahedra",
+                    "candidate_tetrahedra",
+                    "candidate_dt",
+                    "work_ratio",
+                ):
+                    if key in a:
+                        details[key] = a[key].item()
+                if "marked_centers" in step:
+                    details["marked"] = len(step["marked_centers"])
+                result["refinement"].append(details)
         if "convergence" in mesh:
             checks = mesh["convergence"]
             a = checks.attrs
             result.update(
                 reason=a["reason"],
-                energy_tolerance=float(a["energy_tolerance"]),
+                energy_db=float(a["energy_db"]),
                 dft_tolerance=float(a["dft_tolerance"]),
                 consecutive=int(a["consecutive"]),
                 eligible_after_s=float(a["eligible_after_s"]),
@@ -60,31 +70,20 @@ def run_summary(solution):
         return result
 
 
-def compare_scattering(before, after):
-    """Compare valid complex power waves, without interpolation across missing samples."""
-
-    def channels(path):
-        curves, _ = read_scattering([path])
-        return {key: {f: complex(x, y) for f, x, y in rows} for key, rows in curves.items()}
-
-    old, new = channels(before), channels(after)
-    result = []
-    for key in sorted(old.keys() | new.keys()):
-        a, b = old.get(key, {}), new.get(key, {})
-        common = a.keys() & b.keys()
-        worst = max(sorted(common), key=lambda f: abs(a[f] - b[f]), default=None)
-        result.append(
-            dict(
-                destination=list(key[:2]),
-                source=list(key[2:]),
-                common_points=len(common),
-                before_points=len(a),
-                after_points=len(b),
-                max_abs_delta_s=None if worst is None else abs(a[worst] - b[worst]),
-                frequency_ghz=worst,
-            )
-        )
-    return result
+def _print_pass(name, step):
+    status = "accepted" if step["accepted"] else f"skipped ({step['reason']})"
+    parts = [f"{name}: {status}"]
+    for key, label in (
+        ("pilot_seconds", "pilot {:.3g} s"),
+        ("pilot_tetrahedra", "{} pilot tetrahedra"),
+        ("marked", "{} marked"),
+        ("candidate_tetrahedra", "{} candidate tetrahedra"),
+        ("candidate_dt", "dt {:.4g} s"),
+        ("work_ratio", "estimated work {:.3g}x"),
+    ):
+        if key in step:
+            parts.append(label.format(step[key]))
+    print(", ".join(parts))
 
 
 def write_summary(directory, solution="simulation.h5"):
@@ -99,6 +98,12 @@ def write_summary(directory, solution="simulation.h5"):
         "converged": "converged",
     }[report["reason"]]
     print(f"DGTD {reason} at {report['time_s']*1e9:.5g} ns")
-    for i, step in enumerate(report["refinement"], 1):
-        print(f"Mesh refinement {i}: {step['reason']}")
+    if "feed_refinement" in report:
+        _print_pass("Feed sizing", report["feed_refinement"])
+    if "base_mesh_sha256" in report:
+        if "base_tetrahedra" in report:
+            print(f"Base mesh: {report['base_tetrahedra']} tetrahedra")
+        for i, step in enumerate(report["refinement"], 1):
+            _print_pass(f"Mesh refinement {i}", step)
+        print(f"Final mesh: {report['physical_tetrahedra']} physical tetrahedra")
     return report

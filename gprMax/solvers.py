@@ -16,6 +16,7 @@
 # along with gprMax. If not, see <https://www.gnu.org/licenses/>.
 
 import logging
+from contextlib import nullcontext
 
 from tqdm import tqdm
 
@@ -23,6 +24,7 @@ import gprMax.config as config
 from gprMax.model import Model
 from gprMax.sources import initialise_hard_source_fields
 
+from .convergence import convergence_progress
 from .grid.cuda_grid import CUDAGrid
 from .grid.fdtd_grid import FDTDGrid
 from .grid.metal_grid import MetalGrid
@@ -33,7 +35,6 @@ from .updates.cuda_updates import CUDAUpdates
 from .updates.metal_updates import MetalUpdates
 from .updates.opencl_updates import OpenCLUpdates
 from .updates.updates import Updates
-from .utilities.utilities import close_converged_progress
 
 logger = logging.getLogger(__name__)
 
@@ -68,13 +69,20 @@ class Solver:
         """
 
         try:
-            if getattr(self, "convergence", None) is not None and isinstance(iterator, tqdm):
-                # A tqdm iterator counts a step only on the next yield. Count
-                # explicitly so the step that triggers convergence is included.
-                with iterator as progress:
-                    self._solve(iterator.iterable, progress=progress)
-            else:
+            monitor = getattr(self, "convergence", None)
+            if monitor is None:
                 self._solve(iterator)
+            else:
+                # Count the step that triggers convergence before the bar closes.
+                context = iterator if isinstance(iterator, tqdm) else nullcontext()
+                with context as bar, convergence_progress(monitor, bar, "FDTD") as advance:
+                    self._solve(bar.iterable if bar is not None else iterator, progress=advance)
+                if monitor.converged:
+                    count = self.updates.grid.completed_iterations
+                    logger.info(
+                        "FDTD converged after %d/%d steps at t=%g s",
+                        count, self.updates.grid.iterations, count * monitor.dt,
+                    )
         except BaseException:
             try:
                 self._cleanup()
@@ -155,7 +163,7 @@ class Solver:
             if monitor is not None:
                 count = iteration + 1
                 if progress is not None:
-                    progress.update()
+                    progress()
                 if count % monitor.stride == 0 or count == self.updates.grid.iterations:
                     if not isinstance(self.updates, CPUUpdates) or getattr(self.updates, "hybrid", None):
                         from .convergence_device import sync_for_check
@@ -163,12 +171,6 @@ class Solver:
                         sync_for_check(self.updates, monitor.start, count)
                     if monitor.check(count):
                         self.updates.grid.completed_iterations = count
-                        if progress is not None:
-                            close_converged_progress(progress)
-                        logger.info(
-                            "FDTD converged after %d/%d steps at t=%g s",
-                            count, self.updates.grid.iterations, count * monitor.dt,
-                        )
                         break
 
         if isinstance(self.updates, CUDAUpdates):

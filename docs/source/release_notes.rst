@@ -23,8 +23,10 @@ Switching solvers and stopping transients
   Runs warn when numerical controls are inactive or selected automatically.
   Pass ``strict=True`` to reject inactive settings.
 * Standalone FDTD and DGTD accept ``scene.add(g.Convergence(...))``.
-  Both field energy and the monitored complex DFTs must settle before
-  early termination. The requested ``TimeWindow`` remains the upper bound.
+  Both solvers now default to ``dft_tolerance=1e-2`` and ``energy_db=-30``.
+  Replace the former ``energy_tolerance`` ratio with its value in dB.
+  For example, ``energy_tolerance=1e-6`` becomes ``energy_db=-60``.
+  The requested ``TimeWindow`` remains the upper bound.
   See :ref:`shared-convergence` for supported excitations and outputs.
 * Both solvers accept ``rcs_incident_floor_db`` on frequency-domain NTFF
   and KSIR transforms. This setting marks weakly excited bins invalid.
@@ -49,16 +51,6 @@ Volume ports and CST projects
   magnetic jump. Subgrids use the central trace.
 * Eligible standalone LTS-AB3 runs automatically try local mesh refinement
   beside feeds while preserving the requested field order and dimensions.
-* :doc:`inc_CST` describes the CST frequency-domain project interface,
-  supported ports and monitors, exported results and current limitations.
-  Edge ports use finite-radius DGTD lines. Rectangular discrete face
-  ports use :ref:`fitted current sheets <dgtd-args-sheet>`. Supply
-  ``--face-thickness-mm`` to request a volume instead.
-* The :doc:`CST material importer <inc_CST>` reads diagonal media,
-  mass density, loss tangents, electric Debye, Lorentz and Drude poles,
-  general dispersion terms and opaque impedance walls. Passive fits
-  for sampled data report their errors in ``--inspect`` and
-  ``materials.json``.
 
 Opaque sheets and diagonal contacts
 -----------------------------------
@@ -90,10 +82,18 @@ DGTD and Yee–DGTD subgrids
 --------------------------
 
 * The :doc:`CST toolbox <inc_CST>` imports supported tetrahedral
-  frequency-domain projects. For ``model.cst``, standalone DGTD writes
-  CST results in ``model/Result/`` and solver files in ``model/DGTD/``.
-  Use ``--output`` to create a separate project copy. DGTD uses its own
-  mesh refinement and convergence settings.
+  frequency-domain projects. DGTD controls meshing and convergence.
+  For example, a run on ``antenna.cst`` stores results in
+  ``antenna/Result/`` and ``antenna/DGTD/``. Use ``--output`` to
+  create a separate project copy.
+  Edge ports use automatically sized lines. Rectangular face ports use
+  :ref:`fitted current sheets <dgtd-args-sheet>`. The toolbox reads the
+  saved port modes and excitation selection. CST can display active
+  S-parameters, directivity, gain, realized gain and both polarization
+  components. The importer reads diagonal
+  media, mass density, loss tangents, electric Debye, Lorentz and Drude
+  poles, general dispersion terms and opaque impedance walls. Inspect
+  passive fit errors for sampled data in ``--inspect`` or ``materials.json``.
 * :doc:`DGTD_plane_wave` describes the ``PlaneWave`` command. It accepts
   angles, an axis or an integer normal. The existing FDTD commands select
   the same source when placed in a DGTD domain or subgrid.
@@ -103,7 +103,8 @@ DGTD and Yee–DGTD subgrids
 * :doc:`DGTD` solves Maxwell's equations on a Gmsh mesh with P1–P6 fields
   (P2 by default) on Cython/OpenMP, CUDA or Metal. Standalone runs support
   LTS-AB3 (default), AB3 and RK4. All three work with plane waves,
-  hard and resistive voltage sources, network loads and modal feeds.
+  hard and resistive voltage sources, transmission lines, magnetic
+  frills, network loads and modal feeds.
   Domain and port absorbers integrate their damping profiles over the
   tetrahedra. The mesh reader accepts signed physical group tags returned
   by Gmsh 4.11 for reversed surfaces.
@@ -111,7 +112,7 @@ DGTD and Yee–DGTD subgrids
   DGTD ``EigenmodePort`` for :ref:`GPU aperture solves <dgtd-cuda-modes>`.
   Larger apertures use refined shift-and-invert Arnoldi. The port solver
   defaults to CPU and can be selected independently of time stepping.
-  The DGTD mode search accounts for modes localized near strongly
+  The DGTD mode search accounts for modes localised near strongly
   reactive impedance walls.
 * CUDA and Metal combine broadband Yee modal sources at each aperture and
   reduce convergence diagnostics on the device, including SIBC walls
@@ -159,7 +160,7 @@ DGTD and Yee–DGTD subgrids
   Both LTS methods accept ``lts_levels`` from 1 to 4 and
   allow up to four step sizes by default. A standalone model records
   one output interval per eight fine steps at four levels. Subgrid
-  output remains synchronized to the Yee host. Use ``TimeWindow(time=...)``
+  output remains synchronised to the Yee host. Use ``TimeWindow(time=...)``
   to compare runs of equal physical duration.
 
 Discrete plane waves
@@ -189,7 +190,7 @@ Execution
 ---------
 
 * CUDA and Metal now support :doc:`impedance_surfaces` on 2D TE/TM and 3D main
-  grids, including direct eigenmode ports, virtual guides and uniformly
+  grids, including direct eigenmode ports, matched guides and uniformly
   extruded walls in longitudinal PML. The boundary update keeps each
   wall's pole histories on the GPU. Existing CPU inputs work with
   ``gpu=[0]`` on a supported CUDA device or ``metal=True`` on Apple silicon
@@ -225,7 +226,7 @@ Eigenmode ports
   the simulation output record the verified labels in ``modal_basis``.
   DGTD ``mode_polarizations`` requires a verified transverse-vector
   doublet with independent electric moments. For single-mirror apertures,
-  select the even or odd mode by index. See :doc:`DGTD` for the angle
+  select the even or odd mode by index. See :doc:`DGTD_eigenmode` for the angle
   and rotation conventions.
 
 * Driven and receiving Yee eigenmode ports now use ``tracking="auto"`` and
@@ -669,7 +670,7 @@ Eigenmode tracking
   Additional native Yee-grid symmetry groups and mirror orientations are
   supported. This does not extend SIBC to unsupported execution backends.
 * Automatic tracking now resolves longitudinal families and symmetry subgroups
-  before selecting polarization within each eligible doublet. Crossing recovery
+  before selecting polarisation within each eligible doublet. Crossing recovery
   excludes spatially unresolved reference candidates, even when their
   eigenproblem residual is small.
 
@@ -764,7 +765,7 @@ Execution and documentation
 ---------------------------
 
 * Metal submits command buffers without waiting after every dispatch and
-  sizes PML launches to their slabs, while retaining synchronization before
+  sizes PML launches to their slabs, while retaining synchronisation before
   host reads and required transfers. This reduces unnecessary host/device
   waiting; the speedup depends on the model and device.
 * Snapshot device allocation validates the selected backend before allocating
@@ -825,7 +826,7 @@ Corrections that can change model results
 .. important::
 
    Every modal port window has a PEC transverse rim. An SIBC wall exactly on
-   that rim is treated as PEC in the modal solve and virtual guide, removing
+   that rim is treated as PEC in the modal solve and matched guide, removing
    its modelled surface loss there. To retain its impedance, place the wall
    inside the window with at least one opaque voxel beyond it. Open structures
    also need enough transverse space that the artificial PEC rim does not
@@ -841,14 +842,14 @@ Eigenmode tracking and surface-impedance refinements
   automatic tracking. See :ref:`eigenmode-mode-tracking` and the new TE11 and
   mode-crossing examples in :doc:`examples_advanced`.
 
-* Degenerate-mode polarization controls accept a shared direction, two shared
+* Degenerate-mode polarisation controls accept a shared direction, two shared
   directions, or exact mode assignments. Exact mode mappings require
   ``tracking="legacy"`` and declared degenerate pairs; with automatic
   tracking, use shared directions instead. Invalid, non-transverse or
   insufficiently distinct directions are rejected. See :doc:`eigenmode_port`
   for the Python API and equivalent hash-command forms.
 
-* CPU SIBC/PML and virtual-guide coupling support uniformly extruded
+* CPU SIBC/PML and matched guide coupling support uniformly extruded
   heterogeneous, lossy and electrically dispersive retained hosts, subject
   to the documented material and geometry restrictions. SIBC remains
   unsupported on GPU backends, MPI and subgrids. See
@@ -897,7 +898,7 @@ Reliability, installation and toolboxes
   `PR #850 <https://github.com/gprMax/gprMax/pull/850>`_,
   `PR #854 <https://github.com/gprMax/gprMax/pull/854>`_)
 
-* Align retained development-only Python plane-wave initialization and curl
+* Align retained development-only Python plane-wave initialisation and curl
   coefficients with the corresponding Cython expressions. Normal solver
   execution continues to use the compiled, precomputed path; this does not
   enable a supported alternative Python solver.
@@ -905,7 +906,7 @@ Reliability, installation and toolboxes
   `PR #864 <https://github.com/gprMax/gprMax/pull/864>`_)
 
 * Repair hosted documentation builds, expand real-hardware Metal NTFF
-  qualification, and clean up duplicate kernel metadata, MPI initialization
+  qualification, and clean up duplicate kernel metadata, MPI initialisation
   and type annotations without introducing runtime circular imports.
   (`PR #839 <https://github.com/gprMax/gprMax/pull/839>`_,
   `PR #841 <https://github.com/gprMax/gprMax/pull/841>`_,

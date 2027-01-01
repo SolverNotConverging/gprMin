@@ -144,7 +144,7 @@ full dipole.
    :dedent: 4
 
 For ``line`` the two points run from the symmetry plane to the PEC
-contact. The regularization radius is explicit so the band cannot
+contact. The regularisation radius is explicit so the band cannot
 change the physical feed. The support radius is 1.8 mm. For ``volume``
 the Gmsh model cuts a cylinder out of the air and labels it ``feed``.
 The cylinder contains the same vacuum as its surroundings. Quadratic
@@ -535,7 +535,7 @@ The run writes the port response and radiation cuts to ``monopole.h5``.
 For reflection, read the complex :math:`S_{11}` at frequencies where the port
 has a propagating mode and enough incident signal for a meaningful ratio.
 Check both ``power_wave_valid_S`` and ``coefficient_valid_S``. For radiation, read
-the two polarization components, combine their magnitudes and scale each
+the two polarisation components, combine their magnitudes and scale each
 angular cut to its own peak.
 
 .. code-block:: python
@@ -587,7 +587,7 @@ requested frequencies from 3 to 6 GHz pass both masks.
 
 To view the pattern from the arrays above, plot one curve per frequency.
 Zero dB marks the strongest direction of each cut. This plot compares
-pattern shape. Absolute gain requires a power normalization.
+pattern shape. Absolute gain requires a power normalisation.
 
 .. code-block:: python
 
@@ -616,7 +616,7 @@ below 1 GHz can then be trimmed from the lower spectral guard while
 retaining broadband coverage of every comparison frequency.
 Across seven frequencies, the largest differences from COMSOL in
 :math:`|S_{11}|` expressed in dB are 4.55 dB for FDTD and 0.065 dB for
-DGTD. Each radiation cut is normalized to its own maximum. At 3, 4.5
+DGTD. Each radiation cut is normalised to its own maximum. At 3, 4.5
 and 6 GHz the relative :math:`L^2` errors in linear cut amplitude are
 14.59%, 27.14% and 9.31% for FDTD and 0.173%, 0.257% and 0.176% for DGTD.
 The :download:`mesh comparison <../../examples/dgtd/coaxial_monopole/results/summary.json>`
@@ -632,7 +632,7 @@ radiation frequencies.
 .. figure:: ../../examples/dgtd/coaxial_monopole/figures/monopole.png
    :alt: Normalized monopole patterns from COMSOL, gprMax FDTD and gprMax DGTD.
 
-   Normalized electric-field magnitude in the :math:`\phi=0^\circ`
+   Normalised electric-field magnitude in the :math:`\phi=0^\circ`
    plane at 3, 4.5 and 6 GHz.
 
 Inspect the :download:`complex reflection samples <../../examples/dgtd/coaxial_monopole/results/monopole_s11.csv>`,
@@ -699,7 +699,7 @@ lists each check.
    :alt: Principal-plane radiation patterns from all three solvers at three frequencies.
 
    Total far-field magnitude in the xz and yz planes. Each pair of cuts
-   shares a normalization at a given frequency. At 3.75 GHz the relative
+   shares a normalisation at a given frequency. At 3.75 GHz the relative
    :math:`L^2` difference from COMSOL over both cuts is 1.69% for gprMax
    FDTD and 0.45% for gprMax DGTD. The
    :download:`angular samples <../../examples/dgtd/microstrip_patch/results/patterns.csv>`
@@ -749,7 +749,7 @@ at a 42 × 32 mm aperture. The dominant mode propagates along +z,
 with its E-plane in yz and H-plane in xz. The DGTD eigenmode port solves the aperture on its triangular mesh
 and uses a matched guide for termination. These commands run the broadband 3 ns models and
 store complex feed reflection from 8 to 12 GHz and full-sphere patterns at
-8, 9, 10, 11 and 12 GHz. Omit ``--gpu 0`` for Cython/OpenMP.
+8, 9, 10, 11 and 12 GHz. The commands use Cython/OpenMP. Add ``--gpu 0`` to the first command for CUDA.
 
 .. code-block:: console
 

@@ -31,7 +31,7 @@ def gap_spacing_limit(a, b, axis, lo, hi):
 
 
 def contact_limit(a, b, axis, lo, hi, radius=None):
-    """Largest centred disk on an adjoining rectangular or circular PEC contact."""
+    """Largest centred disk on an adjoining rectangular or circular conductor contact."""
     start, stop = sorted((a[axis], b[axis]))
     if abs(hi[axis] - start) > 1e-12 and abs(lo[axis] - stop) > 1e-12:
         return np.inf
@@ -44,7 +44,7 @@ def contact_limit(a, b, axis, lo, hi, radius=None):
     return 2 * clearance if clearance > 0 else np.inf
 
 
-def _contact_width(solids, a, b, axis, width):
+def _contact_width(solids, a, b, axis, width, impedance_walls=()):
     """Reserve space for neighbouring volumes and the edges of known conductor caps."""
     transverse = np.arange(3) != axis
     for kind, solid in solids:
@@ -62,7 +62,7 @@ def _contact_width(solids, a, b, axis, width):
             limit = gap_spacing_limit(a, b, axis, lo - pad, hi + pad)
             if limit > 0:
                 width = min(width, limit)
-        if kind == "ThinWire" or solid.get("material_id") == "pec":
+        if kind == "ThinWire" or solid.get("material_id") in ("pec", *impedance_walls):
             width = min(width, contact_limit(a, b, axis, lo, hi, radius))
     return width
 
@@ -123,7 +123,8 @@ def columns(cad, terminals, frequency, sheets=()):
             transverse = np.arange(3) != axis
             wall = np.minimum(a - lower, upper - a)[transverse].min()
             width = _contact_width(
-                cad["solids"], np.asarray(a), np.asarray(b), axis, min(width, 2 * wall)
+                cad["solids"], np.asarray(a), np.asarray(b), axis, min(width, 2 * wall),
+                cad.get("impedance_walls", ())
             )
         radius, support = line_dimensions(
             frequency, b[axis] - a[axis], width / 2, radius

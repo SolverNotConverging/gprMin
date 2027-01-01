@@ -442,15 +442,15 @@ def _coordinator(comm, dims, backend, op, medium, children, pml, h5):
         for request in absorption:
             request.sample(fields, index)
 
-        if bar is not None:
-            bar.update()
+        if advance_progress is not None:
+            advance_progress()
 
     diagnostics.observations(
         monitors, None, None, dipoles=len(sources.loads if planar else sources),
         waves=len(incident), ports=0, terminals=0, surfaces=len(radiation.monitors),
     )
     start = perf_counter()
-    with diagnostics.progress(steps) as bar:
+    with diagnostics.progress(steps) as advance_progress:
         devices = _solve(comm, data, sample, (sparse, counts), (full, volumes), device_backend)
     if devices is not None:
         meta.attrs[f"{solver}_device_ids"] = devices

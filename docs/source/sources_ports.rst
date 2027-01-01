@@ -4,11 +4,11 @@
 Sources and ports
 *****************
 
-A source imposes an excitation; a port describes a terminal or modal reference
-plane and its measured response. They are related, but not interchangeable.
-This guide connects source selection to data interpretation and plotting.
-The :doc:`input_hash_cmds` and :doc:`input_api` entries give syntax and
-per-source output summaries; :doc:`output` owns the full file schemas.
+A source excites the model. A port defines the plane at which the solver
+measures terminal or modal waves. This guide covers Yee FDTD. See
+:doc:`input_hash_cmds` and :doc:`input_api` for syntax and :doc:`output`
+for the stored arrays. For fitted meshes, start with :doc:`DGTD_sources`
+and :doc:`DGTD_lumped`.
 
 Choose an excitation
 ====================
@@ -174,9 +174,9 @@ require accepted/incident power and a rectangular-window transform:
   network contributes zero externally supplied incident power even if
   a mismatch returns a wave to the antenna.
 * For modal power-normalised gain use an equivalent-current transform and
-  NTFFAntennaPorts. A closed KSIR surface can reconstruct fields around a
-  virtual-guide-fed antenna, but that does not enable KSIR's conventional
-  terminal gain path for active modal sources.
+  ``NTFFAntennaPorts``. A closed KSIR surface can reconstruct fields
+  around an antenna fed by a matched guide. On Yee grids, KSIR cannot
+  calculate gain for an active modal source.
 * Do not mix active portless dipoles/plane waves into a port-normalised
   antenna experiment. Use incident-wave normalisation for RCS instead.
 

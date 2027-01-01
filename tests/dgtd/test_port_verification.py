@@ -134,16 +134,17 @@ def test_repeated_root_split_is_not_hidden_by_constant_group_mean():
 
 
 @pytest.mark.parametrize(
-    "roots,passed",
+    "reference,roots,passed",
     [
-        ([100, 100], True),
-        ([100 - 0.03j, 100 + 0.03j], False),  # under the drift limit, split beyond the cluster gap
-        ([100 - 2j, 100 + 2j], False),
-        ([100], False),
-        ([100, 100, 100], False),
+        (100, [100, 100], True),
+        (1, [1, 1.01], True),  # resolved in beta/k0 but close in (beta/k0)**2
+        (100, [100 - 0.03j, 100 + 0.03j], False),  # under the drift limit, split beyond the cluster gap
+        (100, [100 - 2j, 100 + 2j], False),
+        (100, [100], False),
+        (100, [100, 100, 100], False),
     ],
 )
-def test_trial_multiplicity_and_complex_roots(roots, passed):
+def test_trial_multiplicity_and_complex_roots(reference, roots, passed):
     from types import SimpleNamespace
 
     from gprMax.dgtd.port_verification import VerificationMesh
@@ -159,7 +160,7 @@ def test_trial_multiplicity_and_complex_roots(roots, passed):
         )
 
     basis = np.array([[1, 1j], [1j, 1]]) / np.sqrt(2)
-    base = frame([100, 100], basis)
+    base = frame([reference, reference], basis)
     trial = frame(roots, np.eye(len(roots)))
     mesh = SimpleNamespace(mass=np.ones((1, 1, 1)), solve=lambda *args, **kw: trial)
     result = VerificationMesh("mesh", mesh).compare(base, EigenmodeTrackingConfig())

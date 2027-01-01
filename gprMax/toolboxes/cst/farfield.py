@@ -2,6 +2,7 @@
 
 import re
 import struct
+import warnings
 
 import numpy as np
 from scipy.constants import c, mu_0
@@ -88,8 +89,8 @@ def _orthogonal_basis(x, w, degree):
     return np.linalg.qr(np.sqrt(w[:, None]) * polynomials)[0]
 
 
-def _conserve_power(blocks, axes):
-    """Enforce 1 W radiated power without changing low-order radiation moments.
+def _conserve_power(blocks, axes, radiated=1.0):
+    """Enforce the radiated power without changing low-order radiation moments.
 
     FarfieldPlot integrates the *product* of deposited fields on dual cells.
     Depositing two sparse quadratures independently conserves their integrals,
@@ -103,7 +104,7 @@ def _conserve_power(blocks, axes):
     # Each missing face indicates one symmetry plane. For peak phasors,
     # P = images / (2 mu_0) * Re sum (Eu Bv* - Ev Bu*) / dual_area.
     images = 2 ** sum(block is None for block in blocks)
-    target = 2 * mu_0 / images
+    target = 2 * mu_0 * radiated / images
     pairs = []
     for face, block in enumerate(blocks):
         if block is None:
@@ -155,14 +156,13 @@ def _encode(block):
     return values.tobytes()
 
 
-def _write_monitor(path, label, hz, unit, mesh, project, surface, index, power):
+def _write_monitor(path, label, hz, unit, mesh, project, surface, index, power, radiated):
     xyz = surface["positions"][:]
     normals = surface["normals"][:]
     areas = surface["area_weights"][:]
     if not np.isfinite(power) or power <= 0:
         raise ValueError(f"Invalid radiated power at {hz:g} Hz")
-    # Use a common 1 W radiated reference for the complex pattern and the
-    # native monitor. No source gain or efficiency is inferred.
+    # Use the same normalization for the complex currents and CST power signals.
     electric = surface["electric_current"][index] / np.sqrt(power)
     magnetic = surface["magnetic_current"][index] / np.sqrt(power)
     keep = _physical(project, xyz)
@@ -194,7 +194,7 @@ def _write_monitor(path, label, hz, unit, mesh, project, surface, index, power):
             dimensions.extend((grid.shape[2], grid.shape[1]))
             blocks.append(grid)
     if project.plane_wave is None:
-        _conserve_power(blocks, axes)
+        _conserve_power(blocks, axes, radiated)
     name = label.encode("ascii")
     version = 8 if project.version.startswith("2024") else 9
     header = b"**FarfieldMonitor**" + struct.pack("<iii", 1, version, len(name)) + name
@@ -227,7 +227,60 @@ def _write_monitor(path, label, hz, unit, mesh, project, surface, index, power):
     path.write_bytes(header + b"".join(map(_encode, blocks)))
 
 
-def farfield_entries(directory, project, radiation, mesh, excitation):
+def antenna_powers(project, radiation):
+    """Normalize the full antenna to 1 W incident, including all driven modes."""
+    import gprMax as g
+    from gprMax.dgtd.antenna_power import port_metrics
+
+    if project.plane_wave is not None:
+        return None
+    if project.ports:
+        ids = [f"port{n}" for n in project.ports]
+    elif project.voltage_port:
+        ids = [f"cst_line_{project.voltage_port}"]
+    else:
+        ids = [f"tl{i}" for i in range(1, len(project.discrete) + 1)]
+    # Passive lumped elements belong to the antenna, not to its external ports.
+    association = g.NTFFAntennaPorts("radiation", ids)
+    frequencies = radiation["frequencies"][:]
+    images = 2 ** sum(kind != "none" for kind in project.symmetry.values())
+    # Saved solutions may predate the extra modal bins. Keep directivity at
+    # unmatched frequencies without interpolating power through a resonance.
+    available = np.ones(len(frequencies), dtype=bool)
+    if project.ports:
+        for name in ids:
+            bins = radiation.file[f"eigenmode_ports/{name}/frequency"][:]
+            tol = 8 * np.finfo(bins.dtype).eps
+            available &= [np.isclose(bins, hz, rtol=tol, atol=0).any() for hz in frequencies]
+    radiated = radiation["far_field/pattern/radiated_power"][:]
+    if not np.isfinite(radiated).all() or np.any(radiated <= 0):
+        raise ValueError("Expected positive radiated power at each CST antenna monitor")
+    powers = dict(
+        Stimulated=np.zeros_like(radiated),
+        Accepted=np.zeros_like(radiated),
+        Radiated=np.ones_like(radiated),
+    )
+    if available.any():
+        metrics = port_metrics(
+            radiation.file, association, frequencies[available], image_count=images
+        )
+        valid = metrics.realized_gain_valid
+        accepted = valid & metrics.gain_valid
+        scale = np.where(valid, metrics.incident_power, radiated[available])
+        powers["Stimulated"][available] = valid
+        powers["Accepted"][available] = np.where(accepted, metrics.accepted_power / scale, 0.0)
+        powers["Radiated"][available] = radiated[available] / scale
+    missing = powers["Accepted"] == 0
+    if missing.any():
+        warnings.warn(
+            f"Invalid or missing port power at {frequencies[missing]} Hz. "
+            "Use directivity only at those frequencies.",
+            stacklevel=2,
+        )
+    return powers
+
+
+def farfield_entries(directory, project, radiation, mesh, excitation, powers=None):
     """Match the saved monitor names exactly for CST's FarfieldPlot lookup."""
     entries = []
     for label, (kind, hz) in project.monitors.items():
@@ -236,13 +289,16 @@ def farfield_entries(directory, project, radiation, mesh, excitation):
         if not re.fullmatch(r"[A-Za-z0-9_ .(),=+-]+", label) or label.startswith("."):
             raise ValueError(f"Unsafe or unsupported CST farfield monitor name {label!r}")
         index = frequency_index(radiation["frequencies"][:], hz)
+        radiated = 1.0
         if project.plane_wave:
             if not radiation["rcs_valid"][index]:
                 continue
             # CST uses a unit incident electric field for absolute RCS.
             power = np.linalg.norm(radiation["incident_electric"][index]) ** 2
         else:
-            power = radiation["far_field/pattern/radiated_power"][index]
+            if powers is not None:
+                radiated = powers["Radiated"][index]
+            power = radiation["far_field/pattern/radiated_power"][index] / radiated
         filename = f"{label}_{excitation}.ffm"
         _write_monitor(
             directory / filename,
@@ -254,6 +310,7 @@ def farfield_entries(directory, project, radiation, mesh, excitation):
             radiation["surface_dft"],
             index,
             power,
+            radiated,
         )
         entries.append(tree_item("FARFIELD", rf"Farfields\{label} [{excitation}]", filename))
     return entries

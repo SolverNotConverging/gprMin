@@ -385,7 +385,7 @@ def _advance(backend, op, medium, children, pml, h5):
             surfaces=len(ntff.monitors),
         )
     tic = perf_counter()
-    with diagnostics.progress(steps, pilot=pilot) as bar:
+    with diagnostics.progress(steps, pilot=pilot, stopping=stopping) as advance_progress:
         for i in range(steps):
             time = i * dt
             ports.sample(i, time)
@@ -401,8 +401,8 @@ def _advance(backend, op, medium, children, pml, h5):
                 # Sample currents from the instantaneous unconstrained derivative.
                 # A zero-duration evaluation leaves all field and pole states fixed.
                 integrator.rhs(time)
-            if bar is not None:
-                diagnostics.sample_completed(bar, converged)
+            if advance_progress is not None:
+                advance_progress()
             if last:
                 break
             rk_time = time

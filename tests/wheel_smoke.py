@@ -103,16 +103,27 @@ def _assert_only_wheel_payload_is_installed() -> None:
     assert not list(cython_dir.glob("*.pyx"))
     assert not list(cython_dir.glob("*.c"))
     assert not list(package.rglob("*.pxd"))
-    # The DGTD CUDA solver compiles these resources at runtime.
-    for source in (
-        "maxwell.h", "maxwell_tile.h", "kernels.cu", "hp_maxwell.cu",
-        "observations.cu", "cuda2d.cu", "time_ntff.cu",
-    ):
-        assert (package / "dgtd" / source).is_file(), source
-    for library in ("boundary", "integrators", "maxwell", "observations", "sources", "spectrum", "subgrid"):
-        assert (package / "dgtd" / f"{library}.metal").is_file()
-    for shader in ("metal_impedance.metal", "metal_modal.metal"):
-        assert (package / "updates" / shader).is_file(), shader
+    # CUDA and Metal compile these files at run time.
+    resources = {
+        "": ("convergence_metal.metal",),
+        "subgrids": ("metal_hsg.metal",),
+        "updates": (
+            "convergence64.metal", "metal64.metal", "metal_impedance.metal",
+            "metal_impedance64.metal", "metal_modal.metal", "metal_modal64.metal",
+        ),
+        "dgtd": (
+            "maxwell.h", "maxwell_tile.h", "kernels.cu", "hp_maxwell.cu",
+            "observations.cu", "cuda2d.cu", "time_ntff.cu", "soft64.h",
+            "boundary.metal", "integrators.metal", "maxwell.metal", "observations.metal",
+            "sources.metal", "spectrum.metal", "subgrid.metal", "time_ntff.metal",
+            "metal_coupled64.metal", "metal_mixed.metal", "metal_mixed_volume.metal",
+            "metal_port_modes.metal",
+        ),
+    }
+    for directory, files in resources.items():
+        for name in files:
+            path = package / directory / name
+            assert path.is_file(), path
     payload = distribution("gprMax")
     assert payload.read_text("top_level.txt").split() == ["gprMax"]
     assert not any(str(path).startswith("toolboxes/") for path in payload.files)

@@ -24,7 +24,7 @@ TE10 transmission across cutoff
 
 The :download:`partial-cutoff rectangular-waveguide model
 <../../testing/validation/rectangular_waveguide_partial_cutoff/rectangular_waveguide_partial_cutoff.in>`
-compares the generalized TE10 transmission coefficient with
+compares the generalised TE10 transmission coefficient with
 
 .. math::
 
@@ -39,13 +39,13 @@ magnitude is 0 dB and the unwrapped phase is :math:`-\beta L`.
     :width: 850 px
 
     gprMax and analytical TE10 transmission magnitude and phase across cutoff.
-    The shaded below-cutoff coefficients are generalized modal amplitudes, not
+    The shaded below-cutoff coefficients are generalised modal amplitudes, not
     physical power waves.
 
 Automatic tracking added 17 midpoint anchors to the initial 38 on each
 port. The 100 output frequencies have maximum theory errors of 0.375 dB in
 magnitude and 2.202 degrees in phase. Seven samples lie below cutoff and
-remain finite generalized coefficients while their separate power-wave-valid
+remain finite generalised coefficients while their separate power-wave-valid
 flags are false. The comparison uses the integrated eigenmode-port result
 directly; it does not use auxiliary receiver-derived oracle traces.
 

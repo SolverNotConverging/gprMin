@@ -54,7 +54,7 @@ the specified angles directly.
      - Use ``"x"``, ``"y"`` or ``"z"`` for propagation along +x, +y or +z. The source reads the background from the mesh.
      - ``DiscretePlaneWaveAxial``
 
-The polarization angle ``psi`` is in degrees. For propagation along +x,
+The polarisation angle ``psi`` is in degrees. For propagation along +x,
 ``psi=0`` gives an electric field along −y and ``psi=90`` gives +z.
 For a gated pulse, specify both ``start`` and ``stop`` in seconds.
 
@@ -69,7 +69,7 @@ must already contain the corresponding interior triangle faces.
 
 The uniform lossless TF/SF source supports every time integrator
 available on its region on CPU, CUDA and Metal. For axial illumination of
-layered, lossy or dispersive media see :ref:`dgtd-terrain`. Normalized
+layered, lossy or dispersive media see :ref:`dgtd-terrain`. Normalised
 radar cross section (RCS) requires a homogeneous, lossless, isotropic
 background. For the scatterer, choose the :doc:`material <DGTD_materials>`
 and :doc:`wall conditions <DGTD_boundaries>` independently.
@@ -79,7 +79,7 @@ and :doc:`wall conditions <DGTD_boundaries>` independently.
 Plane waves in two dimensions
 =============================
 
-Choose an in-plane propagation vector and a polarization compatible
+Choose an in-plane propagation vector and a polarisation compatible
 with the active fields. The TF/SF box becomes a closed contour. With
 local time stepping, the two triangles sharing each injection edge use
 the fine step. The solver tabulates the incident waveform on that clock.

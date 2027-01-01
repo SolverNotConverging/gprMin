@@ -77,7 +77,7 @@ def policy():
         interval=0.08e-9,
         consecutive=2,
         dft_tolerance=1e-3,
-        energy_tolerance=1e-6,
+        energy_db=-60,
     )
 
 

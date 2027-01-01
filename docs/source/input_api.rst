@@ -75,7 +75,7 @@ This example is used to give an introduction to the gprMax Python API.
 1. Import the gprMax module.
 2. Objects for the model are created from the gprMax module by passing object parameters as key=value arguments. The adjacent ``.in`` model shows their equivalent positional hash commands.
 3. Create a :class:`gprMax.scene.Scene` object. The scene is a container for all the objects required to define a model. Supply separate Scenes when model definitions differ, or repeat one Scene definition for a stepped acquisition as described below. Each Scene must contain the essential functions and objects required for that model.
-4. Add objects are to the scene.
+4. Add objects to the scene.
 5. Run the simulation.
 
 Unless otherwise specified, the SI system of units is used throughout gprMax:
@@ -87,7 +87,7 @@ Unless otherwise specified, the SI system of units is used throughout gprMax:
 
 It is important to note that gprMax converts spatial and temporal parameters given in **metres** and **seconds** to integer values corresponding to **FDTD cell coordinates** and **iteration number** respectively. Therefore, rounding to the nearest integer number of the user defined values is performed.
 
-The fundamental spatial and temporal discretization steps are denoted as :math:`\Delta x` , :math:`\Delta y`, :math:`\Delta z` and :math:`\Delta t` respectively.
+The fundamental spatial and temporal discretisation steps are denoted as :math:`\Delta x` , :math:`\Delta y`, :math:`\Delta z` and :math:`\Delta t` respectively.
 
 The functions have been grouped into six categories:
 
@@ -178,7 +178,9 @@ Convergence stopping
 .. autoclass:: gprMax.Convergence
 
 Add ``scene.add(gprMax.Convergence())`` to a supported standalone transient
-with recorded outputs. See :ref:`shared-convergence` for frequency selection,
+with recorded outputs. The progress bar shows relative DFT change, energy
+in dB and consecutive passes. Use ``hide_progress_bars=True, log_level=20``
+to log each check instead. See :ref:`shared-convergence` for frequency selection,
 examples, tolerances, device costs and output metadata.
 
 Repeated runs and Scene selection
@@ -1076,12 +1078,13 @@ Use ``scene.add(gprMax.EigenmodeFieldOutput(filename="bank", ports=(1, 2)))``
 to export prepared tracked modal profiles to ``bank.modes.h5`` in the run
 output directory, including during geometry-only runs. Omit ``ports`` to
 export all prepared physical ports; ``filename`` defaults to ``port_modes``.
-Export requires a serial 3D main grid. The equivalent hash command and output
-restrictions are described under :ref:`hash-eigenmode-field-output`.
+On Yee grids, export requires a serial 3D main grid. For the hash command
+see :ref:`hash-eigenmode-field-output`. DGTD also exports prepared modes
+in 2D and 3D. See :doc:`DGTD_eigenmode`.
 
-A band selects output frequencies; a port defines a reference plane and
-monitored modes; an excitation drives a channel; a virtual guide provides
-a separate matched continuation. The full workflows and equivalent hash
+A band selects output frequencies. A port defines a reference plane and
+the modes to monitor. An excitation drives a channel. A matched guide
+extends the feed beyond the reference plane. The full workflows and equivalent hash
 commands are in :doc:`eigenmode_port`. See :doc:`input_hash_cmds` for
 the complete command syntax, :doc:`output` for stored arrays, and
 :doc:`eigenmode_port_theory` for numerical methods.
@@ -1157,7 +1160,7 @@ applies only to 3D DGTD line terminals. With one
 point the length along ``polarisation`` is 1/10 of the free-space
 wavelength at the design frequency. Supplying ``p2`` sets the length
 directly. Mesh refinement preserves these dimensions. DGTD reports
-the regularization radius because it affects the input impedance.
+the regularisation radius because it affects the input impedance.
 A physical feed gap is usually preferable. Use ``gap`` to select a named
 volume or :ref:`fitted sheet <dgtd-args-sheet>` in 3D DGTD, or an area in
 2D DGTD. Supply ``polarisation`` to choose the field direction. In both
@@ -2125,7 +2128,8 @@ HSG outer coupling surface: overlapping regions require the NTFF surface to
 strictly enclose that outer surface. Sources and scatterers inside the subgrid
 then contribute through the normal HSG field exchange. A disjoint subgrid is
 permitted. HSG subgrids cannot own NTFF surfaces. A :doc:`DGTD subgrid
-<DGTD_subgrid>` can own a frequency-domain NTFF monitor.
+<DGTD_subgrid>` can own time- and frequency-domain NTFF and KSIR
+monitors. See :doc:`DGTD_NTFF`.
 
 The same interface is available with MPI domain decomposition. Surface patches
 are distributed between ranks and use the existing field halos, while the
@@ -2471,7 +2475,7 @@ time-domain equivalent-current far fields on the CPU, CUDA, OpenCL, and Metal
 solvers. The calculation includes the time-staggering modification of
 Giannopoulos *et al.* [GIAFF1997]_, described in
 :ref:`ntff-equivalent-current-time`. Their ``times`` are reduced times for
-range-normalized far fields, and only samples supported by every surface
+range-normalised far fields, and only samples supported by every surface
 patch are returned.
 
 ``NTFFLayeredTimeTransform`` and its request classes replace homogeneous
@@ -2715,7 +2719,7 @@ This recipe is specific to that configuration, not arbitrary custom profiles.
 The full analytical condition and the tested 20,000-step cases are in
 :ref:`impedance-pml-profile-theory`.
 
-The check covers boundary, internal, and virtual-guide PMLs, including
+The check covers boundary, internal, and matched guide PMLs, including
 terminal samples and the global profile before partitioning. Explicit
 ``sigmamax=0`` remains zero; only ``None`` requests automatic conductivity.
 Passing the check excludes the demonstrated failure mechanism, not every

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from scipy.constants import epsilon_0, mu_0
+from scipy.constants import c, epsilon_0, mu_0
 
 import gprMax as g
 from gprMax.dgtd.port_projection import trace_projection
@@ -157,13 +157,36 @@ def test_perturbed_mesh_preserves_split_roots_and_launch_phase():
     again = fem.track(fem.solve(15e9, 4), frame, mode_polarizations="y", requested_modes=(1,))
     assert np.all(again.overlap[:2] > 0.999)
     assert np.all(_power_and_duals(again.electric[:2], again.magnetic[:2], fem.mass)[-1])
-    # A known pair may continue beyond the initial trial window. Without
-    # the previous span, the same narrow window leaves two separate roots.
+    # An existing span must meet the same spectral criterion as a new one.
     gap = again.gap[0] / 2
     fresh = fem.track(fem.solve(15e9, 4), gap=gap)
     assert (0, 1) not in fresh.groups
     continued = fem.track(fem.solve(15e9, 4), frame, gap=gap)
-    assert (0, 1) in continued.groups
+    assert (0, 1) not in continued.groups
+
+
+def test_te21_pair_survives_square_root_splitting_near_cutoff():
+    # An asymmetric interior mesh splits the two polarizations of a round
+    # guide. Locate their actual discrete cutoffs from the vacuum dispersion.
+    fem = _port(*_rings(8, jitter=5e-5), symmetry="C16v")
+    gap = 1e-5
+    first = fem.track(fem.solve(14e9, 6), gap=gap)
+    assert (3, 4) in first.groups
+    cutoffs = np.sqrt(first.frequency**2 - (first.beta[3:5] * c / (2 * np.pi)) ** 2).real
+    frequency = 1.00005 * max(cutoffs)
+    raw = fem.solve(frequency, 6)
+    beta = raw.beta[3:5].copy()
+    a, b = beta * c / (2 * np.pi * frequency)
+    assert 10 * gap < abs(a - b) < 1e-3
+    assert abs(a**2 - b**2) < gap
+    # Discovery at cutoff works even without an earlier anchor.
+    fresh = fem.track(fem.solve(frequency, 6), gap=gap)
+    assert (3, 4) in fresh.groups
+    np.testing.assert_allclose(fresh.gap[3:5], abs(a**2 - b**2), rtol=1e-6)
+    continued = fem.track(raw, first, gap=gap)
+    assert (3, 4) in continued.groups
+    assert min(continued.overlap[3:5]) > 0.8
+    np.testing.assert_allclose(np.sort_complex(continued.beta[3:5]), np.sort_complex(beta))
 
 
 def test_rotation_only_group_cannot_authorize_polarization_of_split_roots():

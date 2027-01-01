@@ -74,6 +74,7 @@ class Solid:
     kind: str = "brick"
     axis: int | None = None
     radius: float = 0
+    inner_radius: float = 0
 
     @property
     def centre(self):
@@ -136,16 +137,23 @@ def _arguments(text):
     return tuple(next(csv.reader([text.strip()], skipinitialspace=True, strict=True)))
 
 
-def source_channels(project):
+def source_channels(project, selections=None):
     """Expand CST frequency-domain port selections, preserving their order."""
     channels = []
-    for port, modes in project.excitations or [("all", "all")]:
+    if selections is None:
+        selections = project.excitations or [("all", "all")]
+    for port, modes in selections:
         if port.lower() in ("plane wave", "planewave"):
             if project.plane_wave is None:
                 raise ValueError("CST plane-wave excitation has no PlaneWave definition")
             continue
         available = project.ports or project.discrete
-        ports = sorted(available) if port.lower() == "all" else [int(port)]
+        if port.lower() == "all":
+            ports = sorted(available)
+        elif port.isdigit():
+            ports = [int(port)]
+        else:
+            raise ValueError(f"Unknown CST excitation {port!r}")
         for number in ports:
             if number not in available:
                 raise ValueError(f"Unknown CST source port {number}")
@@ -157,6 +165,40 @@ def source_channels(project):
                 if (number, mode) not in channels:
                     channels.append((number, mode))
     return channels
+
+
+def excitation_plan(project):
+    """Return one sweep or individually labelled coherent drive cases."""
+    if project.plane_wave is not None:
+        return [dict(kind="plane_wave")]
+    # CombineResults also stores *available* excitations. Only the selected
+    # labels should take part in the current frequency-domain experiment.
+    definitions = {label.casefold(): (label, rows) for label, rows in project.combinations}
+    selected = []
+    isolated = []
+    for port, mode in project.excitations or [("all", "all")]:
+        label = mode if port.lower() == "simultaneous" else port
+        if port.lower() != "all" and not port.isdigit() and label.casefold() in definitions:
+            if label.casefold() not in selected:
+                selected.append(label.casefold())
+        elif port.lower() == "simultaneous":
+            raise ValueError(f"Unknown CST simultaneous excitation {label!r}")
+        else:
+            isolated.append((port, mode))
+    cases = []
+    if isolated:
+        channels = source_channels(project, isolated)
+        if not channels:
+            raise ValueError("No CST source channels selected")
+        cases.append(dict(kind="independent", channels=channels))
+    for key in selected:
+        label, rows = definitions[key]
+        for port, mode, _, _ in rows:
+            source_channels(project, [(str(port), str(mode))])
+        cases.append(dict(kind="combination", label=label, drives=rows))
+    if not cases:
+        raise ValueError("No CST source channels selected")
+    return cases
 
 
 def _args(text):
@@ -215,6 +257,13 @@ def _commands(lines):
                 continue
             if name == "farfieldarray" and key == "antenna":
                 properties.setdefault("elements", []).append(_args(args))
+                continue
+            if name == "solver" and key in (
+                "resetexcitationmodes",
+                "activateexcitation",
+                "addtoexcitationlist",
+            ):
+                yield f"solver.{key}", _args(args)
                 continue
             if name == "fdsolver":
                 if key in (
@@ -340,6 +389,8 @@ def _apply(project, history, length, frequency):
     picked = None
     point_picked = False
     edges = []
+    stimulation = None
+    active = {}
     material_blocks = {}
     for entry in history:
         if entry["type"] != "vba":
@@ -364,9 +415,12 @@ def _apply(project, history, length, frequency):
             elif name == "combineresults":
                 if (
                     _scalar(props, "setmonitortype", "frequency").lower() != "frequency"
-                    or "run" not in props
+                    or not ("run" in props or "addtoexcitationlist" in props)
+                    or _scalar(props, "setoffsettype", "phase").lower() != "phase"
                 ):
-                    raise ValueError("Expected a frequency-domain CombineResults run")
+                    raise ValueError(
+                        "Expected a frequency-domain CombineResults definition with phase offsets"
+                    )
                 channels = []
                 for kind, port, mode, amp, phase in props.get("channels", []):
                     if kind.lower() != "port":
@@ -410,13 +464,26 @@ def _apply(project, history, length, frequency):
                             kind.lower(),
                         )
                     )
+            elif name == "solver.resetexcitationmodes":
+                active.clear()
+            elif name in ("solver.activateexcitation", "solver.addtoexcitationlist"):
+                if len(props) != (4 if name == "solver.activateexcitation" else 3):
+                    raise ValueError("Expected CST excitation type, label and mode")
+                kind, label, mode = props[:3]
+                key = (kind.lower(), label, mode)
+                if len(props) == 4 and props[3].lower() in ("false", "0"):
+                    active.pop(key, None)
+                else:
+                    if kind.lower() == "simultaneous":
+                        active[key] = (kind, label)
+                    elif kind.lower() == "portmode":
+                        active[key] = (label, mode)
+                    else:
+                        active[key] = (kind, mode)
             elif name == "fdsolver.stimulation":
-                if props[0].lower() != "list":
-                    project.excitations.clear()
-                    if props[0].lower() != "all":
-                        project.excitations.append(
-                            (props[0], props[1] if len(props) > 1 else "all")
-                        )
+                if not 1 <= len(props) <= 2 or not props[0]:
+                    raise ValueError("Expected a CST stimulation port and mode")
+                stimulation = (props[0], props[1] if len(props) == 2 and props[1] else "all")
             elif name == "fdsolver.addtoexcitationlist":
                 if len(props) != 2:
                     raise ValueError("CST excitation requires a port and mode list")
@@ -424,6 +491,7 @@ def _apply(project, history, length, frequency):
             elif name in ("fdsolver.reset", "fdsolver.resetexcitationlist"):
                 project.excitations.clear()
                 if name == "fdsolver.reset":
+                    stimulation = None
                     project.sample_intervals.clear()
             elif name == "fdsolver" or name.startswith("fdsolver."):
                 continue
@@ -461,7 +529,14 @@ def _apply(project, history, length, frequency):
                         raise ValueError("Expected a named CST material")
                     folder = props.get("folder")
                     material_blocks[f"{folder}/{label}" if folder else label] = props
-            elif name in ("pick.nextpick", "pick.pickendpoint"):
+            elif name in (
+                "pick.nextpick",
+                "pick.nextpicktodatabase",
+                "pick.pickendpoint",
+                "pick.pickendpointfromid",
+            ):
+                # Saved endpoint selections can be cleared without creating a
+                # model object. They cannot supply the two edges of a face port.
                 point_picked = True
             elif name == "pick.addedge":
                 if picked or point_picked or len(edges) >= 2 or len(props) != 6:
@@ -482,16 +557,19 @@ def _apply(project, history, length, frequency):
                     raise ValueError(f"Expected new solid {key}")
                 if any(
                     number(_scalar(props, k, "0"))
-                    for k in ("segments", "topradius", "bottomradius", "innerradius")
+                    for k in ("segments", "topradius", "bottomradius")
                 ):
                     raise ValueError(
-                        "Expected a solid, smooth sphere or cylinder without truncation"
+                        "Expected a smooth sphere or cylinder without truncation"
                     )
                 radius = length * number(
                     _scalar(props, "centerradius" if name == "sphere" else "outerradius")
                 )
                 if radius <= 0:
                     raise ValueError("CST radius must be positive")
+                inner = length * number(_scalar(props, "innerradius", "0"))
+                if inner and (name != "cylinder" or not 0 < inner < radius):
+                    raise ValueError("A CST bore requires a cylinder with a smaller positive inner radius")
                 axis = None
                 if name == "sphere":
                     values = _arguments(props.get("center", "0,0,0"))
@@ -518,6 +596,7 @@ def _apply(project, history, length, frequency):
                     name,
                     axis,
                     radius,
+                    inner,
                 )
             elif name in ("brick", "extrude"):
                 key = _scalar(props, "component") + ":" + _scalar(props, "name")
@@ -640,6 +719,19 @@ def _apply(project, history, length, frequency):
                 raise ValueError(f"Unsupported CST command {name}")
     if edges:
         raise ValueError("Unused Pick.AddEdge selections at end of CST history")
+    # Stimulation and the editable list are separate CST settings. A reset of
+    # the list often follows an explicit single-channel stimulation.
+    if stimulation is not None:
+        if stimulation[0].lower() != "list":
+            project.excitations = [stimulation]
+        elif not project.excitations:
+            raise ValueError("CST selected an empty excitation list")
+    elif not project.excitations:
+        solver = project.settings.get("solver", {})
+        if _scalar(solver, "stimulationport").lower() == "selected":
+            project.excitations = list(active.values())
+            if not project.excitations:
+                raise ValueError("CST selected an empty excitation list")
     return material_blocks
 
 

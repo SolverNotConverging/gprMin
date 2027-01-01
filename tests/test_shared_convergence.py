@@ -11,6 +11,18 @@ from gprMax.scene_settings import SceneSettingsWarning
 from tests.updates.test_hard_source_timing_solve import BACKENDS, backend_options
 
 
+@pytest.mark.parametrize("invalid", [0, 1, -np.inf, np.inf, np.nan, -1e5])
+def test_energy_threshold_requires_a_finite_negative_db_level(invalid):
+    with pytest.raises(ValueError, match="energy_db"):
+        g.Convergence(energy_db=invalid)
+
+
+def test_custom_convergence_thresholds():
+    policy = g.Convergence(dft_tolerance=5e-3, energy_db=-40)
+    assert policy.dft_tolerance == 5e-3
+    assert policy.energy_tolerance == pytest.approx(1e-4)
+
+
 def _scene(mode, policy=None, *, domain=g.Domain, delayed=False):
     z = 0.020 if mode == "3D" else np.inf
     extent = (0.020, 0.020, z)
@@ -84,6 +96,9 @@ def test_domain_switch_infers_same_frequencies(tmp_path, domain):
     assert not policy.frequencies
     with _solve(scene, tmp_path / "shared", strict=True) as result:
         group = result["dgtd/convergence" if domain is g.DGTDDomain else "convergence"]
+        assert group.attrs["dft_tolerance"] == 1e-2
+        assert group.attrs["energy_db"] == -30
+        assert group.attrs["energy_tolerance"] == 1e-3
         np.testing.assert_array_equal(group["frequencies_Hz"][:], [4e9])
         assert group.attrs["completed_samples"] == result.attrs["Iterations"]
         assert group.attrs["reason"] == "converged"

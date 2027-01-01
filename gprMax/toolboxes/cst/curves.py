@@ -10,8 +10,9 @@ from pathlib import Path
 
 
 def read_scattering(files, *, active=False):
-    """Group one or more isolated-drive CSVs by destination and source channel."""
+    """Keep valid amplitudes and identify traces without power-wave normalization."""
     series = defaultdict(list)
+    modal = set()
     omitted = 0
     for filename in files:
         with Path(filename).open(newline="", encoding="utf-8-sig") as fp:
@@ -30,9 +31,12 @@ def read_scattering(files, *, active=False):
                     )
                 if min(key) < 1:
                     raise ValueError("Port and mode numbers must start at one")
-                if row["coefficient_valid"] != "1" or row["power_wave_valid"] != "1":
+                if row["coefficient_valid"] != "1":
                     omitted += 1
                     continue
+                if row["power_wave_valid"] != "1":
+                    # Keep the entire trace in one basis across the sweep.
+                    modal.add(key)
                 values = (
                     float(row["frequency_hz"]) / 1e9,
                     float(row["active_S_real" if active else "S_real"]),
@@ -42,12 +46,12 @@ def read_scattering(files, *, active=False):
                     raise ValueError("Invalid frequency or complex coefficient marked valid")
                 series[key].append(values)
     if not series:
-        raise ValueError("No valid power-wave S-parameters to export")
+        raise ValueError("No valid scattering coefficients to export")
     for key, rows in series.items():
         rows.sort()
         if any(a[0] >= b[0] for a, b in zip(rows, rows[1:])):
             raise ValueError(f"Duplicate frequency for channel {key}")
-    return series, omitted
+    return series, omitted, modal
 
 
 def _text(value):
@@ -55,15 +59,17 @@ def _text(value):
     return struct.pack("<IQ", 5, len(data)) + data
 
 
-def _metadata(title, *, area=False, impedance=False):
+def _metadata(title, *, area=False, impedance=False, power=False):
     # A generic complex curve. Do not imply 50 ohm renormalization.
     fields = {
-        "Data/CoDom/LogFactor": struct.pack("<Id", 2, 10.0 if area else 20.0),
+        "Data/CoDom/LogFactor": struct.pack("<Id", 2, 10.0 if area or power else 20.0),
         "Data/CoDom/Unit": _text("&U:Ohm^1" if impedance else ("&U:m^2" if area else "&U:1^1")),
         "Data/Dom/Label": _text("Frequency"),
         "Data/Dom/Unit": _text("&UG:Hz^1"),
         "Data/Title": _text(title),
     }
+    if power:
+        fields["Data/CoDom/Unit"] = _text("&U:W^1")
     return struct.pack("<Q", len(fields)) + b"".join(_text(k) + v for k, v in fields.items())
 
 
@@ -100,7 +106,9 @@ def _initialize(db):
     )
 
 
-def write_curves(result, series, *, single_mode=False, active=False, area=False, impedance=False):
+def write_curves(
+    result, series, *, single_mode=False, active=False, area=False, impedance=False, modal=()
+):
     """Publish network columns, active reflections or scattering cross sections."""
     entries = []
     with closing(sqlite3.connect(result / "Storage.sdb")) as db, db:
@@ -110,6 +118,15 @@ def write_curves(result, series, *, single_mode=False, active=False, area=False,
                 name, folder, label = f"zin_{i}.sig", "Input Impedance", f"Zin{key}"
             elif area:
                 name, folder, label = f"rcs_{i}.sig", "Radar Cross Section", key
+            elif key in modal:
+                name = f"modal_{i}.sig"
+                folder = "DGTD Modal Coefficients"
+                if active:
+                    port, mode = key
+                    label = f"Active b{port}({mode}) over a{port}({mode})"
+                else:
+                    out_port, out_mode, in_port, in_mode = key
+                    label = f"b{out_port}({out_mode}) over a{in_port}({in_mode})"
             elif active:
                 port, mode = key
                 name = f"activeS{port}({mode}).sig"
@@ -121,26 +138,45 @@ def write_curves(result, series, *, single_mode=False, active=False, area=False,
                 label = f"S{out_port}({out_mode}),{in_port}({in_mode})"
                 if single_mode:
                     label = f"S{out_port},{in_port}"
-            db.execute("INSERT INTO SigHeader VALUES (?,?,0,2,1,4,1,1)", (i, name))
-            db.execute(
-                "INSERT INTO SigMetaBlobData VALUES (?,?)",
-                (i, _metadata(label, area=area, impedance=impedance)),
-            )
-            db.execute("INSERT INTO SigData1 VALUES (?,?)", (i, _signal(rows)))
-            entries.extend(
-                [
-                    "type=s:XYSIGNAL",
-                    "subtype=s:complex",
-                    "problemclass=s::8:1000",
-                    "visibility=s:visible",
-                    "creation=s:external",
-                    "lifetime=s:rebuild",
-                    "result=s:1",
-                    rf"treepath=s:1D Results\{folder}\{label}",
-                    f"files=s:{name}",
-                    "",
-                ]
-            )
+            metadata = _metadata(label, area=area, impedance=impedance)
+            entries.extend(_insert(db, i, name, folder, label, rows, metadata))
+    return entries
+
+
+def _insert(db, i, name, folder, label, rows, metadata):
+    db.execute("INSERT INTO SigHeader VALUES (?,?,0,2,1,4,1,1)", (i, name))
+    db.execute("INSERT INTO SigMetaBlobData VALUES (?,?)", (i, metadata))
+    db.execute("INSERT INTO SigData1 VALUES (?,?)", (i, _signal(rows)))
+    return [
+        "type=s:XYSIGNAL",
+        "subtype=s:complex",
+        "problemclass=s::8:1000",
+        "visibility=s:visible",
+        "creation=s:external",
+        "lifetime=s:rebuild",
+        "result=s:1",
+        rf"treepath=s:1D Results\{folder}\{label}",
+        f"files=s:{name}",
+        "",
+    ]
+
+
+def write_powers(result, excitation, frequencies, powers):
+    """FarfieldPlot looks up these signal names for the selected .ffm excitation."""
+    path = result / "Storage.sdb"
+    create = not path.exists()
+    entries = []
+    with closing(sqlite3.connect(path)) as db, db:
+        if create:
+            _initialize(db)
+        i = db.execute("SELECT COALESCE(MAX(sig_id), 0) FROM SigHeader").fetchone()[0]
+        for kind, values in powers.items():
+            i += 1
+            name = f"{kind}Power_{excitation}.sig"
+            folder = rf"Power\Excitation [{excitation}]"
+            label = f"Power {kind}"
+            rows = [(hz / 1e9, value, 0.0) for hz, value in zip(frequencies, values)]
+            entries.extend(_insert(db, i, name, folder, label, rows, _metadata(label, power=True)))
     return entries
 
 

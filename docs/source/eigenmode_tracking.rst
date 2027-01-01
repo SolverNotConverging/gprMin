@@ -7,7 +7,7 @@ Eigenmode tracking guide
 
 A mode number identifies a field pattern at a reference frequency.
 Automatic tracking follows that pattern as frequency changes. Two modes
-can exchange rank, and two independent polarizations can have the same
+can exchange rank, and two independent polarisations can have the same
 propagation constant. You can check how the tracker resolved either
 case using the saved fields and diagnostics.
 
@@ -19,9 +19,11 @@ See :doc:`eigenmode_port` for port placement and excitation and
 
 For :ref:`native DGTD ports <dgtd-eigenmode-port>`, the finite-element
 solver starts at the lowest frequency and solves at every measurement
-frequency. It can add intermediate solves to follow a mode. The midpoint
-interpolation test, legacy tracking and the HDF5 ``mode_tracking`` group
-described here apply only to Yee ports.
+frequency. Both solvers can add intermediate solves and write a
+``mode_tracking`` group. DGTD tests the Maxwell residual at band
+midpoints. See :doc:`DGTD_eigenmode` for its refinement criteria and
+datasets. The dataset layout below and ``tracking="legacy"`` apply
+only to Yee ports.
 
 .. contents:: On this page
    :local:
@@ -219,8 +221,8 @@ question you need to answer.
      - ``None``
      - ``True`` writes dispersion and modal-field plots in all runs; ``False`` suppresses them; ``None`` writes them in geometry-only runs.
 
-Keep the same polarization convention at both ports when comparing
-channel coefficients. The :ref:`polarization examples
+Keep the same polarisation convention at both ports when comparing
+channel coefficients. The :ref:`polarisation examples
 <tracking-polarization-examples>` show Python and hash input.
 
 .. _eigenmode-tracking-controls:
@@ -251,7 +253,7 @@ Thresholds must be finite and in ``(0, 1]``; ``extra_candidates`` and
      - Common maximum relative residual for input eigenpairs, mixed reduced vectors, and available reconstructed-field checks. Eigenvalue-gap, propagation, and power checks also apply.
    * - ``beta_drift_tolerance``
      - ``1e-3``
-     - Maximum normalized propagation-constant drift in mesh/window verification.
+     - Maximum normalised propagation-constant drift in mesh/window verification.
    * - ``verification_overlap``
      - ``0.999``
      - Minimum squared field overlap, or smallest squared principal subspace overlap, in verification comparisons.
@@ -303,12 +305,10 @@ The second port keeps its default refinement policy.
 Set ``midpoint_tolerance`` to override the threshold for both warnings and
 refinement.
 
-Compared with released 4.0.1, the general residual default increases from
-``1e-8`` to ``1e-7``. Mixed-mode acceptance now uses this setting instead of
-the previous fixed ``1e-9`` limit, including legacy degenerate groups. Set
-``residual_tolerance=1e-9`` to retain that mixed-mode limit. This also tightens
-the other residual checks. See :ref:`tracking-reconstructed-maxwell`
-for the additional tests on mixed and interpolated fields.
+The default ``residual_tolerance=1e-7`` applies to mixed modes,
+including legacy degenerate groups. Setting it to ``1e-9`` tightens all
+residual checks. See :ref:`tracking-reconstructed-maxwell` for the tests
+on mixed and interpolated fields.
 
 In hash input, use the field names directly. The following line sets the
 same refinement option on the first port.
@@ -323,7 +323,7 @@ Recognize crossings, degeneracy and aperture truncation
 A crossing changes the order of the modes
 -----------------------------------------
 
-An anisotropic dielectric can affect x- and y-polarized fields differently.
+An anisotropic dielectric can affect x- and y-polarised fields differently.
 Their propagation constants can therefore cross as frequency changes, as in
 :ref:`eigenmode-example-8`. The fields remain distinguishable, but their order
 in the solver's list changes. For example:
@@ -336,13 +336,13 @@ in the solver's list changes. For example:
      - First solution in the sorted list
      - Second solution in the sorted list
    * - Below a crossing
-     - Mostly x-polarized
-     - Mostly y-polarized
+     - Mostly x-polarised
+     - Mostly y-polarised
    * - Above the crossing
-     - Mostly y-polarized
-     - Mostly x-polarized
+     - Mostly y-polarised
+     - Mostly x-polarised
 
-If the source simply took the first solution at every anchor, its polarization
+If the source simply took the first solution at every anchor, its polarisation
 would switch at the crossing. Interpolating those fields would blend two
 different channels. A receiver using the same mistaken numbering could then
 report an apparent change in transmission or coupling between modes.
@@ -378,17 +378,17 @@ A repeated eigenvalue allows the polarization to rotate
 -------------------------------------------------------
 
 The two TE11 modes of a circular guide have the same propagation
-constant. An eigensolver can return x and y polarizations at one
-frequency and diagonal polarizations at the next. Interpolating the
+constant. An eigensolver can return x and y polarisations at one
+frequency and diagonal polarisations at the next. Interpolating the
 first returned field at each frequency would rotate the source across
-the pulse band. Apparent conversion into the second polarization could
+the pulse band. Apparent conversion into the second polarisation could
 then be a consequence of the changing basis.
 
 In the :ref:`circular-guide simulation <eigenmode-example-7>` the tracker
 aligns the pair across the band. Even when you monitor only ``modes=(1,)``
 it can solve for the partner internally without reporting an extra
 channel. See :ref:`eigenmode-degeneracy-explained` to choose a common
-polarization convention for both ports.
+polarisation convention for both ports.
 
 .. _tracking-open-guide:
 
@@ -431,8 +431,8 @@ independent channels that the guide can carry.
 
 The circular TE11 pair is a familiar example. An ideal circular guide has
 no preferred transverse direction. One TE11 pattern can be oriented with
-its overall electric polarization along y and another along x. Rotated
-combinations, such as two diagonal polarizations, describe the same pair
+its overall electric polarisation along y and another along x. Rotated
+combinations, such as two diagonal polarisations, describe the same pair
 equally well. The chosen pair of patterns is called a **basis**. Changing
 the basis changes how we label and combine the channels, not the guide.
 
@@ -459,7 +459,7 @@ independent excitation for each input channel.
 Near equality alone is not enough to justify mixing. For example, an
 elliptical guide can split the circular pair into modes with different
 propagation constants. Those modes accumulate different phases, and a
-combination can change polarization as it travels. That is physical beating,
+combination can change polarisation as it travels. That is physical beating,
 which should be represented using independent modes. gprMax accepts exact
 or numerically unresolved degeneracy for mixing. It rejects resolved splitting
 in a declared group and keeps split automatic branches separate; the
@@ -505,18 +505,18 @@ channel follows that direction; the second follows the positive port-normal
 axis crossed with it. For a z-normal port, ``"y"`` gives y/-x. This convention
 is independent of propagation sign. Use the same setting at both ports.
 
-With automatic tracking, a requested polarization requires a certified
+With automatic tracking, a requested polarisation requires a certified
 C4v E pair in a 3D model. The transverse electric fields of its two
 members, integrated across the port, must define two independent
 directions. In some higher-order modes those fields cancel on integration.
 Leave ``mode_polarizations=None`` to use the automatically chosen basis in
 that case. With legacy tracking, declare a two-mode group before requesting
-its polarization. A direction request without an eligible pair raises an
+its polarisation. A direction request without an eligible pair raises an
 error. See :ref:`tracking-moment-orientation-theory` for the moment test.
 
 First and second refer to the lower and higher tracked indices inside the
 resolved pair, including any internally retained partner. The direction must
-be finite, nonzero, real, and transverse. It is normalized; a normalized normal
+be finite, nonzero, real, and transverse. It is normalised; a normalised normal
 component above ``1e-12`` is rejected. The inferred partner is orthogonal.
 
 .. deprecated:: 4.0.2
@@ -571,8 +571,8 @@ For circular TE11 propagating along z, assign the channels once:
    ))
    scene.add(g.EigenmodeExcitation(port=1, mode=1, waveform="auto"))
 
-Here mode 1 is vertically polarized (global y); changing only ``mode=1`` to
-``mode=2`` launches horizontal polarization (global -x). Reversing propagation
+Here mode 1 is vertically polarised (global y); changing only ``mode=1`` to
+``mode=2`` launches horizontal polarisation (global -x). Reversing propagation
 does not change these electric-field labels. ``anchors="auto"`` selects the
 frequency anchors. The default ``tracking="auto"`` follows field patterns
 and discovers pairs without ``degenerate``.
@@ -591,7 +591,7 @@ the option corresponds to Python ``None``. Older files can still use a semicolon
 or group labels to directions requires legacy tracking. Both forms are
 deprecated as described above.
 
-Polarization describes the direction of the transverse electric field
+Polarisation describes the direction of the transverse electric field
 integrated across the aperture; local arrows need not all be parallel. gprMax
 aligns that direction at every retained frequency anchor. Geometry-only plots,
 single-anchor and broadband sources, monitors, studies, and matched guides
@@ -604,7 +604,7 @@ at the end of this guide.
 For a legacy group without prescribed directions, inspect the fields at the
 reference anchor to see what each channel launches. If an asymmetry splits
 the propagation constants, excite the two modes independently. Combining
-them can give a polarization that changes along the guide.
+them can give a polarisation that changes along the guide.
 
 .. _tracking-symmetry-options:
 
@@ -612,7 +612,7 @@ Automatic symmetry detection
 ----------------------------
 
 You can use ``tracking="auto"`` without knowing the symmetry group.
-To prescribe a polarization, use equal transverse cell spacings and check
+To prescribe a polarisation, use equal transverse cell spacings and check
 that a quarter turn and the mirror reflections preserve the sampled guide,
 including its materials and walls. A circular outline alone cannot ensure
 this. For example, moving one side of the port through active air can break
@@ -635,8 +635,8 @@ of the window count and which symmetries the grid can represent. See
    its active extent; an open structure must retain active air and its
    truncation boundary in the symmetry test.
 
-* **C4v** includes quarter turns and reflections, as for a centered square
-  on a square mesh with equal transverse spacing. A centered staircased
+* **C4v** includes quarter turns and reflections, as for a centred square
+  on a square mesh with equal transverse spacing. A centred staircased
   circle can also have C4v symmetry.
 * **C2v** includes a half turn and two perpendicular reflections. Detection
   distinguishes axis mirrors (``c2v``) and diagonal mirrors (``c2v_diagonal``).
@@ -723,7 +723,7 @@ The diagnostic names below are relative to either port group.
 
 * **Did a mode change identity?** Inspect ``mode_tracking`` for the affected
   interval and compare the two neighbouring field plots.
-* **Which polarization did the source use?** Read ``mode_separation`` for
+* **Which polarisation did the source use?** Read ``mode_separation`` for
   the field families, ``symmetry_subspaces`` for certified symmetry labels,
   and ``degenerate_groups`` for the transform that produces the final channel fields.
 * **Can I use this mode for power?** Start with the anchor masks, then use
@@ -875,10 +875,10 @@ eight-cell domain PML. Each matched port has its own absorber.
            matched=True, plot_fields=True,
        ))
 
-The default tracker selects orthogonal x and y polarizations.
+The default tracker selects orthogonal x and y polarisations.
 Inspect the :ref:`two field profiles <eigenmode-port-circular>` and
 check that the dispersion curves coincide. Set ``mode=1`` in
-``EigenmodeExcitation`` to launch the x polarization, then ``mode=2``
+``EigenmodeExcitation`` to launch the x polarisation, then ``mode=2``
 for its partner. With ``plot_fields=True`` the full runs also save
 field plots. Set ``verification="full"`` on both ports for a finer
 mesh comparison.
@@ -892,11 +892,11 @@ mesh comparison.
    python -m examples.features.eigenmode_ports.example_7_auto_degenerate_te11.plot_results --mode 2 --input te11_y
 
 Compare ``te11_x_results.png`` and ``te11_y_results.png``. The receiver
-and the transmitted channel should retain the launched polarization.
+and the transmitted channel should retain the launched polarisation.
 In the double-precision CPU runs, each port began with six automatic
 anchors. Midpoint refinement added eight, bringing the total to 14.
-Peak co-polarized S11 was −75.87 dB for either launch.
-The largest departure of co-polarized S21 from 0 dB was 0.0000188 dB.
+Peak co-polarised S11 was −75.87 dB for either launch.
+The largest departure of co-polarised S21 from 0 dB was 0.0000188 dB.
 All 41 bins passed the power-wave checks in both runs, with no
 unresolved tracking intervals.
 
@@ -913,7 +913,7 @@ and :download:`simulation result plotter <../../examples/features/eigenmode_port
    :width: 95%
    :alt: Circular TE11 mode 2 reflection, transmission, and receiver polarization.
 
-   Launching its orthogonal partner. User polarization mixing requires a
+   Launching its orthogonal partner. User polarisation mixing requires a
    certified C4v E pair with significant, well-conditioned rank-two electric moments.
 
 :download:`Recorded measurements and source hashes
@@ -932,7 +932,7 @@ automatic tracking. Their propagation curves cross at approximately
 mode 3 and TE10 (Ey) as mode 4 at that anchor and follows the fields
 as the raw eigenvalue ranks exchange.
 If you change the anchor bank, check the reference index and probe traces
-before assigning a physical polarization to a channel number.
+before assigning a physical polarisation to a channel number.
 
 The six initial anchors cover the 13.1–15.8 GHz band and its spectral
 guards. The Python model uses ``transition=0.3e9`` to keep the lower
@@ -953,7 +953,7 @@ both Ex and Ey because TE02 has an Ex node at the centre.
 
 Compare ``crossing_3_results.png`` and ``crossing_4_results.png``.
 The marked crossing should coincide with an exchange of rank, while
-the probe polarization stays associated with the launched channel.
+the probe polarisation stays associated with the launched channel.
 To inspect a crossing without a source, use the :ref:`crossing
 galleries <tracking-crossing-examples>`.
 
@@ -964,14 +964,14 @@ and :download:`result plotter <../../examples/features/eigenmode_ports/example_8
    :width: 95%
    :alt: Mode 3 retains Ex polarization through the crossing while reflection and cross-channel transmission remain small.
 
-   Mode 3 launches TE02 with Ex polarization. The dotted line marks the crossing
+   Mode 3 launches TE02 with Ex polarisation. The dotted line marks the crossing
    inferred from retained anchors. The receiver is at x = 10 mm, y = 6 mm.
 
 .. figure:: ../../examples/features/eigenmode_ports/example_8_C2v_square_anisotropic_crossing/square_crossing_mode4_results.png
    :width: 95%
    :alt: Mode 4 retains Ey polarization through the crossing while reflection and cross-channel transmission remain small.
 
-   Mode 4 launches TE10 with Ey polarization. Both full runs retain valid power-wave
+   Mode 4 launches TE10 with Ey polarisation. Both full runs retain valid power-wave
    masks over the measurement band and have no unresolved tracking intervals.
 
 In the double-precision CPU runs, peak co-channel S11 was −65.93 dB for
@@ -1043,7 +1043,7 @@ Choose a geometry and material
 
 Each common-guide gallery shows sixteen channels over 39–41 GHz, with
 real/imaginary effective-index curves and E/H fields at the middle anchor.
-Colour gives field magnitude normalized per mode; arrows show transverse
+Colour gives field magnitude normalised per mode; arrows show transverse
 fields at a common phase. The default spacing is 0.25 mm. Copper uses the
 conductivity surface-impedance preset with an ADE fit over 1–120 GHz.
 Dielectric apertures have distant artificial PEC rims, and cylindrical
@@ -1296,7 +1296,7 @@ Gallery 9: Dielectric cylindrical tracked modes
 Crossing-mode galleries
 -------------------------
 
-Gallery 10 follows two polarized branches crossing in frequency in an
+Gallery 10 follows two polarised branches crossing in frequency in an
 anisotropic rectangular PEC bore. Gallery 11 shows two persistent square-
 guide doublets crossing as axial permittivity changes at fixed 20 GHz.
 These focused cases use two and eight channels. Gallery 11 combines
@@ -1329,8 +1329,8 @@ eight anchors to the 19 prescribed frequencies. The field plots show
 the 14.45 GHz reference anchor. In ``frequency_crossing.modes.h5``,
 compare the first and last rows of ``ports/1/mode_tracking/candidate_indices``.
 The solver slots change from ``[0, 1]`` at 12.8 GHz to ``[1, 0]`` at
-16.1 GHz. At both ends, mode 1 is polarized along y and mode 2 along x.
-The columns of ``ports/1/neff`` follow these polarizations through the crossing.
+16.1 GHz. At both ends, mode 1 is polarised along y and mode 2 along x.
+The columns of ``ports/1/neff`` follow these polarisations through the crossing.
 
 .. figure:: ../../examples/features/eigenmode_tracking/example_10_anisotropic_frequency_crossing/gallery/frequency_crossing_dispersion.png
    :width: 100%

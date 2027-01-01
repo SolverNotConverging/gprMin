@@ -72,7 +72,7 @@ tetrahedron.
    region.add(g.DGTDMesh(max_frequency=7e9, geometry_order=2))
    region.add(g.DGTDSolver(field_order=3))
 
-Gmsh sizes and optimizes the corner mesh before placing the extra nodes
+Gmsh sizes and optimises the corner mesh before placing the extra nodes
 on the CAD. Straight elements retain the affine update. Curved elements
 use the mapped volume and surface integrals and can require a shorter
 time step. The coupling triangles on the six sides of a Yee subgrid

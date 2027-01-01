@@ -5,13 +5,33 @@ Acceleration and parallelism
 Standalone execution
 ====================
 
+Running on NVIDIA GPUs
+----------------------
+
+Install a compatible CUDA toolkit with ``nvcc`` and run
+``python -m pip install "gprMax[cuda]"``. From a source checkout, use
+``python -m pip install -e ".[cuda]"``. Select one device by its
+zero-based index when you run the scene.
+
+.. code-block:: python
+
+   g.run(scenes=[scene], outputfile="runs/antenna", gpu=[0])
+
+The CPU prepares the mesh and terminal geometry. CUDA advances the
+fields and accumulates observations on the GPU. Native DGTD uses FP64
+even when the Yee solver uses single precision. To reduce field storage
+on a standalone mesh, set :ref:`mixed precision <dgtd-mixed-precision>`
+on the domain's ``DGTDSolver``. Compare a short run with the same
+mesh and source on the CPU by omitting ``gpu=[0]``.
+
+
 .. _dgtd-domain-metal:
 
 Running on Apple Silicon
 ------------------------
 
-Install the Metal extra for Apple GPU support. In a source checkout,
-use ``python -m pip install -e ".[metal]"``. Pass ``metal=True`` to ``g.run``
+Run ``python -m pip install "gprMax[metal]"`` or, in a source checkout,
+``python -m pip install -e ".[metal]"``. Pass ``metal=True`` to ``g.run``
 and leave ``DGTDSolver(backend="auto")`` at its default or select
 ``backend="metal"``. See the :ref:`monopole <dgtd-monopole-gpu>` for the GPU options.
 
@@ -35,7 +55,7 @@ Check ``backend="Metal"`` and ``field_precision="single"`` in the
 sums and products in triangular sparse operators, affine tetrahedral
 volume terms and Runge–Kutta stages. The CPU shares those buffers for
 face fluxes, curved elements, material histories, sources and diagnostics.
-The cost of emulation and synchronization can exceed a CPU-only solve.
+The cost of emulation and synchronisation can exceed a CPU-only solve.
 For a native FP64 reference, run the same mesh on CPU or CUDA.
 See :ref:`dgtd-subgrid-metal` for a DG region inside a Yee grid.
 
@@ -176,7 +196,7 @@ For double precision, pass ``metal=True, gpu_precision="double"`` to
 ``g.run``. Both triangular and tetrahedral regions share their fields
 with OpenMP. The GPU uses software binary64 arithmetic for the Verlet
 updates, including nested local steps. OpenMP evaluates face fluxes
-and the Yee interface. Expect extra synchronization and compare run
+and the Yee interface. Expect extra synchronisation and compare run
 times on the same mesh. The ``/dgtd`` attributes report
 ``backend="Metal+OpenMP"``, ``field_precision="double"`` and
 ``operator_arithmetic="software binary64 + CPU FP64"``.
@@ -193,8 +213,7 @@ see :ref:`dgtd-domain-metal`.
 Planar models on Apple Silicon
 ==============================
 
-Install the Metal extra with
-``python -m pip install -e ".[metal]"``. For either a standalone
+Run ``python -m pip install "gprMax[metal]"``. For either a standalone
 domain or a Yee grid containing a DGTD subgrid, select the device in
 ``g.run``. Leave ``DGTDSolver(backend="auto")`` at its default or set
 ``backend="metal"`` explicitly. For the :ref:`buried pipe <dgtd-ascan>`,
@@ -234,6 +253,7 @@ On macOS, the Metal aperture solver uses the default Metal device. It stores
 each real and imaginary component as a pair of single-precision values and
 keeps the original residual checks in double precision on the CPU. Its
 precision is independent of the time-domain setting ``gpu_precision``.
+To run the following tests, use a source checkout with pytest installed.
 
 .. code-block:: bash
 
@@ -275,7 +295,7 @@ gprMax uploads the two triangular factors and their permutations once.
 CUDA reuses cuSPARSE solve plans. Metal applies the sparse triangular
 factors with one SIMD group per right-hand side. Both reuse the factors
 across Arnoldi steps, restarts and candidate expansions. The GPU stores the transverse basis, applies the
-operator, reorthogonalizes each new vector and forms the refined trial
+operator, reorthogonalises each new vector and forms the refined trial
 loads. The GPU recovers several candidates together before returning the
 block of fields. The CPU solves the small projected problems, checks
 the residuals of the recovered mixed fields, constructs physical fields
@@ -289,10 +309,10 @@ Inspect ``CrossSectionModeSolver``, ``CrossSectionModeAlgorithm``, ``CrossSectio
 ``CrossSectionTransverseUnknowns`` in the port output to confirm the
 solver, algorithm, mixed dimension and transverse vector length. A repeated eigenvalue
 can produce a different basis for the same subspace. Compare propagation
-constants, field subspaces and normalized observables.
+constants, field subspaces and normalised observables.
 
 For the reduced eigenproblem, residual check and search for modes
-localized near a wall, see :ref:`dgtd-aperture-theory`.
+localised near a wall, see :ref:`dgtd-aperture-theory`.
 
 .. _dgtd-gpu-sampling:
 

@@ -61,13 +61,6 @@ def natural_keys(text):
     return [atoi(c) for c in re.split(r"(\d+)", text)]
 
 
-def close_converged_progress(bar):
-    """Show the completed run length and close before logging the stopping criterion."""
-    bar.total = bar.n
-    bar.set_postfix_str("converged", refresh=False)
-    bar.close()
-
-
 def logo(version):
     """Prints gprMax logo, version, and licencing/copyright information.
 

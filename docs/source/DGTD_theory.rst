@@ -12,7 +12,7 @@ trace to both elements while keeping the volume mass matrix local.
 For the :ref:`buried pipe <dgtd-ascan>`, see the
 :ref:`planar equations <dgtd-planar-theory>`. For a 3D application,
 see the :ref:`monopole example <dgtd-antenna>`. A DGTD subgrid uses
-centered interior traces, local damping within port absorbers and an
+centred interior traces, local damping within port absorbers and an
 alternating trace at the Yee boundary. See :ref:`dgtd-subgrid-theory`
 for the coupled equations.
 
@@ -43,7 +43,7 @@ The discrete electric field is
 field has the same basis. The cardinal polynomials :math:`\ell_i` are
 constructed from a Bernstein basis on equispaced barycentric nodes. There
 are :math:`N_p=(p+1)(p+2)(p+3)/6` nodes per tetrahedron. P1 through P6
-therefore carry 4, 10, 20, 35, 56 and 84 vector samples per field. Face neighbors
+therefore carry 4, 10, 20, 35, 56 and 84 vector samples per field. Face neighbours
 share the geometry of their triangular face and retain separate field
 coefficients there. The field order :math:`p` sets the accuracy of the
 reference polynomial. A separate order :math:`q` describes the map
@@ -92,7 +92,7 @@ matrices for direction :math:`a` are
 The integrands have degree at most :math:`2p+3(q-1)` for the mass
 and :math:`2p-1+2(q-1)` for the derivative form. The volume rule
 integrates both. For a face, the cross product of its two map tangents
-gives the oriented area vector. The centered solver integrates this
+gives the oriented area vector. The centred solver integrates this
 vector against the trace basis products during assembly. In particular,
 
 .. math::
@@ -148,7 +148,7 @@ Fields and fluxes on triangles
 For a :ref:`two-dimensional model <dgtd-2d>` choose the cyclic
 coordinate order :math:`(u,v,w)` so that :math:`w` is invariant.
 
-The two polarizations share a scalar and vector form. In TM set
+The two polarisations share a scalar and vector form. In TM set
 :math:`S=E_w`, :math:`V=(H_u,H_v)` and :math:`s=+1`. In TE set
 :math:`S=H_w`, :math:`V=(E_u,E_v)` and :math:`s=-1`.
 The lossless, source-free volume terms are
@@ -213,11 +213,11 @@ inside a Yee subgrid see :ref:`dgtd-wall-verlet`.
 Impedance walls in a subgrid
 ----------------------------
 
-Start with a centered PEC magnetic rate :math:`r_H`. In tangential
+Start with a centred PEC magnetic rate :math:`r_H`. In tangential
 coordinates let :math:`P_H H` give the outgoing surface current and
 :math:`-L_H v` the magnetic rate due to wall voltage :math:`v`.
 On a magnetic step of length :math:`\tau=h/2` the trapezoidal wall
-realization is :math:`x'=F_s x+G_s\bar q` and
+realisation is :math:`x'=F_s x+G_s\bar q` and
 :math:`v=L_s x+Z_0\bar q`. With :math:`w=\tau/2`, solve
 
 .. math::
@@ -292,7 +292,7 @@ For component :math:`i`, the electric equation becomes
    \epsilon_0\epsilon_{\infty,i}\dot E_i =
       (\nabla\times\mathbf H)_i-\sigma_{e,i} E_i-\sum_m \dot P_{im}.
 
-Each electric pole contributes a local polarization at every field node.
+Each electric pole contributes a local polarisation at every field node.
 With angular resonance or plasma frequency :math:`\omega_m=2\pi f_m`,
 the material commands specify the following equations.
 
@@ -315,8 +315,8 @@ penalty :math:`Z=\sqrt{\min_i\mu_i/\min_i\epsilon_{\infty,i}^{\rm abs}}`,
 where :math:`\epsilon_{\infty,i}^{\rm abs}=\epsilon_0\epsilon_{\infty,i}`.
 The upwind solver dissipates jumps in tangential fields.
 The Verlet subgrid integrator uses the same positive reference impedance
-to weight its centered averages. The exact anisotropic characteristic impedance
-also depends on face orientation and polarization.
+to weight its centred averages. The exact anisotropic characteristic impedance
+also depends on face orientation and polarisation.
 
 The Verlet subgrid integrator uses the implicit midpoint method for
 the local constitutive system. See :ref:`dgtd-subgrid-theory`. RK4
@@ -325,7 +325,7 @@ stores two previous samples of every active pole on its element's time
 tier. Its field and pole updates use averages over the same interval.
 The local time-step estimate includes the fastest directional wave speed,
 the electric and magnetic loss rates and a norm bound on the local
-polarization evolution matrix.
+polarisation evolution matrix.
 
 Constitutive update for Störmer–Verlet
 --------------------------------------
@@ -351,10 +351,10 @@ dissipative contribution :math:`-r\tau\bar u^2` to the change in
 
 In a homogeneous isotropic exterior the same law applies on every face.
 The same fraction of each dual volume multiplies the high-frequency
-storage, conductivity and polarization current. The rates above therefore
+storage, conductivity and polarisation current. The rates above therefore
 apply to clipped electric edges, including those at box creases. On every
-fine tick, center electric loss on the sum of the exterior curl and DG
-return current. Center magnetic loss on each fine Faraday half step.
+fine tick, centre electric loss on the sum of the exterior curl and DG
+return current. Centre magnetic loss on each fine Faraday half step.
 The two slow exterior impulses
 and the filtered midpoint readout add no further damping. This local
 dissipation identity does not establish stability of the full coupled scheme.
@@ -370,7 +370,7 @@ face. The fitting procedure and comparisons are in
 
 For dispersive electric components in the DG mesh, use the Debye, Lorentz or Drude
 equations above. At a single node on axis :math:`i`,
-normalize each polarization by the absolute high-frequency permittivity,
+normalise each polarisation by the absolute high-frequency permittivity,
 :math:`p_m=P_{im}/\epsilon_i`. For Lorentz and Drude poles introduce
 :math:`v_m=\dot p_m/\omega_m` with angular frequency :math:`\omega_m`.
 The electric update then has the local equation
@@ -417,7 +417,7 @@ normal magnetic sample on the layer plane. Clipping at a perpendicular
 subgrid face retains equal fractions of both adjacent slabs. For a shared
 electric edge between slabs with high-frequency relative permittivities
 :math:`\epsilon_1,\epsilon_2`, the contribution of slab :math:`i` to
-the normalized polarization forcing has weight
+the normalised polarisation forcing has weight
 
 .. math::
 
@@ -432,7 +432,7 @@ At shared edges the fine solution replaces the provisional Yee electric
 field before the second host dispersion pass. The host pole histories
 at those slots never enter the fine solve. Only the physical conductivity
 enters the local loss term, including for Drude media. The filtered
-magnetic readout uses the spatial operators alone and leaves polarization
+magnetic readout uses the spatial operators alone and leaves polarisation
 unchanged. These two discretisations of the same material law can have
 different finite-step phase and amplitude errors.
 
@@ -522,7 +522,7 @@ field rate and histories. Both auxiliary variables use the local
 RK stage or AB interval mean.
 
 The stretched curl enters the ordinary directional constitutive update.
-Thus the background conductivity and polarization poles continue through
+Thus the background conductivity and polarisation poles continue through
 the layer, including at edges and corners where two or three stretches
 overlap. A port backing uses one axial stretch profile shared by all
 materials in the aperture.
@@ -554,10 +554,10 @@ conductivity estimate is
    d_K=\frac{6 |K|}{|\partial K|}.
 
 Here :math:`d_K` is the insphere diameter. A sliver can control the time step
-even when its longest edge is comparable to those of its neighbors. The
+even when its longest edge is comparable to those of its neighbours. The
 default Courant factor :math:`C` is 0.75 for RK4 and 0.25 for both
 AB3 methods. See :ref:`dgtd-curved-cfl` for curved elements. Absorber
-rates and synchronization with the output or host grid can impose a
+rates and synchronisation with the output or host grid can impose a
 smaller step. For an explicit terminal or rational load with estimated
 rate :math:`\lambda_K`, the RK step on its elements is further limited
 to :math:`(1/\Delta t_K + \lambda_K/2.5)^{-1}`. This leaves room for
@@ -587,7 +587,7 @@ and set :math:`s_5=0`. With reference volume mass :math:`M`, define
    b_K = \sum_{i=1}^4(s_i-s_{i+1})
           \lambda_{\max}\!\left(\sum_{j=1}^{i} T_j,M\right).
 
-This bounds the largest generalized eigenvalue of the weighted trace
+This bounds the largest generalised eigenvalue of the weighted trace
 mass because each difference is nonnegative. Permuting the vertices
 leaves the eigenvalues of each subset unchanged, so four reference
 eigenproblems suffice for the whole mesh. For example, the electric
@@ -647,7 +647,7 @@ the chosen steps. See `Grote and Mitkova <https://arxiv.org/abs/1109.4480>`_
 for multirate Adams–Bashforth methods.
 
 The standalone modal port keeps launch and reference tetrahedra and
-the active backing layers on the fine clock. RK startup initializes
+the active backing layers on the fine clock. RK startup initialises
 the two auxiliary variables of each PML component. Subsequent AB steps
 use their interval means with the curl on the same tier. The product of
 the local step and peak directional PML damping is limited to 0.35.
@@ -728,7 +728,7 @@ this quantity measures the field contribution to energy.
 For a monitored complex spectrum :math:`F_j(f)` at checkpoint :math:`j`,
 the solver compares the norm of :math:`F_j-F_{j-1}` with the larger of the
 two spectral norms at the same frequency. A relative floor of :math:`10^{-12}`
-of the channel's band peak regularizes spectral nulls. The solver checks
+of the channel's band peak regularises spectral nulls. The solver checks
 receiver and terminal traces and the incident and outgoing waves at
 eigenmode ports. In 3D, NTFF uses the area-weighted spatial norm of each
 tangential equivalent-current distribution. KSIR checks each field
@@ -1462,7 +1462,7 @@ For current :math:`I` directed into the load, the corrected rate is
 :math:`r-LI`. The voltage rate is :math:`F-BI` with :math:`F=P r` and
 :math:`B=P L`. This also changes the electric midpoint by
 :math:`-h L I/2`. The solver applies the resulting correction to every
-polarization state in the gap.
+polarisation state in the gap.
 
 With series resistance :math:`R` and generator voltage :math:`S` at
 the midpoint, the load equation becomes
@@ -1594,20 +1594,30 @@ edge of the path between conductors.
 Tracking and polarization
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The initial search compares effective indices :math:`n_i=\beta_i/k_0`
-with the dimensionless separation
+The normalised aperture eigenvalues are proportional to the squared
+effective indices :math:`n_i^2=(\beta_i/k_0)^2`. DGTD uses the complex
+square, including its phase, to identify candidate groups. For a pair
+the dimensionless separation is
 
 .. math::
 
-   \delta_{ij}=\frac{|n_i-n_j|}{\max(1,|n_i|,|n_j|)} .
+   \delta_{ij}=\frac{|n_i^2-n_j^2|}{\max(1,|n_i|^2,|n_j|^2)} .
 
-The default search window is :math:`10^{-3}` at N1 and :math:`10^{-5}`
-at N2 through N4. The eigenpair residual tolerance is independent of
-this window. A nominally repeated group has spread at most
-:math:`10^{-12}`. A rotated eigenvector must also pass the pencil residual
-and weak divergence checks. A pair with a larger separation can define two
-polarization channels when the physical aperture and the computed fields
-support that symmetry.
+For a larger group, the numerator is the largest pairwise difference
+and the denominator uses the largest squared magnitude in the group.
+The spread must stay within ``cluster_gap``, which defaults to
+:math:`10^{-3}` at N1 and :math:`10^{-5}` at N2 through N4. The same
+criterion applies at every anchor and during mesh verification.
+Squaring removes the sign of :math:`\beta`, so the solver checks the
+propagation branch separately.
+
+Near cutoff, the square root that maps the eigenvalue to the propagation
+constant magnifies small differences between the roots. Comparing the
+squared indices avoids this sensitivity. A nominally repeated group has
+spread at most :math:`10^{-12}`. A rotated eigenvector must also pass the
+pencil residual and weak divergence checks. For a split pair within the
+search window, the physical aperture and the computed fields must support
+the same rotational symmetry before DGTD forms polarisation channels.
 
 The symmetry check maps rim vertices within :math:`10^{-9}` of the aperture
 width, verifies wall laws, and checks that rotations and reflections map
@@ -1618,7 +1628,7 @@ For a rotation through :math:`2\pi/n`, the two angular harmonics of order
 :math:`\pm I`, it cannot distinguish the two directions. For example,
 fourfold symmetry alone leaves the two TE21 roots free to split.
 
-For a user-selected linear polarization, let :math:`P` contain the two
+For a user-selected linear polarisation, let :math:`P` contain the two
 requested unit directions in the transverse plane. A rotation or reflection
 :math:`R` acts on the pair by :math:`P^{-1} R P`. For :math:`n \geq 3` the
 rotation generator has the two distinct eigenvalues
@@ -1638,7 +1648,7 @@ The tracker reserves the members of a persistent group before assigning
 individual modes. It combines the electric and magnetic fields into
 :math:`(\mathbf E,\eta_0\mathbf H)`, where :math:`\eta_0` is the free-space
 impedance. Let :math:`Q_1,Q_2` be the bases at two successive frequencies
-after weighting by the triangle mass matrices and orthonormalizing.
+after weighting by the triangle mass matrices and orthonormalising.
 Their overlap score is
 
 .. math::
@@ -1657,7 +1667,7 @@ between reactive and real. To preserve the voltage reference, the tracker
 uses the electric field overlap alone for this phase adjustment when
 that overlap is nonzero. Both fields still determine the mode identity.
 
-For a propagating pair the solver normalizes its Hermitian real-power
+For a propagating pair the solver normalises its Hermitian real-power
 matrix and uses a polar decomposition of transverse electric moments
 to choose the requested axes. When the mean transverse field vanishes,
 angular moments of the longitudinal fields can identify the higher-order
@@ -1711,7 +1721,7 @@ operator to :math:`[v_1;v_2]` can be done by solving
      &= -(A_1 + \sigma A_2) v_1 - A_2 v_2, \\
    w_2 &= v_1 + \sigma w_1.
 
-This halves the dimension of that sparse factorization. A general
+This halves the dimension of that sparse factorisation. A general
 quadratic problem can still have twice as many roots as field unknowns.
 Representing both blocks in a shared orthonormal field basis is one way
 to reduce Krylov storage.
@@ -1731,7 +1741,7 @@ For :math:`S=A-\sigma B`, the GPU solver iterates on transverse loads with
 :math:`x=S^{-1}Jy` and :math:`\lambda=\sigma+1/\mu`. Substitution gives
 :math:`Ax=\lambda Bx`. This retains the longitudinal constraint even when
 :math:`Q` is singular and avoids a dense Schur complement. The sparse
-factorization has the original mixed dimension and the basis has only
+factorisation has the original mixed dimension and the basis has only
 the transverse dimension. The residual criterion uses the full equations,
 
 .. math::
@@ -1744,31 +1754,31 @@ apply. The port model assumes a uniform guide along the propagation axis.
 A periodic Bloch cell requires its own volume formulation.
 
 For up to 90 transverse unknowns, the GPU applies the shifted solves
-and the CPU diagonalizes the full reduced matrix. Larger cuts use
+and the CPU diagonalises the full reduced matrix. Larger cuts use
 restarted block Arnoldi. Given :math:`T V_m = V_{m+p} \bar H`, each
-refined Ritz vector minimizes :math:`\|(\bar H-\mu \bar I)y\|_2` over
+refined Ritz vector minimises :math:`\|(\bar H-\mu \bar I)y\|_2` over
 unit vectors :math:`y`, where :math:`\bar I` is the identity padded with
 zero rows. The smallest right singular vectors give the coefficients
 of the trial loads :math:`V_m y`. A repeated root uses independent
-singular vectors so that both polarizations remain available.
+singular vectors so that both polarisations remain available.
 
 Lossy guides can have a dominant mode far from the real axis. The sparse solvers
 centre their searches over the material loss range and expand the set of
 candidates when the current search radius is too small. Expansion reuses
-the sparse factorization and stops with an error if the workspace limit
+the sparse factorisation and stops with an error if the workspace limit
 prevents coverage.
 
 A reactive impedance wall can support a mode concentrated near the wall
 whose propagation constant lies well outside the bulk range. On a line
 aperture, the GPU solver uses the endpoint terms in the weak form to
 enlarge the search interval. On a vector aperture, all iterative solvers
-estimate transverse decay at the rim and allow for localization near two
+estimate transverse decay at the rim and allow for localisation near two
 walls at a corner. For strong inductive loading, a small projection of
 the constrained operator on the CPU also estimates distant roots. These
 estimates guide the choice of shift. Each returned eigenpair still has to
 pass the full residual check. A small residual alone cannot establish that
 the search found every higher-ranked mode. Check mode order and field
-localization as the aperture mesh is refined.
+localisation as the aperture mesh is refined.
 
 .. _dgtd-coax-reference:
 
@@ -1819,9 +1829,9 @@ mesh face can give different tangential fields. The native DGTD
 transform pairs the face nodes and Fourier-transforms a single set of
 :ref:`numerical currents <dgtd-ntff-flux>` per face. Standalone DGTD
 uses the upwind flux, which includes tangential jump terms. Inside a
-DGTD subgrid the centered flux uses the mean of the two traces.
+DGTD subgrid the centred flux uses the mean of the two traces.
 The exterior Green function gives the
-transverse far field at each requested angle. The :ref:`monopole comparison <dgtd-antenna>` uses both polarizations.
+transverse far field at each requested angle. The :ref:`monopole comparison <dgtd-antenna>` uses both polarisations.
 
 Plane waves and modal ports in a subgrid
 ----------------------------------------
@@ -1840,7 +1850,7 @@ components acquire a local decay rate :math:`d`. The normal component
 has the factor :math:`s/(s+d)=1-d/(s+d)`, which uses one auxiliary
 state. Both use the local midpoint update on the fine tier.
 
-In a 3D modal backing PML, centered DG traces alone can excite growing
+In a 3D modal backing PML, centred DG traces alone can excite growing
 grid modes. On faces internal to the absorbing layer and its ideal end
 and side walls, add the upwind jump penalty from :ref:`dgtd-interior-flux`.
 This penalty depends on the field being updated. Use a trial rate to
@@ -1901,7 +1911,7 @@ nodal component and frequency, so its size is independent of run duration.
 Equivalent surface currents
 ---------------------------
 
-Each triangle contributes once. At each synchronized sample the solver
+Each triangle contributes once. At each synchronised sample the solver
 matches the nodes on both sides and forms equivalent electric and
 magnetic currents. Let :math:`\mathbf n` point out of the box, let
 :math:`\langle u\rangle` denote the arithmetic mean of the two traces
@@ -1916,7 +1926,7 @@ impedance :math:`Z` the standalone upwind currents are
                   \frac{Z[\mathbf H_t]}{2}.
 
 Only tangential field jumps contribute. A DGTD subgrid uses the
-centered currents, retaining the two cross products alone. In 2D the
+centred currents, retaining the two cross products alone. In 2D the
 same choice of trace supplies the scalar and its normal derivative on
 each contour edge.
 
@@ -2000,7 +2010,7 @@ reference impedance on each side is
 
 For an isotropic medium this reduces to :math:`\sqrt{\mu/\epsilon}`.
 With Störmer–Verlet stepping the interior flux uses the impedance-weighted
-centered averages
+centred averages
 
 .. math::
 
@@ -2012,7 +2022,7 @@ At a PEC wall the traces are :math:`(0,\mathbf q^-)`, and at a PMC wall
 they are :math:`(\mathbf e^-,0)`. Both give zero power through the wall.
 With these choices, electric rates depend on the magnetic field and
 magnetic rates depend on the electric field, apart from local
-conductivity and polarization terms.
+conductivity and polarisation terms.
 
 Local sources and loads enter the appropriate electric or magnetic
 update. In 3D the absorber behind a modal port also damps tangential
@@ -2097,7 +2107,7 @@ give :math:`3A/4`. A normal TM magnetic sample on a side has area
 :math:`A/2`. In TE the axial magnetic sample lies at a cell centre.
 
 The :ref:`planar profiles <dgtd-2d-interface-matching>` use separate
-mass tables for each polarization and exterior medium. In the
+mass tables for each polarisation and exterior medium. In the
 :ref:`mass notation below <dgtd-interface-matching-theory>`, TM uses
 :math:`C,M,R` and TE uses :math:`C,M,B`. The compact profile changes
 only the masses. The broadband profile also transforms the shared
@@ -2159,7 +2169,7 @@ separate limit use :math:`h_{\rm port}=\infty`. Given the host step
    m=\max\!\left(1,\left\lceil\frac{\Delta t}{2 h_{\rm lim}}\right\rceil\right),
    \qquad h=\frac{\Delta t}{2m}.
 
-For the lossless equations, mass-normalize the fields and write
+For the lossless equations, mass-normalise the fields and write
 :math:`C_i` for the discrete curl from electric group :math:`E_i` into
 the common magnetic vector :math:`H`. The fast group contains DG electric
 fields and shared edges. The slow group contains the remaining exterior
@@ -2207,9 +2217,9 @@ For the largest active stride :math:`S`, the number :math:`m` of
 fine steps in a Yee half step is rounded up to a multiple of :math:`S`.
 Then :math:`h=\Delta t/(2m)`. Apply :math:`m/S` copies of :math:`B_S`
 on either side of the exterior Yee update. Each electric
-polarization history uses its element's step. A magnetic conductivity
+polarisation history uses its element's step. A magnetic conductivity
 term must act only once per unit physical time, so a magnetically lossy
-element and its face neighbors stay in the first group. The same rule
+element and its face neighbours stay in the first group. The same rule
 applies to impedance walls and modal port backings. Both sides of a
 TF/SF sheet and all elements of each terminal gap also use :math:`h`.
 Consecutive magnetic half steps with the same electric fields can
@@ -2246,7 +2256,7 @@ sampling rate.
 
 In the slow step replace :math:`C_s` by :math:`P C_s` in both magnetic
 half steps and use :math:`C_s^T P` for the electric update in
-mass-normalized coordinates. The same substitution applies to the slow
+mass-normalised coordinates. The same substitution applies to the slow
 term in the discrete energy below. Pairing these operators preserves
 the work balance. The filter acts only on this slow exchange. The
 shared-edge step limit applies even when the filter is inactive.
@@ -2304,13 +2314,13 @@ clock, the oriented sum of the six full electric circulations cancels.
 Thus the forward difference of :math:`\mu m_H H` has zero change on
 this clock. The same argument does not generally hold for
 :math:`\mu H` when the six directional weights differ. In cells touching
-the fine clock, synchronize all six magnetic samples before measuring
+the fine clock, synchronise all six magnetic samples before measuring
 the flux and divide the mass by the exterior fraction of each sample.
 Neither the exterior cancellation nor the energy invariant implies
 pointwise zero divergence in the DG elements.
 
 The ``"compact"`` profile uses fixed coefficients calibrated for both
-incident polarizations at full Courant in vacuum. For a cubic host, the
+incident polarisations at full Courant in vacuum. For a cubic host, the
 dimensionless step in a lossless homogeneous background is
 :math:`T=c_0\Delta t/(\Delta x\sqrt{\epsilon_r\mu_r})`.
 The calibration uses :math:`T=1/\sqrt{3}`. A dielectric host changes
@@ -2318,7 +2328,7 @@ The calibration uses :math:`T=1/\sqrt{3}`. A dielectric host changes
 to exterior Yee layers with :math:`\epsilon_r=\mu_r=1`.
 At full Courant, the fit uses oblique TE and TM waves on a periodic
 tetrahedral half-space with 10 and 6 Yee cells per wavelength. It
-penalizes reflected power relative to geometric Whitney coupling, loss
+penalises reflected power relative to geometric Whitney coupling, loss
 of principal transmission, temporal sidebands and phase error. The rows
 below are rounded in order from the interface outwards.
 
@@ -2382,7 +2392,7 @@ edge offsets, the interior symbol is
 
 The first two corrections act on the longitudinal (TM) and transverse
 (TE) components. The last distinguishes axial from diagonal propagation
-in the face and can mix polarizations. The operator is the identity at
+in the face and can mix polarisations. The operator is the identity at
 normal incidence. On the mesh, use the Gram matrices of differences
 between consecutive collinear edges, differences between opposite edges
 of a tile, and oriented tile circulations. Their coefficients are
@@ -2432,7 +2442,7 @@ masses and curl.
 The calibration used a ten-cell vacuum cube with a P2 tetrahedral mesh.
 The fit used first differences of the complex scattered fields for axial,
 face-diagonal and body-diagonal illumination at 10, 8 and 6 host cells per
-wavelength. It penalized lateral scattering separately from the integrated
+wavelength. It penalised lateral scattering separately from the integrated
 power. The face-interior symbol and the two-cell cube were held fixed.
 
 Transmission phase through a finite box
@@ -2497,7 +2507,7 @@ to field energy is the sum of three quadratic forms in the projected
 line samples. The instantaneous spatial coupling is confined to each
 group and can scatter a plane wave into other transverse directions.
 There is no single plane-wave reflection coefficient for the finite
-group. The angular response depends on its size and on polarization.
+group. The angular response depends on its size and on polarisation.
 
 For a plane wave with transverse samples
 :math:`z_i=\exp(\mathrm{i}\,\mathbf{q}\cdot\mathbf{x}_i)` and the
@@ -2511,7 +2521,7 @@ line-by-line mass correction retained by the group is
        +O(\|\mathbf{q}\|^4).
 
 The taper separates along the two coordinates. Consequently the mean
-and centered slopes are mutually orthogonal in the weighted inner
+and centred slopes are mutually orthogonal in the weighted inner
 product before multiplication by the weights. The projection bound
 gives :math:`0\le G\le 1`. A uniform wave retains the entire added
 mass, while the slope terms control the initial decrease with transverse
@@ -2556,7 +2566,7 @@ The block matrix is affine in both masses, so checking each endpoint
 profile covers any convex blend in mass. Identifying common degrees of
 freedom and summing the blocks preserves this inequality at edges and
 corners. The shared normal magnetic face has no slow circulation.
-The exchange filter is contractive in mass-normalized coordinates.
+The exchange filter is contractive in mass-normalised coordinates.
 The projected tangential correction is positive semidefinite, so
 adding it to the diagonal base masses preserves the inequality.
 
@@ -2585,7 +2595,7 @@ preserves the same quadratic. Include one term per active local step
 size, using the curl of that group's electric columns, as well as
 the exterior term with :math:`s_s=\Delta t`. It is positive when
 :math:`s_i\|C_i\|_2<2` for each group. For the fast group, write the
-mass-normalized curl as :math:`C_f=[C_{\rm DG}, B]`, ignoring the sign
+mass-normalised curl as :math:`C_f=[C_{\rm DG}, B]`, ignoring the sign
 of the magnetic rate. Then
 
 .. math::
@@ -2596,7 +2606,7 @@ of the magnetic rate. Then
 The edge limit reserves at most :math:`\nu^2\le 1` of the squared
 Verlet stability limit of 4 for the edge term. The volume curl still
 requires its own step estimate. Ordinary field energy can oscillate
-while :math:`Q` stays constant. This invariant applies to the centered
+while :math:`Q` stays constant. This invariant applies to the centred
 Verlet scheme. Conductivity and passive loads dissipate energy, dispersive
 poles store material energy and modal backings absorb outgoing waves.
 
@@ -2693,7 +2703,7 @@ deviation of the invariant from the
 2–6 ns median was :math:`1.33\times 10^{-15}` in vacuum and
 :math:`2.66\times 10^{-15}` with the dielectric.
 In the Yee-only control it was :math:`8.88\times 10^{-16}`. This check
-applies to closed, lossless, nondispersive models with centered fluxes.
+applies to closed, lossless, nondispersive models with centred fluxes.
 
 The two-level LTS-Verlet run used the longer step on 24 of 168
 tetrahedra in the dielectric case. On these two-cell meshes,

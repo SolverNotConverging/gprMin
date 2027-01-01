@@ -124,7 +124,7 @@ For several subgrids use ``dgtd/<id>/``.
 Time-domain fields and finite-distance receivers
 ================================================
 
-Use ``NTFFTimeFarField`` for a range-normalized waveform. Use a
+Use ``NTFFTimeFarField`` for a range-normalised waveform. Use a
 Kirchhoff surface integral (KSIR) receiver for the field at a finite
 distance, including propagation delay and spreading. Both require
 a 3D mesh.
@@ -280,7 +280,7 @@ observation faces at 30 and 132 mm.
 Read ``ntff/scatter/frequency/band/far_field/cut/fields/rcs`` in
 square metres. The reference spectrum is the incident field at the
 centre of the TF/SF box, transformed with the same time window as the
-surface fields. See :ref:`dgtd-rcs-theory` for the normalization.
+surface fields. See :ref:`dgtd-rcs-theory` for the normalisation.
 
 A wave with zero amplitude or zero study scale retains its declaration
 index and is skipped when selecting the incident reference. A layered
@@ -304,13 +304,13 @@ of the peak. A request for a single weak frequency uses
 the same full-band reference. Invalid RCS values are NaN. The transform
 also records ``incident_relative_power_db``. Each RCS far-field group holds
 ``rcs_co`` and ``rcs_cross`` in square metres. The co-polar axis is the
-incident electric polarization projected into the observation plane. Along
-the incident electric axis, the incident magnetic polarization fixes the
+incident electric polarisation projected into the observation plane. Along
+the incident electric axis, the incident magnetic polarisation fixes the
 cross-polar axis. The two components sum to total RCS.
 
 The incident mask measures illumination bandwidth. To measure numerical
 scattering at a deep null, repeat the run with the target replaced by the
-background material and compare both polarizations at the same angles.
+background material and compare both polarisations at the same angles.
 Run the :ref:`sphere example <dgtd-sphere>` with ``--empty``. It records
 the maximum residual RCS in each cut pair for every valid frequency.
 
@@ -322,7 +322,7 @@ Scattering width in two dimensions
 Use a closed contour in a homogeneous, lossless region away from the
 absorber. The observation contour must strictly enclose every active
 :ref:`TF/SF contour <dgtd-plane-wave-2d>`. The surface DFT and its
-incident reference use the same synchronized output times.
+incident reference use the same synchronised output times.
 
 For a single incident wave use ``NTFFFarField`` with
 ``outputs=("scattering_width",)`` and in-plane observation directions.
@@ -402,7 +402,7 @@ to ``x=-0.03``, with its default origin at ``x=0``. Place finite-distance
 receivers outside that completed box. Saved surface DFTs include all
 images and the transform records ``symmetry_image_count``. A full-pattern
 gain calculation counts a copy of each reduced-domain port in every image.
-RCS normalization needs a full model. For a layered transform, use
+RCS normalisation needs a full model. For a layered transform, use
 reflection planes perpendicular to the material interfaces.
 
 Omitting a face

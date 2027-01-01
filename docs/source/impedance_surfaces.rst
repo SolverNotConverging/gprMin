@@ -374,9 +374,8 @@ only where the geometry separates the fields.
   magnetic field points along the invariant axis, so a sheet adds no
   normal magnetic sample.
 
-The regression test checks field separation for all 256 combinations of
-cell occupancy and sheet cuts around one edge. A complete structure
-can still violate the
+Even if the solver separates fields at one edge, a complete structure
+can violate the
 :ref:`placement rules <impedance-geometry>` or lose a narrow gap on a
 coarse mesh. The :ref:`derivation <impedance-geometry-theory>` explains
 how field constraints affect the count.
@@ -394,7 +393,7 @@ A fitted metal stores one real history value per pole **for each current
 port**. A constant resistance, including infinite resistance, has no
 pole history. The coefficients are shared by all ports using the same
 model. Each time step updates the boundary fields and pole histories.
-Dispersive material beside the wall adds its own polarization history.
+Dispersive material beside the wall adds its own polarisation history.
 
 For the first copper program, the log reports 72 boundary electric
 equations and 76 surface-current ports. Each of the four corners needs
@@ -504,7 +503,7 @@ The fit and discrete passivity check run on the CPU. Ports that share
 the same wall coefficients and time step reuse the check across anchors.
 Set ``mode_solver="cuda"`` or ``mode_solver="metal"`` on a port for the GPU
 :ref:`aperture solve <eigenmode-port-cuda>`. During GPU time stepping the
-extra fields, surface currents and bulk polarization histories stay on
+extra fields, surface currents and bulk polarisation histories stay on
 the device. With :ref:`convergence stopping <shared-convergence>`,
 both GPU backends check the energy and wall activity of the main grid
 and its auxiliary guides on the device.
@@ -682,7 +681,7 @@ Compare polarizations above a buried copper cylinder
 Launch a 1 GHz pulse 40 mm above conductive soil. A receiver in air
 records the response 100 mm from the source. The copper cylinder has
 a 20 mm radius and its axis lies 75 mm below the surface. Run both
-polarizations on the CPU or append ``--gpu 0`` or ``--metal`` to each
+polarisations on the CPU or append ``--gpu 0`` or ``--metal`` to each
 solver command to choose an accelerator.
 
 .. code-block:: console
@@ -732,7 +731,7 @@ relative impedance error is 0.111%, within the 0.2% tolerance.
 
 Each port starts with eight automatic anchors. Midpoint refinement
 adds up to eleven more in these runs. The table in the figure reports
-the final count at port 1. To compare the other polarization, append ``--mode TE`` to
+the final count at port 1. To compare the other polarisation, append ``--mode TE`` to
 both commands. See the :download:`model <../../examples/features/impedance_surface/matched_port_2d/matched_port_2d.py>`
 and :download:`plotter <../../examples/features/impedance_surface/matched_port_2d/plot_results.py>`.
 

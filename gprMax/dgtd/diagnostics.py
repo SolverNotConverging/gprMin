@@ -2,37 +2,34 @@
 
 import logging
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import numpy as np
 from tqdm import tqdm
 
 from gprMax import config
-from gprMax.utilities.utilities import close_converged_progress, get_terminal_width
+from gprMax.convergence import convergence_progress, energy_level_db
+from gprMax.utilities.utilities import get_terminal_width
 
 logger = logging.getLogger(__name__)
 
 
 @contextmanager
-def progress(steps, *, pilot=None):
+def progress(steps, *, pilot=None, stopping=None):
     """Count completed samples on the output clock, including t=0."""
-    if pilot is not None or not getattr(config.sim_config, "general", {}).get("progressbars", False):
+    if pilot is not None:
         yield None
         return
-    with tqdm(
+    show = getattr(config.sim_config, "general", {}).get("progressbars", False)
+    context = tqdm(
         total=steps,
         desc="|---> DGTD",
         unit="sample",
         file=sys.stdout,
         ncols=get_terminal_width() - 1,
-    ) as bar:
-        yield bar
-
-
-def sample_completed(bar, converged):
-    bar.update()
-    if converged:
-        close_converged_progress(bar)
+    ) if show else nullcontext()
+    with context as bar, convergence_progress(stopping, bar, "DGTD") as advance:
+        yield advance
 
 
 def start(spec, medium, cached, ranks):
@@ -181,9 +178,9 @@ def observations(monitors, stopping, strides, *, dipoles, waves, ports, terminal
         logger.info("DGTD elements by time stride, %s", _histogram(strides, "x"))
     if stopping is not None:
         logger.info(
-            "DGTD convergence, %d frequencies, relative energy <= %g and relative complex DFT change <= %g "
+            "DGTD convergence, %d frequencies, energy <= %g dB and relative complex DFT change <= %g "
             "for %d consecutive checks every %d samples, eligible after %.9g s",
-            len(stopping.frequencies), stopping.spec.energy_tolerance, stopping.spec.dft_tolerance,
+            len(stopping.frequencies), stopping.spec.energy_db, stopping.spec.dft_tolerance,
             stopping.spec.consecutive, stopping.stride, stopping.eligible,
         )
 
@@ -201,9 +198,9 @@ def finished(group, samples, elapsed):
         reason = "converged" if report.attrs["reason"] == "converged" else "time window reached"
         if report["time_s"].size:
             logger.info(
-                "DGTD %s at %d/%d samples, final relative energy %.6g, relative DFT change %.6g",
+                "DGTD %s at %d/%d samples, final energy %.1f dB, relative DFT change %.6g",
                 reason, samples, report.attrs["requested_samples"],
-                report["relative_energy"][-1], report["relative_dft_change"][-1],
+                energy_level_db(report["relative_energy"][-1]), report["relative_dft_change"][-1],
             )
         else:
             logger.info("DGTD %s before the first scheduled convergence check", reason)

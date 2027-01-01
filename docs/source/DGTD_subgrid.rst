@@ -362,6 +362,8 @@ surfaces, impedance surfaces, SAR samples and Yee subgrids clear of
 the matched layers. The solver checks the surrounding solid cells,
 staggered material IDs and the samples read by the outermost curls.
 
+.. rubric:: Advanced settings for conductive hosts
+
 For electric conductivity, ``"auto"`` looks up a spatial calibration in
 ``gprMax/dgtd/material_matching.py``. The keys are relative permittivity,
 conductivity times cell width in siemens, and the cube width in cells.

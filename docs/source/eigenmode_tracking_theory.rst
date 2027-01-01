@@ -98,7 +98,7 @@ transverse Maxwell operators and then extracts the free electric rows,
 Here the product uses the free magnetic samples. When a PEC clamp couples
 to a static magnetic component, :math:`Q` includes its reconstruction
 from the wall equation, as derived in :doc:`eigenmode_port_theory`.
-For a computed eigenpair :math:`(v,\lambda)`, the normalized defect is
+For a computed eigenpair :math:`(v,\lambda)`, the normalised defect is
 
 .. math::
 
@@ -120,7 +120,7 @@ retained Yee samples for one mode. For example, in
 :math:`P h_t=\zeta e_t`, the magnetic field gives :math:`a=P h_t`, and
 the electric field gives :math:`b=\zeta e_t`. Their difference is the
 error in this equation. With :math:`\|\cdot\|_2` denoting the Euclidean
-norm and :math:`s` a lower bound on the normalization scale, the
+norm and :math:`s` a lower bound on the normalisation scale, the
 dimensionless defect is
 
 .. math::
@@ -180,7 +180,7 @@ trend provides another clue; neither the list position nor that trend alone
 decides the match.
 
 For candidate :math:`i` at anchor :math:`k`, concatenate the native physical
-electric and impedance-scaled magnetic fields into a normalized column:
+electric and impedance-scaled magnetic fields into a normalised column:
 
 .. math::
 
@@ -226,14 +226,14 @@ Following the span of a repeated eigenvalue
 -------------------------------------------
 
 The two TE11 fields in a circular guide span the same space whether the
-solver returns x/y polarizations or two diagonal polarizations. The overlap
+solver returns x/y polarisations or two diagonal polarisations. The overlap
 of individual fields depends on that choice. Comparing the spans gives the
 same result for either basis, including when the raw columns are
 nonorthogonal. Singular value decomposition (SVD) supplies orthonormal
 columns for this comparison.
 
 Let :math:`F\in\mathbb C^{N\times r}` contain the flattened E/H field columns
-for an :math:`r`-mode group. Candidate assignment uses the normalized columns
+for an :math:`r`-mode group. Candidate assignment uses the normalised columns
 :math:`q_i` above; alignment uses the full E/H frame at its current scaling.
 In the reduced singular value decomposition, the columns of :math:`U`
 and :math:`V` are the left and right singular vectors of the field matrix
@@ -254,7 +254,7 @@ orthonormal span basis and its transformation from the input columns are
 
    Q=U,\qquad B=V\Sigma^{-1},\qquad FB=Q,\qquad Q^{\mathrm H}Q=I.
 
-This Euclidean E/H normalization compares spans and conditions the power
+This Euclidean E/H normalisation compares spans and conditions the power
 check; it does not by itself give unit transported power.
 
 For equal-rank spans at two anchors, a second SVD gives their principal angles:
@@ -298,14 +298,14 @@ The squared projection scores of the last selected and first excluded columns
 must differ by at least ``subspace_margin`` (0.02). The selected equal-size
 spans must then pass the usual smallest-principal-angle overlap test. The
 operation is symmetric for merging and splitting clusters. Group selection
-remains sequential, prioritizing the largest admissible match, then assignment
+remains sequential, prioritising the largest admissible match, then assignment
 cost and overlap; there is no global group-assignment margin. Matched members
 are reserved, and remaining modes enter individual assignment. No fields are
 mixed by this subset-selection step.
 
 At a crossing, the eigensolver can return arbitrary combinations of all
 coincident modes. A recovery pass first continues the fields from a resolved
-neighbor through this full span. If :math:`Q` is an orthonormal basis for the
+neighbour through this full span. If :math:`Q` is an orthonormal basis for the
 new cluster, :math:`F` contains its original E/H columns, and :math:`R`
 contains the neighboring reference fields, recovery uses
 
@@ -374,7 +374,7 @@ default limits are eight refinement levels, a minimum relative frequency
 step of ``1e-5``, and 200 additional solves per port, shared with verification.
 Required primary anchors are not removed to meet that budget. Persistent
 ambiguity follows the anchor policy: automatic anchors may fall back to a
-single band-center profile; multiple explicit anchors raise an error.
+single band-centre profile; multiple explicit anchors raise an error.
 For an ambiguous interval :math:`[f_a,f_b]`, the next frequency is
 :math:`f_m=(f_a+f_b)/2`; subdivision stops when
 :math:`(f_b-f_a)/\max(|f_m|,1\,\mathrm{Hz})\le10^{-5}` or a configured limit
@@ -394,14 +394,14 @@ the fields on either side before using that fixed-profile approximation.
 
 An isolated mode needs only a phase convention. A persistent degenerate
 span admits many bases with the same propagation constant. To assign a
-field to each port channel, gprMax normalizes the span by forward power,
+field to each port channel, gprMax normalises the span by forward power,
 then examines its longitudinal fields and their transverse variation. These
 steps can resolve families even in a guide with no spatial symmetry.
 
 For example, the same eigenvalue in a square guide can belong to both TE
 and TM fields. Mixing them gives another valid eigenfield but changes what
 the source launches. Separating them by longitudinal content first preserves
-the two families when symmetry or a requested polarization is applied later.
+the two families when symmetry or a requested polarisation is applied later.
 
 Fields can mix only within a group whose native eigenvalue spread is below
 :math:`10^{-8}\max(1,\max|\lambda|)`, and mixed-mode relative eigen-residuals
@@ -429,7 +429,7 @@ already selected. For each unused coordinate, form
    z_\ell=(I-WW^{\mathrm H})\Pi e_\ell.
 
 Choose the largest :math:`\|z_\ell\|_2`, breaking an exact tie by the lowest
-coordinate index. Normalize it and multiply by a complex phase so its selected
+coordinate index. Normalise it and multiply by a complex phase so its selected
 coordinate is positive real. Repeat until there are :math:`r` columns.
 The implementation applies the projector through :math:`Q` without forming
 the dense :math:`N\times N` matrix. A missing independent direction is an
@@ -440,7 +440,7 @@ For the resulting frame :math:`F_c`, a least-squares solve determines
 Because the projector depends on the span, this construction avoids choosing
 an orientation from arbitrary raw eigenvectors. The fixed sample ordering
 defines the orientation of this reference frame.
-Power normalization is then applied before transport.
+Power normalisation is then applied before transport.
 
 Power conditioning and normalization
 ------------------------------------
@@ -470,14 +470,14 @@ A small eigenvalue residual does not substitute for this power test.
 For generic subspace alignment, the canonical basis constructed above has
 transform :math:`T_c` and power matrix
 :math:`P_c=T_c^{\mathrm H}PT_c=Z\operatorname{diag}(p_j)Z^{\mathrm H}`.
-The implementation normalizes the complete power form:
+The implementation normalises the complete power form:
 
 .. math::
 
    T=T_cZ\operatorname{diag}(p_j^{-1/2})Z^{\mathrm H},\qquad
    T^{\mathrm H}PT=I.
 
-When directions are prescribed, the solver normalizes each column to unit power.
+When directions are prescribed, the solver normalises each column to unit power.
 Orthogonal integrated moments do not by themselves guarantee power orthogonality
 in a general guide; any off-diagonal power terms are retained.
 
@@ -557,7 +557,7 @@ remain E doublets with zero electric moments.
 The gradient comparisons use the same longitudinal metric M. If M is
 insignificant, singular, or ill-conditioned, the independent stage returns
 the parent block without attempting either gradient eigenproblem. Equal electric fractions with a usable M instead retain a family on which both gradient tests
-can operate. The hierarchy is a sequence of restricted generalized
+can operate. The hierarchy is a sequence of restricted generalised
 eigenproblems, not an assumption that all three operators have a complete
 common eigenbasis.
 
@@ -698,7 +698,7 @@ unique point along that line. C1 provides no additional basis information and
 leaves independent separation and continuation in place. C4 has complex
 one-dimensional characters :math:`1,-1,i,-i`; conjugate characters are not
 automatically combined into a mirror-oriented doublet. Explicit automatic
-polarization still requires a certified C4v E pair with usable electric
+polarisation still requires a certified C4v E pair with usable electric
 moments, as described in :ref:`tracking-symmetry-options`.
 
 The :ref:`group illustration <tracking-native-group-figure>` shows every
@@ -724,7 +724,7 @@ rotations, whereas a square lattice does not [tracking-IUCr]_.
    illustration shows the longitudinal-electric sample mask; detection checks
    all relevant staggered material and wall arrays.
 
-An ideal circular cross section has continuous rotational symmetry. A centered
+An ideal circular cross section has continuous rotational symmetry. A centred
 staircase on a square grid can retain C4v, so some continuum doublets survive
 and others split. Similarly, the two-dimensional representations of C6v
 restrict to one-dimensional representations of C2v. For an octagon, the C8v
@@ -848,14 +848,14 @@ project it into the commutant of the current block,
 
 With no neighbouring frame the probe has diagonal entries :math:`1,2,\ldots`.
 When a neighbouring frame is available, express its blocks in the current
-frame and orthonormalize each block to obtain :math:`Q_j`. The probe
+frame and orthonormalise each block to obtain :math:`Q_j`. The probe
 :math:`W_{\rm probe}=\sum_j j\,Q_jQ_j^{\mathrm H}` favours a split consistent
 with those blocks. If the projected probe gives no resolved split, try the
 Hermitian and skew-Hermitian parts of each reshaped kernel vector
 :math:`A`, using :math:`(A+A^{\mathrm H})/2` and
 :math:`(A-A^{\mathrm H})/(2i)`.
 
-Diagonalize :math:`X` and split its ordered eigenvalues at gaps larger than
+Diagonalise :math:`X` and split its ordered eigenvalues at gaps larger than
 :math:`\mathrm{tol}_{\rm sym}\max(1,\max_j|\lambda_j(X)|)`. For each resulting group of
 eigenvectors :math:`W_j`, repeat the construction with :math:`BW_j`.
 Once each block has a one-dimensional commutant, collect the resulting
@@ -961,8 +961,8 @@ moment singular value must exceed :math:`10^{-12}` times the field scale,
 the moment condition number must be below :math:`10^8`, and the off-axis
 and parity errors must satisfy the :math:`10^{-8}` check.
 
-Higher-order fields often have canceling integrated electric moments. In
-that case, diagonalize the Hermitian part of the u-mirror representation
+Higher-order fields often have cancelling integrated electric moments. In
+that case, diagonalise the Hermitian part of the u-mirror representation
 within the doublet. Its eigenvalues :math:`-1,+1` select the odd/even vector
 partners. Check them with the v-mirror: their :math:`(u,v)` parities are
 :math:`(-,+)` and :math:`(+,-)`. Choose deterministic reference phases;
@@ -1005,16 +1005,16 @@ Maxwell residual limits still use ``residual_tolerance`` (default
 Accept the directional basis when M has condition number below
 :math:`10^8` and every gap between adjacent directional scores exceeds
 :math:`10^{-8}\|K_u+K_v\|_2/\lambda_{\min}(M)`. Otherwise retain the
-established basis. Normalize each accepted column to unit power and verify
+established basis. Normalise each accepted column to unit power and verify
 both vector mirror parities. Frequency continuation matches these oriented
 fields by overlap and transports their phases. The existing propagation,
 residual, and full-power checks remain active.
 
-The generalized eigenvectors are orthogonal in M. Their power and measurement
-matrices can still be poorly conditioned after individual column normalization.
+The generalised eigenvectors are orthogonal in M. Their power and measurement
+matrices can still be poorly conditioned after individual column normalisation.
 Before publishing a symmetry trial, form the complete electric Gram matrix
 :math:`G_E` and magnetic Gram matrix :math:`G_H=G_E^{\mathrm H}` from the
-power-wave fields, normalized to unit real power as in the receiving monitor.
+power-wave fields, normalised to unit real power as in the receiving monitor.
 Include all propagating channels, including those outside the selected group.
 For each Gram matrix and their Hermitian average, require
 
@@ -1062,14 +1062,14 @@ preserving its span without asserting unique physical identities for its
 individual columns. A failed independent-separation trial retains the
 previously validated parent basis.
 
-Explicit user polarization in automatic tracking requires a certified C4v E
+Explicit user polarisation in automatic tracking requires a certified C4v E
 pair and sufficiently strong, well-conditioned rank-two electric moments at
 every active anchor. Independent moments alone do not certify a pair. An E
-pair with canceling or rank-deficient moments can retain its automatic
+pair with cancelling or rank-deficient moments can retain its automatic
 mirror-parity orientation but cannot accept an electric-direction request.
 Legacy declared pairs use the separate alignment rules in
 :ref:`eigenmode-degenerate-theory`. Increasing a candidate search gap does
-not relax any mixing-residual or polarization-eligibility requirement.
+not relax any mixing-residual or polarisation-eligibility requirement.
 
 All accepted transformations act identically on E and H and pass the mixed
 eigen-residual, available reconstructed-field residual, power checks, and
@@ -1083,7 +1083,7 @@ The HDF5 diagnostics record which basis was used at each group and anchor.
 Prescribing the electric direction of a certified pair
 ------------------------------------------------------
 
-Polarization means the direction of the integrated transverse electric field,
+Polarisation means the direction of the integrated transverse electric field,
 not the direction of every local field vector:
 
 .. math::
@@ -1136,7 +1136,7 @@ Both trackers preserve explicit direction pairs, including their signs and
 valid nonorthogonal directions, with a deprecation warning. Legacy tracking
 also accepts mode/group mappings. These forms will be removed in gprMax 5.0. See
 :doc:`eigenmode_tracking` for migration examples. Requested
-diagonal directions need not diagonalize the mirror actions; native parity is
+diagonal directions need not diagonalise the mirror actions; native parity is
 certified before this final rotation. Maxwell residuals and complete-bank
 measurement conditioning are checked again afterward. The default ``None``
 retains the automatic orientation.
@@ -1167,7 +1167,7 @@ Unitary SVD transport between anchors
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 For a fallback group without physical-direction or native parity constraints, let :math:`A_k=F_kT_k`
-be its current power-normalized frame and :math:`A_p` the already aligned
+be its current power-normalised frame and :math:`A_p` the already aligned
 frame at the preceding anchor along the tracking path. Solve the complex
 orthogonal Procrustes problem
 
@@ -1177,7 +1177,7 @@ orthogonal Procrustes problem
           \|A_kR-A_p\|_{\mathrm F}.
 
 Expanding the squared Frobenius norm shows that this is equivalent to
-maximizing :math:`\operatorname{Re}\operatorname{tr}(R^{\mathrm H}A_k^{\mathrm H}A_p)`.
+maximising :math:`\operatorname{Re}\operatorname{tr}(R^{\mathrm H}A_k^{\mathrm H}A_p)`.
 For the SVD
 
 .. math::
@@ -1189,11 +1189,11 @@ update :math:`T_k\leftarrow T_kR_*` and :math:`A_k\leftarrow A_kR_*`.
 The rotation is applied to all electric and magnetic field components.
 It preserves unit power because :math:`R_*^{\mathrm H}IR_*=I`, and it stays
 inside the same degenerate subspace. Transport starts at the retained anchor
-nearest the band center (lower frequency on a tie) and proceeds separately
+nearest the band centre (lower frequency on a tie) and proceeds separately
 toward increasing and decreasing frequencies.
 
-This transport uses the power-normalized frames themselves; the principal
-angle test above uses Euclidean-orthonormalized spans. The two SVDs answer
+This transport uses the power-normalised frames themselves; the principal
+angle test above uses Euclidean-orthonormalised spans. The two SVDs answer
 different questions: whether the spans match, and which allowed orientation
 best continues the preceding frame. A physically specified or automatically
 selected electric direction is not subsequently rotated by Procrustes
@@ -1320,7 +1320,7 @@ is never the box-mode test.
 Let :math:`\beta_{\rm base}` be the propagation constant on the original
 port and :math:`\beta_{\rm test}` its value after mesh refinement or window
 enlargement at the same frequency. With :math:`k_0=2\pi f/c` the free-space
-wavenumber, the normalized change is
+wavenumber, the normalised change is
 
 .. math::
 
@@ -1333,7 +1333,7 @@ larger solve or averaging refined cell fields back to the original cells.
 The edge fraction is the sum of :math:`|\mathbf E|^2+\eta_0^2|\mathbf H|^2`
 in the outer 10% strips (at least one cell per edge), divided by that sum over
 the full cross-section. This is a field-norm diagnostic, not a leakage-power
-measurement. A recognized physical PEC/PMC enclosure is not penalized for
+measurement. A recognised physical PEC/PMC enclosure is not penalised for
 field near its wall. ``verification="fast"`` evaluates residual and edge
 evidence without the refinement/window comparisons.
 
@@ -1342,9 +1342,9 @@ Physical walls and artificial edges
 
 The enclosure test inspects the solver's PEC/PMC masks, not an eigenvalue
 threshold. In a 2D cross-section, each outer edge must have the required
-tangential component constraints for PEC or PMC to recognize a complete
+tangential component constraints for PEC or PMC to recognise a complete
 physical enclosure. The reduced 1D solver uses the corresponding scalar
-endpoint masks. A recognized enclosure requires the refined-mesh comparison
+endpoint masks. A recognised enclosure requires the refined-mesh comparison
 but skips larger-window comparisons and the outer-edge penalty.
 
 A full-vector port edge coincident with a domain PMC symmetry plane counts
@@ -1368,7 +1368,7 @@ With ``verification="full"``, the refined solve halves each physical transverse
 spacing, expands the stored Yee constitutive arrays and PEC/PMC masks, and
 rebuilds the solver operators. It retains the solve frequency, FDTD time step,
 and propagation-axis spacing. This tests the represented voxel cross-section;
-it does not revoxelize an original smooth circle or recover missing subvoxel
+it does not revoxelise an original smooth circle or recover missing subvoxel
 thin-sheet geometry. Surface-impedance refinement is currently unsupported
 and produces unresolved verification rather than a substituted boundary model.
 
@@ -1390,7 +1390,7 @@ matching span leaves the comparison unresolved. The chosen candidate or group
 must meet all of the following defaults:
 
 * eigenpair and reconstructed-field residual at most ``residual_tolerance`` (default ``1e-7``);
-* normalized beta drift at most ``1e-3``;
+* normalised beta drift at most ``1e-3``;
 * squared field/subspace overlap at least ``0.999``;
 * for a padded window, its own outer-edge field-norm fraction at most ``1e-3``.
 
@@ -1403,7 +1403,7 @@ the boundary-sensitivity evidence used for artifact suspicion.
 Classification decisions
 ------------------------
 
-Full verification expects one successful comparison for a recognized physical
+Full verification expects one successful comparison for a recognised physical
 enclosure and three for an open cross-section. Here "complete" means all
 required comparisons could be evaluated, even if some failed their thresholds.
 The diagnostic decision is independent of the primary numerical-validity and
@@ -1433,10 +1433,10 @@ boundary may have influenced the mode.
    * - Full checks incomplete: unavailable geometry/refinement, failed verification solve or comparison, or exhausted budget.
      - ``unresolved``
      - ``unresolved``
-   * - Fast checks: physical enclosure recognized or primary edge fraction passes.
+   * - Fast checks: physical enclosure recognised or primary edge fraction passes.
      - ``bound``
      - ``none``
-   * - Fast checks: no recognized enclosure and primary edge fraction fails.
+   * - Fast checks: no recognised enclosure and primary edge fraction fails.
      - ``unbound_suspect``
      - Flagged
 
@@ -1458,10 +1458,10 @@ Decide which profiles can drive the port
 
 Numerical validity determines whether usable fields exist. Tracking confidence
 determines whether anchors may be connected. Propagation and forward power
-determine injection eligibility; generalized below-cutoff receiver references
+determine injection eligibility; generalised below-cutoff receiver references
 retain their existing restrictions. Confinement and artifact suspicion are
 advisory: a numerically valid, confidently tracked forward-power profile stays
-eligible even when unbound or box-like behavior is suspected. Such warnings
+eligible even when unbound or box-like behaviour is suspected. Such warnings
 alone do not trim anchors, break interpolation, renumber modes, or trigger
 fallback. Failed primary residuals, nonfinite fields, singular reconstruction,
 and rank loss remain disqualifying.
@@ -1517,7 +1517,7 @@ export is 2 and describes the file as a whole.
   edge fraction, numerical validity, confinement, artifact suspicion, and
   reason strings. Detailed per-comparison candidate, overlap, beta-drift, and
   pass/fail records are held in the runtime diagnostics; schema 1 does not
-  serialize those individual verification records.
+  serialise those individual verification records.
 * The separate ``degenerate_groups`` hierarchy stores orientation, reference
   anchor, transforms, power matrices, residuals, overlaps, retained flags, and
   physical directions/moments when available. Its transformation convention
@@ -1614,14 +1614,14 @@ field export.
      - Geometry/boundary detection and the applied choice or rejected trials for each parent group, in attributes including ``Detected`` and JSON ``Details``.
      - Inspect ``Details`` for the group embedding, active bounds and centres, and ``bank_reasons`` for incompatible operation positions across anchors. Check the per-group applied result and ``symmetry_subspaces`` for successful field certification; ``c1`` supplies no additional symmetry separation.
    * - ``symmetry_subspaces``
-     - Certified blocks, group/irrep labels, transforms, residuals, and applicable orientation records before explicit user polarization.
+     - Certified blocks, group/irrep labels, transforms, residuals, and applicable orientation records before explicit user polarisation.
      - ``Symmetry``, ``Irreps``, and ``Generators`` identify singlets and C4v E doublets. ``orientation`` describes C4v/axis-C2v moment/parity selection and is absent for the other native groups. ``irreducible_basis`` stores the symmetry basis; ``axis_sensitive`` records any subsequent axis-selection decisions.
    * - ``unresolved_transport``
      - Final alignment of unresolved blocks, with ``Blocks``, ``BlockMethods``, per-anchor transforms, and rejected trials.
      - ``procrustes`` means a block was continued smoothly; it does not certify a unique identity for every member. ``phase`` means only a singleton phase was aligned.
    * - ``polarization_subspaces``
      - Requested directions and accepted pairwise transforms, moment conditioning, and channel overlaps.
-     - Present for accepted explicit automatic polarization. These transforms act on the certified pair basis.
+     - Present for accepted explicit automatic polarisation. These transforms act on the certified pair basis.
    * - ``degenerate_groups``
      - Parent groups, final orientation, per-anchor transforms, power matrices, residuals, active/retained flags, and available directions/moments.
      - These are the final parent transforms, including later orientation choices: ``aligned fields = raw fields @ transform``.
@@ -1629,7 +1629,7 @@ field export.
 Check the eligibility mask for the intended measurement.
 ``anchor_mode_valid`` controls excitation, ``anchor_mode_reference_valid``
 identifies usable references and ``anchor_mode_propagating`` identifies
-propagating waves. Check ``anchor_balanced_power`` for power normalization.
+propagating waves. Check ``anchor_balanced_power`` for power normalisation.
 An evanescent reference can be valid even though it carries no real power
 in a lossless guide. Confinement warnings are recorded separately.
 
@@ -1667,14 +1667,14 @@ degenerate, changed ordering, or been sampled too sparsely. If
 ``abs(O) < 0.6``, the ambiguity is too large for ordinary interpolation.
 Multiple explicit anchors stop with an error. With automatic anchors, an
 outer-guard failure trims the affected port/mode spectral tail; an in-band
-failure selects the band-center single-frequency basis only for that port and
+failure selects the band-centre single-frequency basis only for that port and
 mode. The candidate frequency list itself remains common.
 
 Phase tracking is evaluated before the forward-power filter so that a solved
 non-propagating candidate can still diagnose and represent branch continuity.
 The forward-power filter produces the one-watt source/power mask, while every
 successfully tracked retained candidate produces the monitor-reference mask.
-A center-only tracking fallback collapses both masks so that a rejected mode
+A centre-only tracking fallback collapses both masks so that a rejected mode
 cannot re-enter monitor interpolation. Non-propagating reference anchors are
 never used by TF/SF source synthesis or treated as power waves.
 
@@ -1738,7 +1738,7 @@ For broader checks and tracked-branch plots, run
 ``python -m testing.eigenmode.subspaces.expanded_mode_tracking --output results/tracking``.
 This adds multiple simultaneous and repeated crossings, higher-dimensional
 groups, resolved splitting, complex eigenvalues with nonorthogonal fields,
-and avoided crossings under randomized bases and different reference anchors.
+and avoided crossings under randomised bases and different reference anchors.
 It also solves full-vector Yee-grid FDFD square-guide material sweeps, with and
 without dielectric loss, in which a degenerate TE pair crosses a TM mode,
 a square-guide crossing between the TE20/TE02 and TM12/TM21 degenerate pairs,
@@ -1769,7 +1769,7 @@ Each compares tracked FDFD modal profiles and propagation constants with an
 independent continuum solution. Additional dated audits test higher orders,
 repeated irreps, and raw-basis invariance. These are undriven eigenproblems.
 
-Profiles show phase-aligned, separately normalized longitudinal fields.
+Profiles show phase-aligned, separately normalised longitudinal fields.
 The quantitative comparison uses all six components, with magnetic fields
 scaled by the free-space impedance. For a degenerate analytical space,
 the score is the squared projection onto its orthonormal span. Analytical
@@ -1801,7 +1801,7 @@ At the TE03/HE42 same-A2 interaction near 36.742 GHz, the C4v staircase
 eigenbranches undergo an avoided crossing and exchange analytical character.
 Forcing pure analytical identities there violates the Maxwell residual
 tolerance. Tracking therefore retains the valid numerical branches;
-electric-moment polarization within a certified E pair does not undo this
+electric-moment polarisation within a certified E pair does not undo this
 interaction between distinct eigenvalues.
 
 :download:`Detailed higher-order and analytical-identity assessment

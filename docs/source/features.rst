@@ -72,7 +72,7 @@ frequency-domain modes of the transverse cross-section. In a
 where to solve the modes. :doc:`Mode tracking <eigenmode_tracking>`
 follows each channel across the band and adds intermediate solves
 where needed. The S-parameters stay on the requested frequency grid.
-Degenerate modes can be tracked together, with physical polarization
+Degenerate modes can be tracked together, with physical polarisation
 labels for a 3D pair.
 
 DGTD uses a finite-element aperture solve at every measurement
@@ -265,7 +265,7 @@ by gprMax is
       \widetilde{\psi}(\mathbf r',\omega)
     \right] \mathrm{d}S',
 
-where :math:`k=\omega/c_b`. Its far-zone limit supplies the range-normalized
+where :math:`k=\omega/c_b`. Its far-zone limit supplies the range-normalised
 radiation and scattering fields.
 
 The implementation also uses a Yee-aware interpolation approach. The common
@@ -501,7 +501,7 @@ The interface reflection and voltage-transmission coefficients are
     \qquad
     T_{n,n+1}=\frac{2\eta_{n+1}}{\eta_{n+1}+\eta_n},
 
-evaluated independently for TE and TM polarization. Because these
+evaluated independently for TE and TM polarisation. Because these
 coefficients are frequency independent and propagation is a pure delay, each
 of the four scalar voltage/current-source Green responses is a sparse train
 
@@ -545,7 +545,7 @@ kernel; CUDA, OpenCL, and Metal use device-resident collection and deposition.
 Subgridding
 ===========
 
-Including finely detailed objects or regions of high dielectric strength in FDTD modeling can dramatically increase the computational burden of the method. This is because the conditionally stable nature of the algorithm requires a minimum time step for a given spatial discretization. Thus, when the spatial discretization is lowered, either to reduce numerical dispersion or include small-sized features, the time step must be reduced. Also, the number of spatial cells is increased. One approach to reducing the overall computational cost is to introduce local finely discretized regions into a coarser finite-difference grid. This approach is known as subgridding. The computing time is reduced since there are fewer cells to solve. Also, there are fewer iterations since the coarse time step is maintained in the coarse region. Early gprMax subgridding research used an ADI-FDTD formulation developed by Diamanti and Giannopoulos [DIA2009]_. The current code uses a Huygens subgridding (HSG) algorithm with an artificial-loss mechanism called switched Huygens subgridding (SHSG), developed by Hartley *et al.* [HAR2021]_.
+Including finely detailed objects or regions of high dielectric strength in FDTD modelling can dramatically increase the computational burden of the method. This is because the conditionally stable nature of the algorithm requires a minimum time step for a given spatial discretisation. Thus, when the spatial discretisation is lowered, either to reduce numerical dispersion or include small-sized features, the time step must be reduced. Also, the number of spatial cells is increased. One approach to reducing the overall computational cost is to introduce local finely discretised regions into a coarser finite-difference grid. This approach is known as subgridding. The computing time is reduced since there are fewer cells to solve. Also, there are fewer iterations since the coarse time step is maintained in the coarse region. Early gprMax subgridding research used an ADI-FDTD formulation developed by Diamanti and Giannopoulos [DIA2009]_. The current code uses a Huygens subgridding (HSG) algorithm with an artificial-loss mechanism called switched Huygens subgridding (SHSG), developed by Hartley *et al.* [HAR2021]_.
 
 Refining HSG regions (``ratio`` greater than one) use double precision
 on CPU and CUDA. Apple Metal supports native single precision and a
@@ -567,9 +567,10 @@ Gmsh fits triangles in 2D or tetrahedra in 3D to the material interfaces.
 Each subgrid takes local steps and exchanges fields with the Yee grid at
 its boundary. The surrounding grid keeps its coarser time step.
 The :ref:`two-target example <dgtd-targets-comparison>` compares echo
-error and CPU time against standalone DGTD and FDTD. Both standalone and coupled
-DGTD solvers default to double precision on Cython/OpenMP and NVIDIA CUDA
-and single precision on :ref:`Apple Metal <dgtd-subgrid-metal>`.
+error and CPU time against standalone DGTD and FDTD. Native DGTD fields
+use double precision on Cython/OpenMP and NVIDIA CUDA, independently of
+the Yee precision flags. :ref:`Apple Metal <dgtd-subgrid-metal>` defaults
+to single precision.
 On all three backends, standalone DGTD supports P1–P6 and a DGTD subgrid
 supports P1–P4. Standalone models also support :ref:`mixed field precision
 <dgtd-mixed-precision>`, using hybrid Metal/OpenMP on Apple Silicon.
@@ -579,7 +580,7 @@ surface updates.
 Dispersive materials
 ====================
 
-gprMax has always included the ability to represent dispersive materials using a single-pole Debye model. Many materials can be adequately represented using this approach for the typical frequency ranges associated with GPR. However, multi-pole Debye, Drude and Lorentz functions are often used to simulate the electric susceptibility of materials such as: water [PIE2009]_, human tissue [IRE2013]_, cold plasma [LI2013]_, gold [VIA2005]_, and soils [BER1998]_, [GIAK2012]_, [TEI1998]_. Electric susceptibility relates the polarization density to the electric field, and includes both the real and imaginary parts of the complex electric permittivity variation. In the new version of gprMax a recursive convolution based method is used to express dispersive properties as apparent current density sources [GIA2014]_. A major advantage of this implementation is that it creates an inclusive susceptibility function that holds, as special cases, Debye, Drude and Lorentz materials. For further details see the :ref:`material commands section <materials>`.
+gprMax has always included the ability to represent dispersive materials using a single-pole Debye model. Many materials can be adequately represented using this approach for the typical frequency ranges associated with GPR. However, multi-pole Debye, Drude and Lorentz functions are often used to simulate the electric susceptibility of materials such as: water [PIE2009]_, human tissue [IRE2013]_, cold plasma [LI2013]_, gold [VIA2005]_, and soils [BER1998]_, [GIAK2012]_, [TEI1998]_. Electric susceptibility relates the polarisation density to the electric field, and includes both the real and imaginary parts of the complex electric permittivity variation. In the new version of gprMax a recursive convolution based method is used to express dispersive properties as apparent current density sources [GIA2014]_. A major advantage of this implementation is that it creates an inclusive susceptibility function that holds, as special cases, Debye, Drude and Lorentz materials. For further details see the :ref:`material commands section <materials>`.
 
 Realistic soils, heterogeneous objects and rough surfaces
 =========================================================

@@ -198,7 +198,7 @@ def test_antenna_power_uses_the_same_window_as_the_fields(tmp_path, feed):
         for pattern in patterns:
             pattern.outputs = ("gain", "realized_gain", "radiation_efficiency")
         if stop:
-            scene.add(g.Convergence(dft_tolerance=0.025, energy_tolerance=1e-3, consecutive=2))
+            scene.add(g.Convergence(dft_tolerance=0.025, energy_db=-30, consecutive=2))
         with _solve(scene, tmp_path / name, {"cpu_precision": "double"}) as output:
             return output.attrs["Iterations"], [pattern.result.fields for pattern in patterns]
 

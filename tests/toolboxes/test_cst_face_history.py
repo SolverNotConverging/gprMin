@@ -57,6 +57,18 @@ End With
 """
 
 
+def test_saved_endpoint_picks_do_not_change_ports(dipole):
+    picks = (
+        'Pick.NextPickToDatabase "1"',
+        'Pick.PickEndpointFromId "contacts:top", "3"',
+    )
+    expected = _parse(dipole, EDGE1, EDGE2, PORT)
+    actual = _parse(dipole, *picks, "Pick.ClearAllPicks", EDGE1, EDGE2, PORT)
+    assert actual.discrete == expected.discrete
+    with pytest.raises(ValueError, match="Pick.AddEdge"):
+        _parse(dipole, *picks, EDGE1, EDGE2, PORT)
+
+
 @pytest.mark.parametrize("invert", [False, True])
 def test_transverse_width_and_polarity(dipole, invert):
     project = _parse(dipole, EDGE1, EDGE2, PORT.replace('"False"', f'"{invert}"'))

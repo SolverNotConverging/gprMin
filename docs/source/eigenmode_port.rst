@@ -233,7 +233,7 @@ relative to the invariant axis, not the waveguide's propagation axis.
 It is distinct from naming a 3D waveguide mode TE10 or TE11.
 
 The modal solver uses a line cross-section in 2D and an area cross-section
-in 3D. Its propagating profiles are normalized to one watt per metre in 2D
+in 3D. Its propagating profiles are normalised to one watt per metre in 2D
 and one watt in 3D; the pulse amplitude scales those fields. A synthetic
 invariant mesh spacing does not specify a physical guide width.
 See :ref:`eigenmode-power` for the integrals and phase convention.
@@ -281,8 +281,8 @@ separating incident from outgoing waves at the monitor.
 
 Between anchors, the port interpolates the solved fields. For each channel,
 those fields must form a continuous basis across frequency. For example, if
-a channel represents an x-polarized mode, its field pattern can change with
-frequency, but interpolating it with the orthogonal polarization at the next
+a channel represents an x-polarised mode, its field pattern can change with
+frequency, but interpolating it with the orthogonal polarisation at the next
 anchor would launch the wrong field. Tracking establishes which solutions
 belong together and aligns their phases before interpolation.
 
@@ -352,7 +352,7 @@ cannot supply a one-watt travelling-wave source. Split disconnected
 propagating ranges into separate bands and inspect the validity masks.
 
 Two anchor banks serve different purposes. ``anchor_mode_valid`` selects
-propagating profiles for source injection and power normalization.
+propagating profiles for source injection and power normalisation.
 ``anchor_mode_reference_valid`` also admits tracked evanescent patterns, so a
 monitor can describe a decaying field even when it cannot treat that field
 as a power-carrying wave. Interpolation stays within a contiguous branch and
@@ -449,8 +449,7 @@ Hash command: #eigenmode_band
    #eigenmode_band: band 4e9 6e9 21 4.25e9 4.75e9
 
 The optional trailing values add output frequencies to the equally spaced
-frequencies selected by ``fmin``, ``fmax``, and ``points``. Square brackets
-denote optional arguments and are not typed into an input file.
+frequencies selected by ``fmin``, ``fmax`` and ``points``.
 ``transition`` and ``spectral_threshold`` are Python-only controls; the hash
 command uses their defaults.
 
@@ -524,7 +523,7 @@ coordinate. Point each port into the device to use the usual scattering
 convention. By default both driven and receiving ports follow field patterns
 across frequencies and check the field at the aperture edges. Use
 :ref:`tracking settings <eigenmode-tracking-settings>` to request additional
-window comparisons or choose a polarization.
+window comparisons or choose a polarisation.
 
 Use ``matched=False`` when the physical guide continues behind the port
 through the domain PML. Use ``matched=True`` when the feed ends at the
@@ -713,7 +712,7 @@ advance at every fine time step.
 The entire aperture and its staggered Yee stencil must lie strictly within
 the subgrid working region. No endpoint or adjacent normal magnetic plane may
 touch the HSG coupling surface or enter the auxiliary/PML region. A modal
-network cannot span different grids because its band and normalization are
+network cannot span different grids because its band and normalisation are
 local to the owning grid. Results appear under
 ``/subgrids/<subgrid ID>/eigenmode_ports/portN`` with fine ``dx_dy_dz`` and
 ``dt`` metadata; the CSV ends in ``_<subgrid ID>_sparameters.csv``.
@@ -798,7 +797,7 @@ To advance the fields on CUDA, pass ``gpu=[0]``. CUDA and native Metal
 combine the broadband profiles in one source launch per active electric or
 magnetic update at each source. Long records transfer consecutive blocks
 of envelope samples as the pulse advances, keeping GPU storage bounded.
-The aperture DFT accumulates on the device. Both optimizations apply
+The aperture DFT accumulates on the device. Both optimisations apply
 with the default CPU aperture solver.
 
 .. _eigenmode-measurements:
@@ -941,7 +940,7 @@ length does not need to fit into that 2 mm gap. Use the complete example for
 the geometry, NTFF setup, and commands to run and plot the results.
 
 An FDTD model with no eigenmode excitations can run when every eigenmode
-port has a matched guide. It records raw modal spectra without normalized
+port has a matched guide. It records raw modal spectra without normalised
 S-parameters. With ``geometry_only=True``,
 ports can be inspected without an excitation or matched guide. Combine an
 ``EigenmodeBand``, ``EigenmodePort``, and ``EigenmodeFieldOutput`` to export
@@ -1053,8 +1052,8 @@ Drive several channels coherently
 
 With automatic tracking, mode numbers label branches at the reference
 anchor nearest the band centre. Inspect the fields at both ports to identify
-the polarization or waveguide mode associated with each label. For the
-circular TE11 pair, use the same polarization convention at source and
+the polarisation or waveguide mode associated with each label. For the
+circular TE11 pair, use the same polarisation convention at source and
 receiver as in :ref:`eigenmode-example-7`.
 
 Add distinct ``EigenmodeExcitation`` channels with the same base waveform
@@ -1073,7 +1072,7 @@ single excitation with the following pair.
 The 90-degree phase difference puts the two drives in quadrature.
 Read the active reflection outputs for their combined state. To measure separate
 S-matrix columns, excite each channel independently. For nonorthogonal
-polarizations use the full power matrix to compute combined power. See :ref:`eigenmode-results`.
+polarisations use the full power matrix to compute combined power. See :ref:`eigenmode-results`.
 
 .. _eigenmode-results:
 
@@ -1118,7 +1117,7 @@ the coefficient check while carrying no forward real power on its own.
      - The incoming and outgoing amounts can be separated without a numerically ambiguous fit. A decaying field can still pass this check.
    * - ``power_wave_valid``
      - ``(M, F)``
-     - The coefficients are usable and also pass the physical power checks, including a usable modal power matrix. They can be used in power calculations with the normalization described below.
+     - The coefficients are usable and also pass the physical power checks, including a usable modal power matrix. They can be used in power calculations with the normalisation described below.
    * - ``coefficient_valid_S``
      - ``(M, F)``
      - The coefficients needed for this S ratio are usable, and the incident signal used as its denominator is strong enough to divide by.
@@ -1129,7 +1128,7 @@ the coefficient check while carrying no forward real power on its own.
 Near cutoff a reference field can exist even when the incoming and
 outgoing components are too similar to separate. At other frequencies the
 source signal can be too weak to form S. The incident floor is -60 dB
-relative to the peak in its reference-normalization class. See
+relative to the peak in its reference-normalisation class. See
 :ref:`eigenmode-measurement-theory` for the separation and ratio tests.
 
 Here ``F`` is the number of output frequencies and ``M`` is the number of
@@ -1169,7 +1168,7 @@ S, magnitude, dB magnitude, phase, ``coefficient_magnitude_squared``,
 ``coefficient_valid``, and ``power_wave_valid``. CSV masks refer to the ratio
 in that row. The active-S CSV uses these same two mask column names.
 
-For an orthogonal, power-normalized set of propagating modes, a coefficient's
+For an orthogonal, power-normalised set of propagating modes, a coefficient's
 magnitude squared gives its power, and an S-parameter's magnitude squared
 gives the corresponding power ratio. With non-orthogonal modes, the modes
 also contribute power through their interaction: use ``power_matrix`` and
@@ -1365,7 +1364,7 @@ the two-port run, for example:
 The same lookup works with multiple modes: a channel is always a port/mode
 pair, and the array indices are zero-based even though port and mode numbers
 are one-based. ``s`` contains complex amplitude ratios, including phase;
-use the coefficient mask instead when inspecting generalized below-cutoff
+use the coefficient mask instead when inspecting generalised below-cutoff
 responses rather than propagating power waves.
 
 Each case stores ``study/eigenmode_response/S_column`` with
@@ -1408,7 +1407,7 @@ Checking convergence of a port measurement
 ------------------------------------------
 
 Start with a geometry-only run. Check the wave direction, field tails,
-polarization at both ports and spectral coverage of the pulse. Then vary one
+polarisation at both ports and spectral coverage of the pulse. Then vary one
 setting at a time and compare the measured quantity over the required band.
 
 * Enlarge an open aperture to test truncation. Refine the spatial mesh to
@@ -1541,7 +1540,7 @@ change the :ref:`run call <eigenmode-open-guide>`.
   :ref:`coefficients near cutoff <eigenmode-port-cutoff>`.
 * Inspect :ref:`the circular pair <eigenmode-port-circular>` and
   :ref:`a branch crossing <eigenmode-port-crossing>` for changes in
-  polarization or mode order.
+  polarisation or mode order.
 
 Examples 1–6 write beside the script by default. Keep that location
 for their no-argument plotters. ``--output PATH`` changes the output
@@ -1650,7 +1649,7 @@ so ``frequencies`` brings the measurement count to 105.
 With ``anchors="auto"``, the port tracks the mode across the pulse
 spectrum. In the reference run midpoint refinement added 15 solves
 to the 10 initial anchors. The guards near 4.94 and 6.06 GHz were below
-cutoff. The monitor kept their fields as generalized references, while
+cutoff. The monitor kept their fields as generalised references, while
 one-watt source synthesis used the 23 propagating anchors. All 105
 measurement frequencies passed the coefficient and power-wave checks.
 
@@ -1660,12 +1659,12 @@ measurement frequencies passed the coefficient and power-wave checks.
    python -m examples.features.eigenmode_ports.example_3_antenna_and_farfield.horn_antenna
    python -m examples.features.eigenmode_ports.example_3_antenna_and_farfield.plot_results
 
-Inspect the feed polarization and geometry before the 3D run. The plotter
+Inspect the feed polarisation and geometry before the 3D run. The plotter
 writes ``horn_sparameters.png``, ``horn_farfield_3d.png``, and
 ``horn_principal_planes.png``. The main beam should point along +x. The xz
-cut is the E-plane and xy is the H-plane for the launched polarization.
+cut is the E-plane and xy is the H-plane for the launched polarisation.
 At 10 GHz the run gave S11 of −16.92 dB, directivity of 14.04 dBi and
-peak realized gain of 13.95 dBi along +x.
+peak realised gain of 13.95 dBi along +x.
 
 For antenna gain, enclose the antenna and feed aperture with the NTFF
 surface. Keep its faces in the homogeneous background and clear of metal
@@ -1674,7 +1673,7 @@ window and include each physical port, including passive ports, in
 ``NTFFAntennaPorts``.
 
 Directivity describes the radiation pattern. Gain includes radiation
-efficiency, and realized gain also includes feed mismatch. The closed surface
+efficiency, and realised gain also includes feed mismatch. The closed surface
 is possible because the region behind the physical feed is homogeneous air.
 Refine the mesh and vary the NTFF surface, feed length, auxiliary PML, and
 time window before using the values quantitatively.
@@ -1831,7 +1830,7 @@ Example 7: automatic circular TE11 tracking
 -------------------------------------------
 
 The two TE11 modes share an effective index. Compare the transverse
-electric vectors in the geometry preview to distinguish the polarizations.
+electric vectors in the geometry preview to distinguish the polarisations.
 The matched ports sit on the end faces of the PEC block at z = 24 mm
 and 64 mm. Only air extends into the domain PMLs. Automatic tracking
 finds the pair, and midpoint refinement adds anchors where needed.
@@ -1869,7 +1868,7 @@ guide and both domain PMLs. Both ports use automatic anchors,
 tracking and midpoint refinement. At the 14.45 GHz
 band centre, mode 3 is TE02 and mode 4 is TE10. Inspect the modal fields,
 launch either channel, then check modal S11/S21 and the off-centre probe's
-polarization. See :ref:`eigenmode-example-8` for both launched-mode runs
+polarisation. See :ref:`eigenmode-example-8` for both launched-mode runs
 and the tracking diagnostics.
 
 The :download:`Python model <../../examples/features/eigenmode_ports/example_8_C2v_square_anisotropic_crossing/auto_mode_crossing.py>`

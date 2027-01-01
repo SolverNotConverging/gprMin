@@ -3,17 +3,30 @@
 import warnings
 
 import numpy as np
-from scipy.constants import c
+from scipy.constants import c, epsilon_0
 
 import gprMax as g
+from gprMax.convergence import DEFAULT_DFT_TOLERANCE, DEFAULT_ENERGY_DB
 from gprMax.eigenmode_config import EigenmodeBandpassWaveform
 
 from .archive import evaluate
 from .materials import add_materials
-from .project import AXES, FACES, _scalar, source_channels
-from .terminals import add_terminals, volume_feeds
+from .project import AXES, FACES, _scalar, excitation_plan
+from .terminals import add_terminals, resolve_feeds
 
-DEFAULT_ROUND_TRIPS = 20
+_ROUND_TRIPS = 10
+DEFAULT_PML_DB = -120
+DEFAULT_MESH = "coarse"
+
+
+def _pml_settings(project, reflection_db):
+    """Vacuum UPML with cubic grading and a specified normal-incidence return."""
+    if not np.isfinite(reflection_db) or reflection_db >= 0:
+        raise ValueError("PML reflection target must be finite and negative in dB")
+    width = c / (4 * project.band[1])
+    # R = exp(-2 * integral(sigma / (epsilon_0 * c), dx)) for a round trip.
+    log_r = reflection_db * np.log(10) / 20
+    return width, -2 * epsilon_0 * c * log_r / width
 
 
 def _bounds(project, feeds):
@@ -96,20 +109,6 @@ def _reference_pulse(low, high, duration=np.inf):
     )
 
 
-def _modal_anchors(project, points, anchors, duration):
-    """Keep the display frequency without requesting a constant launch profile."""
-    low, high = project.band
-    extra = np.unique((*anchors, project.mode_frequency))
-    if not np.all((low <= extra) & (extra <= high)):
-        raise ValueError("CST modal anchors must lie in the project band")
-    sweep = np.linspace(low, high, points)
-    if all(np.isclose(sweep, f, rtol=8 * np.finfo(float).eps, atol=0).any() for f in extra):
-        return "auto"
-    # Explicit anchors must span the drive, including its Gaussian shoulders.
-    pulse = _reference_pulse(low, high, duration)
-    return (pulse.lower_stop, *extra, pulse.upper_stop)
-
-
 def _travel_index(project):
     """Estimate a slow bulk speed from the materials assigned to solids."""
     index = 1.0
@@ -127,14 +126,8 @@ def _travel_index(project):
     return float(index)
 
 
-def _automatic_limits(project, bounds, round_trips):
+def _automatic_limits(project, bounds):
     """Estimate travel across the full physical box before symmetry cuts or PML."""
-    if (
-        isinstance(round_trips, bool)
-        or not isinstance(round_trips, (int, np.integer))
-        or round_trips < 1
-    ):
-        raise ValueError("round_trips must be a positive integer")
     lo, hi, margin, _, _ = bounds
     diagonal = float(np.linalg.norm(hi - lo + 2 * margin))
     index = _travel_index(project)
@@ -142,32 +135,35 @@ def _automatic_limits(project, bounds, round_trips):
     pulse = _reference_pulse(*project.band)
     return dict(
         pulse_limit_s=20 * (2 * pulse.chi + pulse.dt),
-        domain_limit_s=int(round_trips) * transit,
+        domain_limit_s=_ROUND_TRIPS * transit,
         diagonal_m=diagonal,
         travel_index=index,
         round_trip_s=transit,
-        round_trips=int(round_trips),
+        round_trips=_ROUND_TRIPS,
     )
 
 
 def _resolve_transient(
-    project, duration, *, round_trips, energy_db, dft_tolerance, consecutive,
-    bounds=None, **feed_options,
+    project,
+    duration,
+    *,
+    energy_db,
+    dft_tolerance,
+    consecutive=3,
+    bounds=None,
 ):
     limits = None
     if duration is None:
         if bounds is None:
-            bounds = _bounds(project, volume_feeds(project, **feed_options))
-        limits = _automatic_limits(project, bounds, round_trips)
+            bounds = _bounds(project, resolve_feeds(project))
+        limits = _automatic_limits(project, bounds)
         duration = max(limits["pulse_limit_s"], limits["domain_limit_s"])
     if not np.isfinite(duration) or duration <= 0:
         raise ValueError("DGTD simulation time limit must be positive and finite")
     if energy_db is None:
         return duration, None, limits
-    if not np.isfinite(energy_db) or energy_db >= 0:
-        raise ValueError("Energy threshold must be negative dB")
     stopping = g.Convergence(
-        energy_tolerance=10.0 ** (energy_db / 10.0),
+        energy_db=energy_db,
         interval=0.5 / project.band[0],
         dft_tolerance=dft_tolerance,
         consecutive=consecutive,
@@ -176,20 +172,26 @@ def _resolve_transient(
 
 
 def transient_settings(
-    project, duration=None, *, round_trips=DEFAULT_ROUND_TRIPS,
-    energy_db=-40, dft_tolerance=1e-3, consecutive=3, **feed_options,
+    project,
+    duration=None,
+    *,
+    energy_db=DEFAULT_ENERGY_DB,
+    dft_tolerance=DEFAULT_DFT_TOLERANCE,
+    consecutive=3,
 ):
     """Return the time limit in seconds and the DGTD convergence policy.
 
     The automatic limit is the larger of 20 reference pulse widths and
-    round_trips traversals of the physical domain diagonal in both directions.
-    Supply the same feed dimensions as build_scene to include them in the box.
+    ten round trips along the physical domain diagonal.
     An explicit duration overrides both estimates. Set energy_db=None to
     disable early stopping and use the full window.
     """
     limit, policy, _ = _resolve_transient(
-        project, duration, round_trips=round_trips, energy_db=energy_db,
-        dft_tolerance=dft_tolerance, consecutive=consecutive, **feed_options,
+        project,
+        duration,
+        energy_db=energy_db,
+        dft_tolerance=dft_tolerance,
+        consecutive=consecutive,
     )
     return limit, policy
 
@@ -224,47 +226,32 @@ def _plane_wave(domain, project, lo, hi, margin):
     )
 
 
+def combination_drives(case):
+    return {(p, m): (amp, phase, 0) for p, m, amp, phase in case["drives"]}
+
+
 def build_scene(
     project,
     *,
     duration=None,
-    round_trips=DEFAULT_ROUND_TRIPS,
     refinements=0,
     order=2,
-    pml=0.020,
+    mesh=DEFAULT_MESH,
+    pml_db=DEFAULT_PML_DB,
     points=None,
-    max_size=None,
-    curvature_points=None,
-    anchors=(),
-    energy_db=-40,
-    dft_tolerance=1e-3,
+    energy_db=DEFAULT_ENERGY_DB,
+    dft_tolerance=DEFAULT_DFT_TOLERANCE,
     consecutive=3,
     drives=None,
-    feed_widths=None,
-    feed_radii=None,
-    feed_cylinder_radii=None,
-    load_cylinder_radii=None,
-    face_thicknesses=None,
-    load_radii=None,
-    load_widths=None,
-    feed_refinement=True,
-    angular_step=5,
     source=None,
     precision="native",
 ):
     """Map the saved band, PEC/dielectric solids, symmetry walls, ports and monitors.
 
-    Lengths and times are SI. The source is a one-based (port, mode) pair.
-    Duration overrides the pulse and round-trip limits in transient_settings.
-    Refinements selects up to two local mesh adaptation pilots before the
-    final transient.
-    Additional modal anchors (Hz) change the launch basis, never the field DFT bins.
-    Discrete line ports and lumped loads default to finite-radius lines sized
-    from the upper band edge. Set a line radius in feed_radii or load_radii.
-    For a tagged volume give a square width or a cylinder radius instead.
-    Rectangular face ports use a fitted zero-thickness sheet by default.
-    Set face_thicknesses in metres to extrude selected faces symmetrically.
-    Set feed_refinement=False to skip the local sizing trial around feeds.
+    Duration is in seconds. The mesh preset controls the tetrahedral sizing.
+    Line radii follow the upper band edge and available space. Rectangular
+    face ports retain their picked width as fitted sheets. Use run_project
+    to solve all selected channels or saved combinations.
     """
     if (
         isinstance(refinements, bool)
@@ -272,8 +259,7 @@ def build_scene(
         or not 0 <= refinements <= 2
     ):
         raise ValueError("Specify 0, 1 or 2 mesh refinements")
-    if pml <= 0:
-        raise ValueError("Specify a positive UPML thickness in metres")
+    pml, sigma = _pml_settings(project, pml_db)
     points = project.sweep_points if points is None else points
     scattering = project.plane_wave is not None
     if not project.solids or not (project.ports or project.discrete or scattering):
@@ -283,33 +269,25 @@ def build_scene(
             raise ValueError("Use a separate port-free plane-wave model for RCS")
         if any(kind != "none" for kind in project.symmetry.values()):
             raise ValueError("DGTD RCS requires a full model without symmetry planes")
-    elif drives is None:
-        if source is None:
-            selected = source_channels(project)
-            if len(selected) != 1:
-                raise ValueError("Select one source or use run_project for an automatic sweep")
-            source = selected[0]
+    elif drives is None and source is None:
+        cases = excitation_plan(project)
+        case = cases[0]
+        if len(cases) != 1 or len(case.get("channels", [])) > 1:
+            raise ValueError("Use run_project to solve multiple CST excitations")
+        if case["kind"] == "combination":
+            drives = combination_drives(case)
+        else:
+            source = case["channels"][0]
+    if source is not None and drives is None:
         drives = {tuple(source): (1, 0, 0)}
-    elif source is not None or not drives:
+    elif not scattering and (source is not None or not drives):
         raise ValueError("Specify either a source or a nonempty array of drives")
-    feeds = volume_feeds(
-        project,
-        feed_widths=feed_widths,
-        feed_radii=feed_radii,
-        feed_cylinder_radii=feed_cylinder_radii,
-        load_cylinder_radii=load_cylinder_radii,
-        face_thicknesses=face_thicknesses,
-        load_radii=load_radii,
-        load_widths=load_widths,
-    )
-    lines = ", ".join(gap.description for gap in feeds.values() if gap.face_axis is None)
-    faces = ", ".join(gap.description for gap in feeds.values() if gap.thickness is not None)
+    feeds = resolve_feeds(project)
+    lines = ", ".join(gap.description for gap in feeds.values() if gap.line)
     if lines:
         warnings.warn(
-            f"DGTD uses finite-radius lines or explicitly sized volume feeds ({lines}). "
-            "The cross section affects impedance and stays fixed during mesh refinement. "
-            "Known dimensions can override the automatic size using feed_widths, feed_radii, "
-            "load_widths or load_radii. The CST project retains its original terminals.",
+            f"DGTD uses finite-radius lines ({lines}). The inferred radius affects "
+            "impedance and stays fixed during mesh refinement.",
             UserWarning,
             stacklevel=2,
         )
@@ -321,19 +299,14 @@ def build_scene(
             UserWarning,
             stacklevel=2,
         )
-    if faces:
-        warnings.warn(
-            f"DGTD approximates CST discrete face ports with vacuum volume feeds ({faces}). "
-            "The extrusion preserves the face width. Impedance depends on the total thickness "
-            "normal to the face, set with face_thicknesses or --face-thickness-mm. "
-            "The CST project retains the original face ports.",
-            UserWarning,
-            stacklevel=2,
-        )
     bounds = _bounds(project, feeds)
     duration, stopping, _ = _resolve_transient(
-        project, duration, bounds=bounds, round_trips=round_trips,
-        energy_db=energy_db, dft_tolerance=dft_tolerance, consecutive=consecutive,
+        project,
+        duration,
+        bounds=bounds,
+        energy_db=energy_db,
+        dft_tolerance=dft_tolerance,
+        consecutive=consecutive,
     )
     for (port, mode), (amplitude, phase, delay) in (drives or {}).items():
         if (
@@ -349,6 +322,7 @@ def build_scene(
 
     domain = g.DGTDDomain(p1=clip(lo - margin - pml), p2=tuple(hi + margin + pml))
     domain.add(g.PMLThickness(thickness_m=pml))
+    domain.add(g.PMLCFS(sigmascalingprofile="cubic", sigmamax=sigma))
     for i in planes:
         axis = AXES[i]
         wall = "pmc" if project.symmetry[axis] == "magnetic" else "pec"
@@ -362,14 +336,15 @@ def build_scene(
             mesh_refinement=refinement,
         )
     )
+    # Scale the clearance cap with the preset (four edges per wavelength on coarse).
+    resolution = g.DGTDMesh(mesh).sizing(project.band[1]).elements_per_wavelength
     domain.add(
         g.DGTDMesh(
-            preset="coarse",
+            preset=mesh,
             max_frequency=project.band[1],
             geometry_order=1,
-            feed_refinement=feed_refinement,
-            curvature_points=curvature_points,
-            max_size=default_size if max_size is None else max_size,
+            feed_refinement=True,
+            max_size=default_size * 4 / resolution,
         )
     )
     far = project.frequencies("farfield")
@@ -379,7 +354,13 @@ def build_scene(
         # DGTD fits the Huygens faces. Keep both adjacent cells clear of the PML.
         guard = 0.9 * margin
         domain.add(g.Box(p1=clip(lo - guard), p2=tuple(hi + guard), material_id="free_space"))
-    assignments = add_materials(domain, project)
+    wall_band = project.band
+    if project.ports and any("conductivity" in m for m in project.materials.values()):
+        # The tracked bank includes the pulse shoulders. Allow a guard for
+        # sampled edges and the bilinear frequency map of the wall realization.
+        pulse = _reference_pulse(*project.band, duration)
+        wall_band = (0.95 * pulse.lower_stop, 1.05 * pulse.upper_stop)
+    assignments = add_materials(domain, project, wall_band=wall_band)
     for box in project.solids.values():
         lower = clip(box.lo)
         if np.any(np.asarray(box.hi) <= lower):
@@ -401,6 +382,10 @@ def build_scene(
             a, b = list(box.centre), list(box.centre)
             a[box.axis], b[box.axis] = box.lo[box.axis], box.hi[box.axis]
             domain.add(g.Cylinder(p1=tuple(a), p2=tuple(b), r=box.radius, **material))
+            if box.inner_radius:
+                # The native CAD partition assigns the last material at an
+                # overlap. Restore the vacuum bore before adding later solids.
+                domain.add(g.Cylinder(p1=tuple(a), p2=tuple(b), r=box.inner_radius, material_id="free_space"))
 
     low, high = project.band
     if points < 2 or any(not low <= f <= high for f in near + far + [project.mode_frequency]):
@@ -409,7 +394,7 @@ def build_scene(
     if scattering:
         _plane_wave(domain, project, lo, hi, margin)
     elif project.ports:
-        _add_ports(domain, project, clip, points, anchors, duration, drives)
+        _add_ports(domain, project, clip, points, drives)
     if near:
         # The selection includes the entire physical mesh. The CST viewer reads
         # element-local polynomials, so only the minimum Cartesian grid is needed.
@@ -417,12 +402,11 @@ def build_scene(
             g.DGTDVolumeDFT(clip(lo - margin), hi + margin, (2, 2, 2), near, save_tetrahedra=True)
         )
     if far:
-        if angular_step <= 0 or angular_step >= 180 or 180 % angular_step:
-            raise ValueError("Angular step must be a proper divisor of 180 degrees")
-        theta = np.arange(0, 181, angular_step)
-        phi = np.arange(0, 360, angular_step)
+        # DGTD samples the pattern for its own output. CST computes new
+        # directions from the surface currents stored in the .ffm file.
+        theta = np.arange(0, 181, 5)
+        phi = np.arange(0, 360, 5)
         domain.add(g.NTFFSurface(*inner, "box", origin=(0, 0, 0)))
-        # CST recomputes the angular pattern from the complex Huygens surface.
         domain.add(g.NTFFFrequencyTransform("box", "radiation", far, save_surface_dft=True))
         domain.add(
             g.NTFFFarField(
@@ -440,11 +424,20 @@ def build_scene(
     return scene
 
 
-def _add_ports(domain, project, clip, points, anchors, duration, drives):
+def _add_ports(domain, project, clip, points, drives):
     low, high = project.band
-    domain.add(g.EigenmodeBand(id="cst", fmin=low, fmax=high, points=points))
-    # Keep CST's display frequency in the basis even for an even-length sweep.
-    modal_anchors = _modal_anchors(project, points, anchors, duration)
+    # Power normalization needs modal waves at the exact far-field frequencies.
+    # Avoid a second bin when unit conversion differs by a few ulps.
+    sweep = np.linspace(low, high, points)
+    extra = tuple(
+        hz
+        for hz in project.frequencies("farfield")
+        if not np.isclose(sweep, hz, rtol=8 * np.finfo(float).eps, atol=0).any()
+    )
+    domain.add(g.EigenmodeBand(id="cst", fmin=low, fmax=high, points=points, frequencies=extra))
+    # Matched guide lengths come from their own axial mesh. Keep automatic
+    # damping there instead of applying the outer vacuum layer's conductivity.
+    domain.add(g.PMLCFS(profile_id="cst_guide", sigmascalingprofile="cubic"))
     for port in project.ports.values():
         domain.add(
             g.EigenmodePort(
@@ -453,12 +446,17 @@ def _add_ports(domain, project, clip, points, anchors, duration, drives):
                 p1=clip(port.lo),
                 p2=port.hi,
                 direction="-" if port.orientation.endswith("max") else "+",
-                matched=True,
-                anchors=modal_anchors,
+                matched={"pml_profile": "cst_guide"},
+                anchors="auto",
                 tracking="auto",
                 tracking_config={
                     "midpoint_refinement": True,
-                    "max_solves": max(400, 8 * (points + len(anchors) + 1)),
+                    # The pulse can cross a sharp modal cutoff outside the
+                    # sweep. Allow local bisection down to the loss bandwidth
+                    # without adding uniform samples or relaxing overlap.
+                    "max_depth": 18,
+                    "min_relative_step": 5e-7,
+                    "max_solves": max(400, 8 * (points + len(extra) + 1)),
                 },
             )
         )

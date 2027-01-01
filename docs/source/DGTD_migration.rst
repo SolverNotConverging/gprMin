@@ -527,50 +527,49 @@ Use ``gpu_precision="double"`` for double fields on hybrid Metal/OpenMP, or
 Shared units and defaults
 -------------------------
 
-* Use metres and seconds. One argument to either domain gives its extent
-  from the origin. For 2D use ``inf`` for the invariant axis and specify
-  ``DomainMode("TM")`` or ``DomainMode("TE")``. Give all three spacings,
-  including the thickness represented by one invariant layer. A finite
-  Yee domain with one cell along one axis selects TM. An explicit
-  ``DomainMode("3D")`` in that case triggers an ignored-setting warning.
-  Use at least two cells along every active axis.
-  If the extent rounds to a different size on a Yee grid, the settings
-  warning shows the requested and realized dimensions in metres.
-* With ``Discretisation``, automatic DGTD sizing uses the ``normal`` preset
-  and limits element size to twice the smallest active spacing
-  :math:`\Delta_{\min}`. The :ref:`design band <dgtd-args-mesh>` also
-  limits size in each material. When no band is available, a warning
-  gives the nominal free-space frequency :math:`c/(10\Delta_{\min})` used
-  for sizing. An explicit ``DGTDMesh`` or an imported ``.msh`` takes
-  precedence over automatic sizing.
-* On Yee and on DGTD with a reference spacing, the default PML has ten
-  cells on each active, unsymmetrized face. Without a reference spacing,
-  standalone DGTD defaults to zero PML thickness. An explicit count then
-  measures median mesh edge lengths.
-  ``PMLThickness`` converts counts to physical depth per axis using the
-  reference spacing. DGTD uses Cartesian UPML within the domain. Set zero
-  thickness for a closed PEC domain. A simple unnamed scene-level
-  formulation for the other solver falls back to the native formulation
-  with a warning. Incompatible custom profiles require an explicit choice.
-* With a reference spacing, ``PlaneWave`` with ``m_vec`` and
-  ``DiscretePlaneWaveVector`` both use a direction proportional to
-  ``(mx/dx, my/dy, mz/dz)``. In native DGTD it follows ``m_vec``.
-  The preview shows the normalized vector. DGTD preserves physical scan
-  increments. Yee steps are rounded to cells and reported in metres.
-* For standalone DGTD with a reference spacing, gprMax multiplies the
-  electric dipole current by one edge length to obtain its moment. The
-  magnetic dipole already specifies a moment. In 2D both moments are
-  divided by the invariant thickness. Inside a DGTD subgrid or on a
-  standalone domain without a reference spacing, supply the moments
-  directly. See :ref:`dgtd-point-dipoles` for units and source placement.
-* Use ``TimeWindow(time=...)`` to compare the same physical duration.
-  ``TimeStepStabilityFactor`` scales each solver's own default step.
-  The DGTD report shows the factor and the resulting Courant number.
-  A nondefault ``lts_levels`` has no effect with ``rk4``, ``ab3`` or
-  ``verlet`` and triggers an ignored-setting warning.
-  Interpolate receiver traces using their ``SampleInterval`` and
-  ``TimeSampleOffset`` attributes before comparing. DGTD records the
-  reference spacing in ``/dgtd`` as ``reference_spacing_m``.
+Use metres and seconds. One domain argument gives the extent from the
+origin. For a 2D model, set the invariant extent to ``inf`` and use
+``DomainMode("TM")`` or ``DomainMode("TE")``. Keep at least two cells
+along each active Yee axis.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 41 41
+
+   * - Setting
+     - Yee or standalone DGTD with ``Discretisation``
+     - Native DGTD or ``SubGridDGTD``
+   * - Mesh
+     - Give all three spacings, including the invariant thickness. Automatic DGTD sizing uses the ``normal`` preset and caps element size at :math:`2\Delta_{\min}`. The :ref:`design band <dgtd-args-mesh>` also limits the size in each material.
+     - Use ``DGTDMesh`` or import a ``.msh`` file. Either takes precedence over automatic sizing from a reference spacing.
+   * - PML
+     - Ten cells on each active face without symmetry. Counts convert to depths using the spacing along each axis.
+     - Standalone DGTD defaults to zero thickness. Explicit counts measure median edge lengths. A subgrid couples to its host at its boundary.
+   * - Plane-wave direction
+     - ``PlaneWave`` with ``m_vec`` and ``DiscretePlaneWaveVector`` use a direction proportional to ``(mx/dx, my/dy, mz/dz)``.
+     - Use ``m_vec`` directly. The preview shows the normalised vector.
+   * - Scan steps
+     - Yee rounds steps to whole cells and reports the distance in metres. Standalone DGTD preserves the specified distance.
+     - DGTD preserves physical increments.
+   * - Dipoles
+     - Standalone DGTD multiplies electric current by one edge length to obtain the moment. The magnetic input already gives a moment. In 2D, both moments are divided by the invariant thickness.
+     - Supply the :ref:`dipole moments <dgtd-point-dipoles>` directly.
+   * - Time step
+     - ``TimeStepStabilityFactor`` scales each solver's default step. Use ``TimeWindow(time=...)`` to compare equal durations.
+     - The DGTD report gives the stability factor and Courant number. Only local stepping uses ``lts_levels``.
+
+A finite Yee domain one cell thick selects TM. An explicit
+``DomainMode("3D")`` then triggers a warning. Check the reported dimensions
+when the grid rounds the extent. Without a design band, automatic DGTD
+sizing reports the nominal frequency :math:`c/(10\Delta_{\min})`.
+
+DGTD uses Cartesian UPML inside the domain. Set the thickness to zero for
+a closed PEC domain. A simple unnamed formulation for another solver
+falls back to the native one with a warning. Choose compatible custom
+profiles explicitly.
+
+Before comparing receiver traces, align them using ``SampleInterval``
+and ``TimeSampleOffset``. DGTD records ``reference_spacing_m`` in ``/dgtd``.
 
 Without an explicit Yee spacing, the Python API uses the pitch recorded
 in ``GeometryObjectsRead`` files, or estimates an initial resolution from

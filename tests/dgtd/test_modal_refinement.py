@@ -10,7 +10,7 @@ from scipy.constants import c, epsilon_0, mu_0
 import gprMax as g
 from gprMax.dgtd.backends import OpenMP
 from gprMax.dgtd.line_modes import LineApertureFEM
-from gprMax.dgtd.modal_refinement import ModalBank, initial_frequencies, tracking_vectors
+from gprMax.dgtd.modal_refinement import ModalBank, initial_frequencies, spectral_groups, tracking_vectors
 from gprMax.dgtd.native_ports import NativePorts
 from gprMax.dgtd.port_tracking import _assign
 from gprMax.dgtd.ports2d import _solve_band
@@ -19,6 +19,19 @@ from gprMax.eigenmode_tracking import _assign_step, _tracking_vectors
 from gprMax.mode2d import mode2d_geometry
 from tests.dgtd.test_dgtd_port_order import _port, _rings
 from tests.dgtd.test_dgtd_vector_modes import _second_mode_guide, rectangle
+
+
+def test_spectral_groups_use_complex_squared_indices_and_preserve_branch():
+    # With k0 = 1 these propagation constants are also the effective indices.
+    frame = SimpleNamespace(frequency=c / (2 * np.pi), beta=np.array([2, 2.00002]))
+    assert not list(spectral_groups(frame, 1e-5))
+    (group, spread), = spectral_groups(frame, 3e-5)
+    assert group == (0, 1)
+    assert spread == pytest.approx(abs(2.00002**2 - 4) / 2.00002**2)
+    frame.beta = np.array([1 - 1e-3j, 1 + 1e-3j])
+    assert not list(spectral_groups(frame, 1e-5))
+    frame.beta = np.array([1 - 1e-3j, -1 + 1e-3j])
+    assert not list(spectral_groups(frame, 1e-5))
 
 
 @pytest.mark.parametrize("correlation", [0.85, 0.95])
@@ -39,7 +52,7 @@ def test_matching_agrees_with_yee(correlation):
     config = EigenmodeTrackingConfig()
     roots = -np.ones(1)
     assigned, scores = _assign_step(old, new, roots, roots, config, roots)
-    _, dg_scores, _ = _assign(frame, old, new, 0.02, 0.8, config, frame)
+    _, dg_scores = _assign(frame, old, new, 0.02, 0.8, config, frame)
     np.testing.assert_allclose(dg_scores, scores)
     assert (assigned[0] < 0) == (correlation**2 < config.tracking_overlap)
 

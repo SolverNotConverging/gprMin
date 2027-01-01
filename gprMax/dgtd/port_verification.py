@@ -11,10 +11,10 @@ import numpy as np
 from scipy.constants import c
 from scipy.optimize import linear_sum_assignment
 
-from gprMax.eigenmode_tracking import _persistent_groups, field_products, matched_beta_drift
+from gprMax.eigenmode_tracking import field_products, matched_beta_drift
 
 from .line_modes import LineApertureFEM
-from .modal_refinement import tracking_vectors
+from .modal_refinement import spectral_groups, tracking_vectors
 from .port_projection import _TRACES
 from .vector_modes import ApertureFEM
 
@@ -104,7 +104,7 @@ class VerificationMesh:
         # span, using the smallest squared cosine of the principal angles.
         groups = getattr(base, "groups", ())
         if groups:
-            clusters = _persistent_groups(trial.beta / k0, config.cluster_gap)
+            clusters = {frozenset(block) for block, _ in spectral_groups(trial, config.cluster_gap)}
         for group in groups:
             ids = np.asarray(group)
             members = other[ids]
@@ -114,7 +114,7 @@ class VerificationMesh:
             overlap[ids], drift[ids] = _compare_block(
                 a[:, ids], b[:, members], base.beta[ids], beta[ids], k0
             )
-            available[ids] = any(set(block) == set(members) for block in clusters)
+            available[ids] = frozenset(members) in clusters
         edge = np.zeros_like(drift)
         if self.edge is not None:
             edge = _edge_fraction(trial, self.fem.mass, self.edge)[other]

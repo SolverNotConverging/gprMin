@@ -48,7 +48,7 @@ def test_full_band_floor_preserves_legacy_and_rejects_single_weak_bin(tmp_path, 
         scene.add(obj)
     if backend == "cpu":
         # The full-band reference must use just the completed part of the trace.
-        scene.add(g.Convergence(dft_tolerance=0.01, energy_tolerance=0.01, interval=7e-11, consecutive=2))
+        scene.add(g.Convergence(dft_tolerance=0.01, energy_db=-20, interval=7e-11, consecutive=2))
     requests = {}
     for method, transform, far in (
         ("ksir", g.KSIRFrequencyTransform, g.KSIRFarField),

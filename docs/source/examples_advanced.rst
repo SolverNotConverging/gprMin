@@ -15,7 +15,7 @@ The eight numbered examples under ``examples/features/eigenmode_ports`` progress
 from straight and curved guides to a closed-surface horn, a complete modal
 matrix study, a phase-steered array and a guide crossing cutoff. Examples 7
 and 8 show how the default tracker detects a circular TE11 pair and follows
-two polarized branches through a crossing in an anisotropic guide.
+two polarised branches through a crossing in an anisotropic guide.
 :doc:`eigenmode_port` provides a step-by-step tutorial for users who primarily
 want S-parameters and far fields.
 
@@ -236,7 +236,7 @@ More information, including adding surface water and vegetation, can be found in
 Using subgrid(s)
 ================
 
-Including finely detailed objects or regions of high dielectric strength in FDTD modeling can dramatically increase the computational burden of the method. This is because the conditionally stable nature of the algorithm requires a minimum time step for a given spatial discretization. Thus, when the spatial discretization is lowered, either to reduce numerical dispersion or include small-sized features, the time step must be reduced. Also, the number of spatial cells is increased. One approach to reducing the overall computational cost is to introduce local finely discretized regions into a coarser finite-difference grid. This approach is known as subgridding. The computing time is reduced since there are fewer cells to solve. Also, there are fewer iterations since the coarse time step is maintained in the coarse region. gprMax uses a new Huygens subgridding (HSG) algorithm with a novel artificial loss mechanism called the switched Huygens subgridding (SHSG). For a detailed description of subgridding and the SHSG method please read [HAR2021]_.
+Including finely detailed objects or regions of high dielectric strength in FDTD modelling can dramatically increase the computational burden of the method. This is because the conditionally stable nature of the algorithm requires a minimum time step for a given spatial discretisation. Thus, when the spatial discretisation is lowered, either to reduce numerical dispersion or include small-sized features, the time step must be reduced. Also, the number of spatial cells is increased. One approach to reducing the overall computational cost is to introduce local finely discretised regions into a coarser finite-difference grid. This approach is known as subgridding. The computing time is reduced since there are fewer cells to solve. Also, there are fewer iterations since the coarse time step is maintained in the coarse region. gprMax uses a new Huygens subgridding (HSG) algorithm with a novel artificial loss mechanism called the switched Huygens subgridding (SHSG). For a detailed description of subgridding and the SHSG method please read [HAR2021]_.
 
 Subgridding functionality requires using our :ref:`Python API <input-api>`.
 

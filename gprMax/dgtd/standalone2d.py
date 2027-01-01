@@ -357,7 +357,7 @@ def _advance(backend, op, medium, objects, plan, h5):
             ports=len(ports.modal), terminals=len(ports.terminals.bound), surfaces=len(waves.monitors),
         )
     tic = perf_counter()
-    with diagnostics.progress(steps, pilot=plan.pilot) as bar:
+    with diagnostics.progress(steps, pilot=plan.pilot, stopping=stopping) as advance_progress:
         for i in range(steps):
             if stepper.expand is not None:
                 stepper.expand()
@@ -380,8 +380,8 @@ def _advance(backend, op, medium, objects, plan, h5):
                     request.sample(field_state, i)
                 if check:
                     converged = stopping.check(i, field_state if device_energy else state)
-            if bar is not None:
-                diagnostics.sample_completed(bar, converged)
+            if advance_progress is not None:
+                advance_progress()
             if converged or i + 1 == steps:
                 if plan.pilot is None:
                     stepper.final_current()

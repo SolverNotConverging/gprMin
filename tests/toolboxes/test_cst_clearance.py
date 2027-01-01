@@ -29,7 +29,7 @@ def _dipole(spaces=(), *, unit="mm", boundary="", reset=""):
 
 def _domain(model, **options):
     with pytest.warns(UserWarning, match="face ports"):
-        return build_scene(model, pml=0.012, **options).dgtd_domain
+        return build_scene(model, **options).dgtd_domain
 
 
 @pytest.mark.parametrize(
@@ -44,7 +44,7 @@ def _domain(model, **options):
 def test_dipole_expanded_open_domain(space, extent_mm):
     # SimulationDomain in the CST 2024.5 model.gex files at 1/4, 1/2 and 3/4 wavelength.
     domain = _domain(_dipole([space] * 6))
-    expected = np.array(extent_mm) * 1e-3 + 0.012
+    expected = np.array(extent_mm) * 1e-3 + c / (4 * 3e9)
     np.testing.assert_allclose(domain.p1, -expected, atol=4e-9, rtol=0)
     np.testing.assert_allclose(domain.p2, expected, atol=4e-9, rtol=0)
     base = _domain(_dipole())
@@ -55,9 +55,9 @@ def test_dipole_expanded_open_domain(space, extent_mm):
 def test_manual_clearance_uses_saved_units_and_parameters():
     model = _dipole(["2*pad"] * 6, unit="cm", boundary=' .MinimumDistancePerWavelength "2"')
     domain = _domain(model)
-    np.testing.assert_allclose(domain.p2, np.array([0.02, 0.02, 0.25]) + 0.06 + 0.012)
+    np.testing.assert_allclose(domain.p2, np.array([0.02, 0.02, 0.25]) + 0.06 + c / (4 * 3e9))
     assert domain.mesh.max_size == c / 2.5e9 / 2 / 3
-    assert _domain(model, max_size=0.003).mesh.max_size == 0.003
+    assert _domain(model, mesh="fine").mesh.max_size < domain.mesh.max_size
 
 
 def test_background_reset_clears_earlier_spacing():

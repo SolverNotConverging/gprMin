@@ -1,7 +1,9 @@
 """Terminal summaries follow the realised DGTD mesh and output clock."""
 
 import logging
+import math
 from dataclasses import replace
+from threading import Event, current_thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,6 +12,7 @@ import pytest
 
 import gprMax as g
 from gprMax import config
+from gprMax.convergence import _checks_remaining, _remaining_time, convergence_progress
 from gprMax.dgtd import diagnostics
 from tests.dgtd.test_mesh_refinement import scene_for
 from tests.test_shared_convergence import _scene as lossy_scene
@@ -88,12 +91,17 @@ def test_progress_and_logging_controls(options, bar, info, tmp_path, capsys):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("domain", [g.Domain, g.DGTDDomain])
-def test_early_stop_counts_last_sample_and_logs_original_budget(domain, tmp_path, capsys):
+@pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_early_stop_counts_last_sample_and_logs_original_budget(domain, backend, tmp_path, capsys, request):
     if domain is g.DGTDDomain:
         pytest.importorskip("gmsh")
     policy = g.Convergence(interval=1e-10, consecutive=2)
     scene = lossy_scene("TM", policy, domain=domain)
-    g.run(scenes=[scene], outputfile=tmp_path / "early", log_level=20)
+    options = {"gpu": [request.getfixturevalue("gpu_device")]} if backend == "cuda" else {}
+    with patch("gprMax.model.get_terminal_width", return_value=80), patch.object(
+        diagnostics, "get_terminal_width", return_value=80
+    ):
+        g.run(scenes=[scene], outputfile=tmp_path / "early", log_level=20, **options)
     output = capsys.readouterr().out
     with h5py.File(tmp_path / "early.h5") as h5:
         assert h5.attrs["time_loop_seconds"] > 0
@@ -105,9 +113,12 @@ def test_early_stop_counts_last_sample_and_logs_original_budget(domain, tmp_path
             f"{n}/{n}" in line and "100%" in line and "converged" in line
             for line in output.splitlines()
         )
+        dft = report["relative_dft_change"][-1]
+        db = 10 * math.log10(report["relative_energy"][-1])
+        assert f"converged, DFT {dft:.2e} E {db:.1f} dB 2/2" in output
         if domain is g.DGTDDomain:
             assert f"DGTD converged at {counts} samples" in output
-            assert f"relative energy {report['relative_energy'][-1]:.6g}" in output
+            assert f"final energy {db:.1f} dB" in output
         else:
             assert f"FDTD converged after {counts} steps" in output
 
@@ -198,3 +209,87 @@ def test_progress_without_simulation_settings(monkeypatch, simulation):
     monkeypatch.setattr(config, "sim_config", simulation)
     with diagnostics.progress(5) as bar:
         assert bar is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("domain", [g.Domain, g.DGTDDomain])
+@pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_live_checkpoint_log_matches_history(domain, backend, tmp_path, capsys, request):
+    if domain is g.DGTDDomain:
+        pytest.importorskip("gmsh")
+    options = {"gpu": [request.getfixturevalue("gpu_device")]} if backend == "cuda" else {}
+    scene = lossy_scene("TM", g.Convergence(interval=1e-10, consecutive=2), domain=domain)
+    g.run(scenes=[scene], outputfile=tmp_path / "live", log_level=20, hide_progress_bars=True, **options)
+    solver = "DGTD" if domain is g.DGTDDomain else "FDTD"
+    records = [line for line in capsys.readouterr().out.splitlines() if f"{solver} convergence at" in line]
+    with h5py.File(tmp_path / "live.h5") as h5:
+        group = h5["dgtd/convergence" if domain is g.DGTDDomain else "convergence"]
+        assert len(records) == len(group["time_s"]) > 1
+        assert "DFT pending" in records[0]
+        for i, line in enumerate(records):
+            assert f"t={group['time_s'][i]:.6g} s" in line
+            if i:
+                assert f"DFT {group['relative_dft_change'][i]:.2e}" in line
+            energy = group["relative_energy"][i]
+            db = 10 * math.log10(energy) if energy else -math.inf
+            assert f"energy {db:.1f} dB, passes {group['consecutive_passes'][i]}/2" in line
+
+
+def test_slow_terminal_does_not_block_new_samples():
+    from io import StringIO
+
+    from tqdm import tqdm
+
+    entered, release = Event(), Event()
+    monitor = SimpleNamespace(history=[], spec=g.Convergence(consecutive=1), dt=0.1, stride=1, eligible=0.0)
+    main = current_thread()
+    with tqdm(total=20, file=StringIO(), ncols=120) as bar:
+        set_text = bar.set_postfix_str
+
+        def slow_display(text, **kwargs):
+            if current_thread() is not main:
+                entered.set()
+                release.wait(3)
+            set_text(text, **kwargs)
+
+        bar.set_postfix_str = slow_display
+        with convergence_progress(monitor, bar, "DGTD") as advance:
+            monitor.history.append((0.1, 1., 1., math.inf, 0))
+            advance()
+            try:
+                assert entered.wait(2)
+                monitor.history.append((0.2, 0., 0., 0., 1))
+                advance()
+            finally:
+                release.set()
+        assert bar.n == bar.total == 2
+        assert bar.postfix == "converged, DFT 0.00e+00, energy -inf dB, passes 1/1"
+
+
+def test_eta_uses_slower_decay_and_remaining_passes():
+    policy = g.Convergence(energy_db=-60, dft_tolerance=1e-3, consecutive=3)
+    monitor = SimpleNamespace(spec=policy, dt=0.1, stride=10, eligible=0.0)
+    # At t=4 the energy needs three more checks, DFT needs two. A further
+    # two passing checks are required. Half the next interval has elapsed.
+    rows = [(i + 1, 1., 10. ** -i, 10. ** (-i / 2 - 0.5), 0) for i in range(4)]
+    assert _checks_remaining(rows, policy, 5) is None
+    assert _checks_remaining(rows, policy, 0) == 5
+    assert _remaining_time(monitor, rows, 45, 200, 45, initial_sample=False) == "ETA ~00:45"
+    assert _remaining_time(monitor, rows, 46, 200, 46, initial_sample=True) == "ETA ~00:45"
+    assert _remaining_time(monitor, rows, 45, 50, 45, initial_sample=False) == "window ~00:05"
+    rows.append((5., 1., 1e-7, 1e-4, 2))
+    assert _checks_remaining(rows, policy, 0) == 1
+    assert _remaining_time(monitor, rows, 55, 200, 55, initial_sample=False) == "ETA ~00:05"
+
+
+@pytest.mark.parametrize("values", [
+    [math.inf, 1., .1, .01], [0., 0., 0., 0.], [.01, .02, .04, .08],
+    [.1, .2, .1, .2], [.1, .1, .1, .1],
+])
+def test_eta_falls_back_to_window_for_unresolved_trends(values):
+    policy = g.Convergence()
+    rows = [(i + 1, 1., 1e-8, value, 0) for i, value in enumerate(values)]
+    assert _checks_remaining(rows, policy, 0) is None
+    monitor = SimpleNamespace(spec=policy, dt=1., stride=1, eligible=0.)
+    assert _remaining_time(monitor, rows, 4, 100, 2, initial_sample=False) == "window ~00:48"
+    assert _remaining_time(monitor, rows, 100, 100, 50, initial_sample=False) == ""

@@ -132,7 +132,7 @@ The ``tests.yml`` workflow runs ``-m unit`` on multiple platforms.
 In ``pytest.yml`` a dedicated job runs ``-m "not gpu"`` on ``tests/dgtd``
 and ``tests/test_guide_examples.py``. Four parallel jobs exclude both
 paths and run ``-m "not unit and not gpu and not slow"``. The required
-``CPU tests`` check passes only when all four jobs succeed.
+``CPU tests`` check requires all four partitions and the DGTD job to pass.
 
 GPU tests require a separate run. Distributed fractal tests use Python 3.12
 with FFTW and ``mpi4py-fft``. Parallel geometry and snapshot tests also
@@ -257,7 +257,7 @@ model inputs and the saved angular cuts.
 The higher-resolution drivers in ``testing/validation`` compare normal-incidence
 plane-wave reflection, Hertzian-dipole fields and antenna metrics, and PEC or
 dielectric sphere RCS with independent Fresnel, dipole, and Mie solutions. The
-partial-cutoff rectangular-waveguide model compares generalized TE10
+partial-cutoff rectangular-waveguide model compares generalised TE10
 transmission magnitude and phase directly with
 :math:`S_{21}=\exp(-j\beta L)`.
 The planar-layered NTFF case compares a Huygens surface crossing two material

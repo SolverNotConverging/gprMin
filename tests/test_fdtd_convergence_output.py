@@ -56,7 +56,7 @@ def test_voltage_port_uses_only_completed_samples(
     policy = g.Convergence(
         frequencies=(5e9,),
         dft_tolerance=0.01,
-        energy_tolerance=0.01,
+        energy_db=-20,
         interval=5e-11,
         consecutive=2,
     )

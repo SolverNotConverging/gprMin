@@ -11,6 +11,48 @@ Start with the :ref:`buried pipe <dgtd-ascan>` below or run the
 model, see :ref:`dgtd-migration`. The :ref:`command tables <dgtd-api-reference>`
 show which objects belong on the scene and which go inside a region.
 
+Choosing a solver
+=================
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 30 25 27
+
+   * - Solver
+     - When to use it
+     - Input
+     - Acceleration
+   * - Yee FDTD
+     - A Cartesian grid resolves the whole model.
+     - ``.in`` file or Python scene
+     - CUDA, OpenCL or Metal. MPI supports task farming and domain decomposition.
+   * - HSG subgrid
+     - A small region needs finer Yee cells.
+     - Python with ``SubGridHSG`` and ``subgrid=True``
+     - CUDA or Metal. No MPI domain decomposition.
+   * - DGTD subgrid
+     - A curved interface or antenna needs a fitted mesh inside a Yee model.
+     - Python with ``SubGridDGTD``. Omit ``subgrid=True`` for DGTD alone.
+     - CUDA or Metal. No MPI domain decomposition.
+   * - Standalone DGTD
+     - Fit the whole model with triangles or tetrahedra.
+     - Python with ``DGTDDomain``
+     - CUDA, Metal or :ref:`MPI domain decomposition <dgtd-mpi>`.
+
+.. note::
+
+   **Prerequisites and platform limits**
+
+   The standard installation includes DGTD. pip installs Gmsh wheels
+   on x86-64 Linux and Windows and on Intel and Apple Silicon Macs.
+   Minimal Linux installations may need ``libGLU.so.1``. On ARM Linux,
+   install the Gmsh Python module separately. For STEP imports, install
+   ``gprMax[step]``. See :doc:`DGTD_performance` for the ``cuda``,
+   ``metal`` and ``mpi`` extras. Distributed DGTD requires fixed-duration
+   RK4, native precision and either a triangular mesh or straight
+   tetrahedra (``geometry_order=1``).
+
+
 .. toctree::
    :maxdepth: 1
    :caption: Getting started
@@ -72,7 +114,7 @@ the antennas centred over a metal pipe. One transmission gives a trace
 of the electric field against time, called an **A-scan**. The same
 script moves the antennas to collect a :ref:`B-scan <dgtd-pipe>`.
 
-Install gprMax with DGTD support, Gmsh, NumPy, h5py and Matplotlib.
+The example uses gprMax, Gmsh, NumPy, h5py and Matplotlib.
 Run from the directory containing ``examples/``. Alternatively, download
 :download:`run.py <../../examples/dgtd/buried_pipe/run.py>` and run
 ``python run.py --single --output runs/centre`` in a fresh directory.

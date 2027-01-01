@@ -41,7 +41,7 @@ profile. Choose ``constant`` or a polynomial from ``linear`` through
 ``octic``. The ``forward`` direction increases conductivity towards
 the terminating wall. The ``reverse`` direction puts the highest
 conductivity near the entrance. A smooth rise from zero usually gives a
-smaller reflection from the discretized layer.
+smaller reflection from the discretised layer.
 
 .. code-block:: python
 

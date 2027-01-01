@@ -72,27 +72,51 @@ can change the response even when the mesh and wall names are identical.
 The ``testing/dgtd/compare_integrators.py`` script checks these attributes
 and the physical recording window before comparing benchmark outputs.
 
-For a broadband pulse, the standalone solver can check whether a longer
-record still changes the measured spectrum. Set a generous maximum
-``TimeWindow`` and add a convergence policy to the scene. In this
-monopole example, the eigenmode port supplies its analysis band and the
-NTFF monitor supplies its three radiation frequencies.
+Configure early stopping
+------------------------
+
+Standalone DGTD and FDTD runs use the full ``TimeWindow`` unless you add a
+convergence policy. To enable early stopping, add ``scene.add(g.Convergence())``
+before ``g.run``. The following call sets the same defaults explicitly.
 
 .. code-block:: python
 
    scene.add(g.Convergence(
-       dft_tolerance=1e-3, energy_tolerance=1e-6, consecutive=3))
+       dft_tolerance=1e-2,
+       energy_db=-30,
+       consecutive=3,
+   ))
 
-For a DGTD-only input, ``DGTDSolver(convergence=g.Convergence(...))``
-also selects this policy. Use one form per scene. See :ref:`shared-convergence`
-for frequency inference and the corresponding Yee outputs.
+The complex DFT must change by at most 1% between checks. The field
+energy must fall at least 30 dB below its sampled peak. Both conditions
+must hold for three consecutive checks after the drive has decayed.
+The monopole example uses the frequencies from its eigenmode port and
+NTFF monitor.
 
-The solver checks two quantities. It compares the complex DFT at successive
-checkpoints for the monitored receiver and terminal traces, port waves and
-radiation surfaces. It also integrates electric and magnetic field energy
-over the mesh and compares it to the highest energy observed at a checkpoint.
-Both ratios must meet their tolerances for the specified number of consecutive
-intervals after the drive has decayed. For dipoles and driven terminals,
+To tighten the limits to 0.5% and −40 dB, use the following policy
+in place of the default one. A more negative ``energy_db`` requires
+a lower residual energy. The solver evaluates the energy level as
+:math:`10 \log_{10}(U/U_{\max})`, where :math:`U_{\max}` is the largest
+field energy measured at a checkpoint.
+
+.. code-block:: python
+
+   stop = g.Convergence(dft_tolerance=5e-3, energy_db=-40)
+   scene.add(stop)
+
+For a DGTD-only input, you can pass ``stop`` to the solver instead of
+adding it to the scene. Use a single solver declaration for the domain.
+
+.. code-block:: python
+
+   domain.add(g.DGTDSolver(convergence=stop))
+
+See :ref:`shared-convergence` for frequency selection and the corresponding
+Yee outputs.
+
+The solver compares the complex DFT at successive checkpoints for receiver
+and terminal traces, port waves and radiation surfaces. It integrates
+electric and magnetic field energy over the mesh. For dipoles and driven terminals,
 an explicit stop time delays eligibility through the gate. Otherwise
 the solver checks the applied Runge–Kutta stages and Adams–Bashforth
 intervals, including pulses between recorded samples. The modal drive check
@@ -109,9 +133,11 @@ impedance walls must also decay. At each checkpoint gprMax compares
 each stored state block's squared norm with its own previous maximum.
 Use a fixed duration for an active network. A requested snapshot
 delays stopping until its output time. The default check interval is one
-period of the lowest positive monitored frequency. For a scene with only
-receivers or lumped terminals, supply frequencies in Hz on the policy,
-for example ``scene.add(g.Convergence(frequencies=(3e9, 4.5e9, 6e9)))``.
+period of the lowest positive monitored frequency. For receivers and
+lumped terminals, the solver can infer frequencies from active analytical
+waveforms. For a sampled waveform or an impulse without another frequency
+monitor, specify the frequencies in Hz, for example
+``scene.add(g.Convergence(frequencies=(3e9, 4.5e9, 6e9)))``.
 
 In the HDF5 file, ``Iterations`` gives the number of samples actually recorded.
 ``dgtd/convergence`` records the stop reason, requested and completed sample
@@ -171,7 +197,7 @@ its ``DGTDSolver`` call with this one.
    subgrid.add(g.DGTDSolver(field_order=2, time_integrator="lts-verlet",
                             lts_levels=4, mesh_refinement=True))
 
-The default four levels allow DG electric fields and their polarization
+The default four levels allow DG electric fields and their polarisation
 states to advance at :math:`h,2h,4h,8h`. Here :math:`h` is the fine DG
 step. The longest local step must fit inside a **Yee half step**.
 Choose ``lts_levels`` from 1 to 4. Changing it leaves the host step
@@ -195,7 +221,7 @@ limit. The number of elements with a multiplier greater than one is
 ``slow_triangles`` in 2D and ``slow_tetrahedra`` in 3D. Some levels
 may be empty. The solver rounds the fine step count per Yee
 half step up to a multiple of the largest active stride. With only
-one group the solver uses ordinary Verlet. Neighbor updates and this
+one group the solver uses ordinary Verlet. Neighbour updates and this
 rounding can cost more than the larger steps save. Compare accuracy
 and elapsed time against ``"verlet"`` on the same mesh.
 
@@ -241,17 +267,17 @@ Read the stopping reason and sample counts from the output.
         stop = domain["convergence"].attrs
         print(stop["reason"], stop["completed_samples"], stop["requested_samples"])
 
-For example, a CPU run of this Yee model reported ``converged 636 1273``.
-The completed count can change with the grid, time step and tolerances.
+The stopping reason is ``converged`` when the checks pass or ``time_window``
+when the run reaches the requested duration without meeting both limits.
 
 The default policy requires **both** of the following for three consecutive
 intervals after significant drive activity, ``min_time`` and any requested
 snapshots.
 
-* The sum of electric and magnetic field energy divided by its largest
-  sampled value is at most ``energy_tolerance=1e-6``.
+* The field energy is at least 30 dB below its largest sampled value
+  (``energy_db=-30``).
 * The worst relative change of the cumulative complex DFT between
-  checkpoints is at most ``dft_tolerance=1e-3``. Each channel is compared
+  checkpoints is at most ``dft_tolerance=1e-2``. Each channel is compared
   against its own spectral scale. A change in phase counts.
 
 For a receiver or a recorded terminal, give frequencies in Hz. If omitted,
@@ -272,7 +298,7 @@ Set ``interval`` in seconds to change the check spacing. The default is one
 period of the lowest positive monitored frequency, rounded up to a sample.
 For example, ``g.Convergence(interval=1e-10, consecutive=4, min_time=2e-9,
 frequencies=(10e9,))`` requires four successful checks after 2 ns or the
-end of the excitation, whichever is later. FDTD GPU checks synchronize
+end of the excitation, whichever is later. FDTD GPU checks synchronise
 with the host at each checkpoint. Very short intervals can cost
 more than the steps saved. Check a longer reference run when weak late
 echoes matter. A reflection close to the precision limit can keep the
@@ -283,7 +309,9 @@ Read ``Iterations`` for the completed sample count. The HDF5 group
 ``/convergence`` on FDTD or ``/dgtd/convergence`` on DGTD contains
 ``reason`` (``converged`` or ``time_window``), requested and completed
 counts, frequencies, check times, energy, DFT changes and the pass history.
-See :doc:`output` for the timing of the recorded quantities.
+The ``energy_db`` attribute stores the threshold in dB. The
+``relative_energy`` dataset and ``energy_tolerance`` attribute use linear
+energy ratios. See :doc:`output` for the timing of the recorded quantities.
 
 A policy nested inside ``DGTDSolver`` is specific to DGTD and follows
 the same frequency inference rules as a scene-level policy.
@@ -292,10 +320,13 @@ Use a standalone grid. On FDTD, convergence supports receivers, 3D voltage
 terminals, passive networks with optional excitation, eigenmode ports and
 rectangular frequency-domain NTFF or KSIR transforms. A 2D Yee voltage
 source has no automatic terminal monitor. Add an ``Rx`` to check a trace
-or use the bins of a port or frequency transform. Fixed windows are
-required for coupled subgrids, domain-decomposed MPI, studies, active
-networks, transmission lines, magnetic frills, SAR, radiometry,
-time-domain transforms and pre-recorded incident surfaces.
+or use the bins of a port or frequency transform. Coupled subgrids,
+domain-decomposed MPI and active networks require fixed windows.
+On Yee grids this restriction also applies to studies, transmission
+lines, magnetic frills, SAR, radiometry, time-domain transforms and
+pre-recorded incident surfaces. Standalone DGTD can stop early with
+studies, lines, frills, SAR or radiometry when a suitable receiver,
+terminal or frequency monitor is present.
 
 For radar cross section, both ``NTFFFrequencyTransform`` and
 ``KSIRFrequencyTransform`` accept ``rcs_incident_floor_db=-40``. This
@@ -329,9 +360,34 @@ For example, an element with stride
 elements use each stride. In a coupled simulation the progress bar counts
 Yee steps. Each DGTD region reports its own substeps per Yee half step.
 
+With ``Convergence``, the FDTD and DGTD progress bars show the latest
+completed check. For example, ``DFT 3.20e-04 E -65.0 dB 2/3`` means
+that the largest relative change in the complex spectrum is
+:math:`3.2\times10^{-4}`, the field energy is 65 dB below its sampled
+peak and two consecutive checks have passed. The first check shows
+``DFT pending`` because it establishes the reference spectrum.
+
+The time beside the bar estimates the remaining wall time. ``window``
+uses the full requested duration and the observed stepping rate.
+``ETA`` estimates an earlier stop. After the drive and any waiting
+period, the solver estimates how many checks each metric needs to reach
+its tolerance. It uses the median slope of the logarithm of each metric
+over the latest four to six checks. The slower estimate sets the pace.
+The estimate includes the remaining consecutive passes.
+
+If the trend is unclear or the predicted stop falls beyond the requested
+window, the bar shows ``window``. A late reflection can change the
+estimate. Only measured values determine when the solver stops.
+
+The display runs in a background thread. It reads completed checks on
+the CPU and can skip intermediate updates when the terminal is slow.
+The GPU still synchronises for the stopping decision. Displaying the
+result requires no further device transfer. To log every check with
+its simulation time, use ``hide_progress_bars=True, log_level=20``.
+
 When ``Convergence`` ends the run early, the bar closes at the completed
 sample count. The summary compares that count with the requested window
-and reports the last relative energy and change in the complex DFT.
+and reports the last energy level in dB and change in the complex DFT.
 The ``/dgtd/convergence`` group stores the check history. The
 ``time_loop_seconds`` attribute on ``/dgtd`` measures stepping time
 separately from meshing and file output.

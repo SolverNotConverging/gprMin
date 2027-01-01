@@ -10,7 +10,11 @@ from scipy.special import dawsn
 
 import gprMax as g
 from gprMax.dgtd.feed import (
-    contact_limit, gap_spacing_limit, line_dimensions, spacing_limit, square_bounds,
+    contact_limit,
+    gap_spacing_limit,
+    line_dimensions,
+    spacing_limit,
+    square_bounds,
 )
 from gprMax.ports import DEFAULT_INCIDENT_FLOOR_DB
 
@@ -61,31 +65,23 @@ class Feed:
     end: tuple
     radius: float | None = None
     width: float | None = None
-    automatic: bool = False
     limited_by: str | None = None
     face_axis: int | None = None
-    thickness: float | None = None
     support: float | None = None
-    cylinder: bool = False
 
     @property
     def line(self):
-        return self.radius is not None and not self.cylinder
+        return self.radius is not None
 
     @property
     def sheet(self):
-        return self.face_axis is not None and self.thickness is None
-
-    @property
-    def span(self):
-        return 2 * self.radius if self.radius is not None else self.width
+        return self.face_axis is not None
 
     @property
     def bounds(self):
         if self.face_axis is None:
-            return square_bounds(self.start, self.end, self.axis, self.span)
-        pad = np.full(3, (self.thickness or 0.) / 2)
-        pad[self.axis] = 0
+            return square_bounds(self.start, self.end, self.axis, 2 * self.radius)
+        pad = np.zeros(3)
         pad[self.face_axis] = self.width / 2
         return np.array(
             [np.minimum(self.start, self.end) - pad, np.maximum(self.start, self.end) + pad]
@@ -94,41 +90,23 @@ class Feed:
     @property
     def description(self):
         if self.radius is not None:
-            kind = "cylinder" if self.cylinder else "line"
-            return f"{self.tag} {kind} radius {self.radius:g} m"
-        if self.sheet:
-            return f"{self.tag} sheet width {self.width:g} m"
-        prefix = "automatic " if self.automatic else ""
-        suffix = f" limited by {self.limited_by}" if self.limited_by else ""
-        if self.thickness is not None:
-            return (
-                f"{self.tag} face width {self.width:g} m, "
-                f"{prefix}thickness {self.thickness:g} m{suffix}"
-            )
-        return f"{self.tag} {prefix}square width {self.width:g} m{suffix}"
+            return f"{self.tag} line radius {self.radius:g} m"
+        return f"{self.tag} sheet width {self.width:g} m"
 
     def add(self, domain):
         if self.line:
-            return dict(p1=self.start, p2=self.end, radius="auto" if self.automatic else self.radius)
-        if self.sheet:
-            lo, hi = self.bounds
-            domain.add(g.Plate(p1=tuple(lo), p2=tuple(hi), tag=self.tag))
-            return dict(gap=self.tag, polarisation="xyz"[self.axis])
-        options = dict(material_id="free_space", tag=self.tag)
-        if self.cylinder:
-            first, last = sorted((self.start, self.end))
-            domain.add(g.Cylinder(p1=first, p2=last, r=self.radius, **options))
-        else:
-            lo, hi = self.bounds
-            domain.add(g.Box(p1=tuple(lo), p2=tuple(hi), **options))
+            return dict(p1=self.start, p2=self.end, radius="auto")
+        lo, hi = self.bounds
+        domain.add(g.Plate(p1=tuple(lo), p2=tuple(hi), tag=self.tag))
         return dict(gap=self.tag, polarisation="xyz"[self.axis])
 
 
-def _fit_line(feed, solids, neighbors, frequency):
+def _fit_line(feed, project, neighbors, frequency):
     """Use the same contact and spacing rules as the native DGTD line."""
-    width, reason = 8 * max(feed.radius, speed_of_light / (100 * frequency)), None
-    for solid in solids:
-        if solid.material.lower() != "pec":
+    width, reason = 8 * feed.radius, None
+    for solid in project.solids.values():
+        material = project.materials.get(solid.material, {})
+        if solid.material.lower() != "pec" and not ({"conductivity", "resistance"} & material.keys()):
             continue
         if solid.kind != "brick" and solid.axis != feed.axis:
             continue
@@ -147,10 +125,9 @@ def _fit_line(feed, solids, neighbors, frequency):
             raise ValueError(f"{feed.tag} overlaps {other.tag}. No space for a finite feed.")
         if limit < width:
             width, reason = limit, f"spacing to {other.tag}"
-    if not feed.automatic and width / 2 <= feed.radius:
-        raise ValueError(f"{feed.tag} overlaps a contact edge or another terminal")
-    radius, support = line_dimensions(frequency, abs(feed.end[feed.axis] - feed.start[feed.axis]),
-                                      width / 2, "auto" if feed.automatic else feed.radius)
+    radius, support = line_dimensions(
+        frequency, abs(feed.end[feed.axis] - feed.start[feed.axis]), width / 2, "auto"
+    )
     return replace(feed, radius=radius, support=support, limited_by=reason)
 
 
@@ -164,8 +141,8 @@ def _overlaps(a, b):
     return np.all(inside | coplanar)
 
 
-def _face_feed(project, number, wire, thickness):
-    """Fit the picked sheet, or extrude it only on an explicit thickness request."""
+def _face_feed(project, number, wire):
+    """Preserve the picked sheet width and check both contacts."""
     axis = int(np.argmax(abs(np.subtract(wire.p2, wire.p1))))
     width, side = wire.face_width, wire.face_axis
     tag = f"cst_gap_{number}"
@@ -178,8 +155,6 @@ def _face_feed(project, number, wire, thickness):
     ):
         raise ValueError(f"{tag} requires a positive face width perpendicular to the port axis")
     normal = 3 - axis - side
-    if thickness is not None and (not np.isfinite(thickness) or thickness <= 0):
-        raise ValueError(f"{tag} requires a positive finite face thickness")
     a, b = sorted((wire.p1[axis], wire.p2[axis]))
     for solid in project.solids.values():
         if solid.kind != "brick" or solid.material.lower() != "pec":
@@ -192,83 +167,34 @@ def _face_feed(project, number, wire, thickness):
             continue
         if width > 2 * clearance[side] + 1e-12:
             raise ValueError(f"{tag} picked face width extends beyond the contact on {solid.name}")
-        limit = 2 * clearance[normal]
-        if thickness is not None and thickness > limit + 1e-12:
-            raise ValueError(f"{tag} face thickness does not fit the contact on {solid.name}")
-    return Feed(
-        tag,
-        axis,
-        wire.p1,
-        wire.p2,
-        width=width,
-        face_axis=side,
-        thickness=thickness,
-    )
+    return Feed(tag, axis, wire.p1, wire.p2, width=width, face_axis=side)
 
 
-def volume_feeds(
-    project,
-    feed_widths=None,
-    feed_radii=None,
-    load_radii=None,
-    load_widths=None,
-    *,
-    face_thicknesses=None,
-    feed_cylinder_radii=None,
-    load_cylinder_radii=None,
-):
-    """Resolve physical dimensions once per band, independently of mesh and DFT bins."""
-    feed_widths, feed_radii = feed_widths or {}, feed_radii or {}
-    face_thicknesses = face_thicknesses or {}
-    feed_cylinder_radii = feed_cylinder_radii or {}
-    load_cylinder_radii = load_cylinder_radii or {}
-    faces = {number for number, port in project.discrete.items() if port.face_axis is not None}
-    if face_thicknesses.keys() - faces:
-        raise ValueError("Face thickness requires an existing discrete face port")
-    if faces & (feed_widths.keys() | feed_radii.keys() | feed_cylinder_radii.keys()):
-        raise ValueError("A CST face port fixes its width. Specify only the face thickness.")
-    load_widths, load_radii = load_widths or {}, load_radii or {}
-    if (feed_widths.keys() | feed_radii.keys() | feed_cylinder_radii.keys()) - project.discrete.keys():
-        raise ValueError("Feed dimensions require existing discrete ports")
-    if (load_widths.keys() | load_radii.keys() | load_cylinder_radii.keys()) - set(range(1, len(project.loads) + 1)):
-        raise ValueError("Load dimensions use one-based lumped element numbers in history order")
-    for widths, radii, cylinders in (
-        (feed_widths, feed_radii, feed_cylinder_radii),
-        (load_widths, load_radii, load_cylinder_radii),
-    ):
-        if widths.keys() & radii.keys() or cylinders.keys() & (widths.keys() | radii.keys()):
-            raise ValueError("Specify only a width or a radius (line or cylinder) per port or load")
+def resolve_feeds(project):
+    """Fit sheets and wavelength-based lines independently of mesh and DFT bins."""
     terminals = []
+    radius = speed_of_light / (100 * project.band[1])
 
-    def add(tag, wire, radius, width, cylinder):
-        if cylinder is not None:
-            radius = cylinder
-        automatic = radius is None and width is None
-        if automatic:
-            radius = speed_of_light / (100 * project.band[1])
-        size = radius if width is None else width
-        if size is None or not np.isfinite(size) or size <= 0:
-            raise ValueError(f"{tag} requires a positive finite radius or width")
+    def line(tag, wire):
         axis = int(np.argmax(abs(np.subtract(wire.p2, wire.p1))))
-        terminals.append(Feed(tag, axis, wire.p1, wire.p2, radius, width, automatic, cylinder=cylinder is not None))
+        return Feed(tag, axis, wire.p1, wire.p2, radius=radius)
 
     for number, wire in project.discrete.items():
-        if number in faces:
-            terminals.append(_face_feed(project, number, wire, face_thicknesses.get(number)))
+        if wire.face_axis is not None:
+            terminals.append(_face_feed(project, number, wire))
         else:
-            add(f"cst_gap_{number}", wire, feed_radii.get(number), feed_widths.get(number), feed_cylinder_radii.get(number))
+            terminals.append(line(f"cst_gap_{number}", wire))
     for index, wire in enumerate(project.loads, 1):
-        add(f"cst_load_gap_{index}", wire, load_radii.get(index), load_widths.get(index), load_cylinder_radii.get(index))
+        terminals.append(line(f"cst_load_gap_{index}", wire))
 
     feeds = {}
     for feed in terminals:
         if feed.line:
-            feed = _fit_line(feed, project.solids.values(), terminals, project.band[1])
+            feed = _fit_line(feed, project, terminals, project.band[1])
         tag = feed.tag
         bounds = feed.bounds
 
-        # Reject ambiguous intersections before a later solid can silently
-        # replace part of a named gap. Bounds are conservative for round CAD.
+        # Bounds are conservative for round CAD.
         for solid in project.solids.values():
             if solid.material.lower() != "vacuum" and _overlaps(bounds, (solid.lo, solid.hi)):
                 raise ValueError(
@@ -285,59 +211,21 @@ def volume_feeds(
     return feeds
 
 
-def feed_report(
-    project,
-    *,
-    feed_widths=None,
-    feed_radii=None,
-    load_radii=None,
-    load_widths=None,
-    face_thicknesses=None,
-    feed_cylinder_radii=None,
-    load_cylinder_radii=None,
-    curvature_points=None,
-):
-    """Report physical line dimensions and fitted gap areas in SI units."""
-    feeds = volume_feeds(
-        project, feed_widths, feed_radii, load_radii, load_widths, face_thicknesses=face_thicknesses,
-        feed_cylinder_radii=feed_cylinder_radii, load_cylinder_radii=load_cylinder_radii,
-    )
-    if not feeds:
-        return {}
+def feed_report(project):
+    """Report the fitted line and sheet dimensions in SI units."""
     result = {}
-    for tag, feed in feeds.items():
-        sides = 4
-        if feed.cylinder:
-            sides = g.DGTDMesh("coarse", curvature_points=curvature_points).sizing(project.band[1]).curvature_points
-            ideal = np.pi * feed.radius**2
-            area = sides / 2 * np.sin(2 * np.pi / sides) * feed.radius**2
-            shape = "circular"
-        elif feed.line:
-            ideal = np.pi * feed.radius**2
-            area = sides = None
-            shape = "line"
-        elif feed.sheet:
-            shape = "sheet"
-            ideal = area = sides = None
-        elif feed.thickness is not None:
-            ideal = area = feed.width * feed.thickness
-            shape = "rectangle"
+    for tag, feed in resolve_feeds(project).items():
+        item = result[tag] = {k: v for k, v in asdict(feed).items() if v is not None and k != "tag"}
+        if feed.line:
+            item.update(
+                shape="line",
+                initial_radius_m=speed_of_light / (100 * project.band[1]),
+                fmax_hz=project.band[1],
+                nominal_area_m2=np.pi * feed.radius**2,
+            )
         else:
-            ideal = area = feed.width**2
-            shape = "square"
-        result[tag] = dict(
-            **asdict(feed),
-            shape=shape,
-            initial_radius_m=speed_of_light / (100 * project.band[1])
-            if feed.automatic and shape == "line"
-            else None,
-            fmax_hz=project.band[1],
-            sides=sides,
-            nominal_area_m2=ideal,
-            mesh_area_m2=area,
-        )
-        if feed.face_axis is not None:
-            result[tag].update(
+            item.update(
+                shape="sheet",
                 normal_axis=3 - feed.axis - feed.face_axis,
                 sheet_area_m2=feed.width * abs(feed.end[feed.axis] - feed.start[feed.axis]),
             )

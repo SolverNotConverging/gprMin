@@ -910,7 +910,7 @@ Optional command line arguments
       - Model number to start/restart the simulation from. It would typically be used to restart a series of models from a specific model number, with the n argument, e.g. to restart from A-scan 45 when creating a B-scan with 60 traces.
     * - ``-t`` or ``--taskfarm``
       - flag
-      - Flag to use Message Passing Interface (MPI) taskfarm. This option is most usefully combined with ``-n`` to allow individual models to be farmed out using an MPI taskfarm, e.g. to create a B-scan with 60 traces and use MPI to farm out each trace: ``$ python -m gprMax examples/gpr/basic/cylinder_Bscan_2D.in -n 60 --taskfarm``. For further details see the
+      - Flag to use Message Passing Interface (MPI) taskfarm. This option is most usefully combined with ``-n`` to allow individual models to be farmed out using an MPI taskfarm, e.g. to create a B-scan with 60 traces and use MPI to farm out each trace: ``$ mpiexec -n 5 python -m gprMax examples/gpr/basic/cylinder_Bscan_2D.in -n 60 --taskfarm``. For further details see the
         `MPI task-farm section of the User Guide <https://docs.gprmax.com/en/latest/accelerators.html#task-farm>`_
     * - ``--mpi``
       - list
@@ -926,16 +926,13 @@ Optional command line arguments
       - Flag to use Apple Metal GPU or list of Metal device ID(s) for specific compute device(s) (macOS with M-series chips).
     * - ``-cpu_precision``
       - string
-      - The CPU solver uses ``single`` (default) or ``double`` precision. This option is ignored when a GPU solver is used. Refining HSG subgrids require double precision. A Yee grid hosting a DGTD subgrid inherits the selected precision.
+      - Select ``single`` (default) or ``double`` for Yee fields on the CPU. Refining HSG subgrids require double precision. The option has no effect on GPU runs.
     * - ``-gpu_precision``
       - string
       - CUDA and OpenCL use ``single`` (default) or ``double`` precision for Yee fields.
         Apple Metal defaults to single precision. With ``-metal``, selecting
-        ``-gpu_precision double`` uses hybrid Metal/OpenMP execution for Yee
-        fields, standalone DGTD and DGTD subgrids. CPU and CUDA use double
-        precision for DGTD by default. For standalone DGTD,
-        ``DGTDSolver(precision="mixed")`` stores FP32 fields and evaluates
-        the operators in FP64. The CPU solver ignores ``-gpu_precision``.
+        ``-gpu_precision double`` uses hybrid Metal/OpenMP execution for Yee fields.
+        The CPU solver ignores ``-gpu_precision``.
     * - ``--geometry-only``
       - flag
       - Build a model and produce any geometry views but do not run the simulation, e.g. to check
@@ -968,6 +965,12 @@ Optional command line arguments
     * - ``-h`` or ``--help``
       - flag
       - Used to get help on command line options.
+
+In the Python API, native DGTD fields use double precision on CPU and
+CUDA, independently of the Yee host precision. For standalone DGTD,
+``DGTDSolver(precision="mixed")`` stores FP32 fields and evaluates
+the operators in FP64. Metal defaults to single precision and supports
+hybrid Metal/OpenMP execution with ``gpu_precision="double"``.
 
 Updating gprMax
 ===============

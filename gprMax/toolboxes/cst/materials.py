@@ -410,7 +410,7 @@ def resolve(block, project, units):
     return params
 
 
-def add_materials(domain, project):
+def add_materials(domain, project, *, wall_band=None):
     """Build each law once and return the keyword arguments for every solid."""
     assignments = {}
     reserved = set(project.materials) | {"pec", "pmc", "free_space"}
@@ -455,7 +455,7 @@ def add_materials(domain, project):
             if "conductivity" in params:
                 domain.add(
                     g.SurfaceImpedance(
-                        id=key, **params, fit_frequency_range=project.band
+                        id=key, **params, fit_frequency_range=wall_band or project.band
                     )
                 )
             elif "resistance" in params:

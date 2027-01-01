@@ -173,7 +173,7 @@ and ``EigenmodeStudy`` for broadband port results.
 For a closed guide, terminate each end of the aperture on a PEC, PMC or
 passive impedance wall. Use :ref:`dgtd-impedance2d` for resistive and
 dispersive wall models. To attach an auxiliary guide behind the reference
-line, set ``matched=True`` on the port. To customize the extension, use
+line, set ``matched=True`` on the port. To customise the extension, use
 a configuration like the following in a guide with a 0.1 m transverse span.
 
 .. code-block:: python
@@ -217,7 +217,7 @@ Specify ``anchors`` on the port. The solver warns and ignores
 
 Two checks can insert additional frequencies.
 
-* The squared normalized overlap of the electric and magnetic fields
+* The squared normalised overlap of the electric and magnetic fields
   tracks the identity of each mode. Both solvers scale the magnetic field
   by the free-space impedance. DGTD integrates these products over the
   aperture. An ambiguous match or a score below ``tracking_overlap=0.8``
@@ -278,17 +278,17 @@ independent directions. The solver also checks how all six field components
 transform under the aperture rotation and any selected mirror.
 
 For example, a circular guide can carry both TE11 and TE21. A shared
-polarization direction selects the TE11 axes while TE21 keeps its angular
-basis. A request targeting only TE21 raises a polarization error. Declaring
-a pair with ``degenerate`` still requires the same polarization checks.
+polarisation direction selects the TE11 axes while TE21 keeps its angular
+basis. A request targeting only TE21 raises a polarisation error. Declaring
+a pair with ``degenerate`` still requires the same polarisation checks.
 
 The default ``symmetry="auto"`` checks rotations and reflections of the
 conducting rim, wall laws and material tensors at the solved frequencies.
 It checks triangle connectivity and high-order geometry nodes separately.
 For example, a rim with 32 identical segments
 may have a mesh with only eightfold symmetry. The triangulation can then
-give two polarizations slightly different propagation constants. When the
-fields transform as a pair, the solver represents the requested polarization
+give two polarisations slightly different propagation constants. When the
+fields transform as a pair, the solver represents the requested polarisation
 as a combination of both modes. Each keeps its own phase and attenuation
 between the launch plane and the reference plane.
 
@@ -300,7 +300,7 @@ can also give two modes the same parity. A mirror alone does not imply equal
 propagation constants. Modes with distinct roots keep their individual
 eigenfields under Cs. For Cs, C1, C2 and C2v, omit ``mode_polarizations``
 and select the desired channel by its mode index. Setting ``symmetry=None``
-also disables polarization selection.
+also disables polarisation selection.
 
 For rotation-only symmetry, specify, for example, ``symmetry="C3"``.
 The allowed finite planar groups are C1, Cs, Cn and Cnv for integer n ≥ 2.
@@ -312,19 +312,25 @@ The detector checks the DG face geometry at its original order, independently
 of the FEM field order. A rim represented by a regular polygon has finite
 rotational symmetry.
 
-The search window uses the relative separation of the effective indices.
-It defaults to ``1e-3`` for first-order ports and ``1e-5`` for higher
-orders. For example, if a mesh check on a symmetric square guide shows
-a relative split of ``3e-5`` that decreases with refinement, add
-``tracking_config={"cluster_gap": 1e-4}`` to the port above. This expands
-the list of candidate pairs. The field symmetry check still applies and
-the eigenpair residual tolerance remains ``1e-7``.
+DGTD groups modes by the separation of their squared effective indices
+:math:`n_i^2=(\beta_i/k_0)^2`. Near cutoff, a small mesh perturbation can
+split the propagation constants of a polarisation pair even when their
+squares remain close. DGTD uses the same criterion at the first frequency,
+at subsequent frequencies and on the verification mesh. Each mode retains
+its own propagation constant.
+
+The default ``cluster_gap`` is ``1e-3`` for first-order ports and ``1e-5``
+for higher orders. For example, suppose the normalised separation of the
+squared indices in a symmetric square guide is ``3e-5`` and decreases with
+mesh refinement. Set ``tracking_config={"cluster_gap": 1e-4}`` to include
+the pair in the search. The field symmetry and overlap checks still apply.
+The eigenpair residual tolerance remains ``1e-7``.
 
 Use ``degenerate=(1, 2)`` to require that the two requested modes form an
 eligible group. If the port rejects the pair, check the cross section,
 material axes and mesh resolution. A real material asymmetry can split
 the modes even when the mesh is symmetric. To follow the split modes
-individually, omit the polarization and group declarations and use
+individually, omit the polarisation and group declarations and use
 ``symmetry=None``. Exactly repeated roots still use a reproducible basis.
 
 .. _dgtd-coherent-drives:
@@ -376,7 +382,7 @@ requested mode and each column to a frequency.
   using a ratio. Restrict power comparisons to ``power_wave_valid_S`` or
   ``power_wave_valid_active_S``. The raw complex ``incident`` and
   ``outgoing`` spectra remain available on every channel.
-* For antenna normalization, incident power uses the driven modes only.
+* For antenna normalisation, incident power uses the driven modes only.
   Accepted power includes all propagating channels and their cross terms.
   The ``power_basis_valid`` mask separates transporting modes from
   evanescent diagnostics. Check ``power_matrix_valid`` before using
@@ -395,7 +401,7 @@ the complex coefficient for phase and amplitude comparisons. Leave out
 frequencies with a false power flag when reporting reflected power or gain.
 The ``mode_impedance`` array reports the transverse field impedance in ohms.
 For a two-conductor TEM mode, ``line_impedance`` gives the circuit impedance
-used to renormalize coaxial reflection to a specified reference such as 50 Ω.
+used to renormalise coaxial reflection to a specified reference such as 50 Ω.
 
 .. _dgtd-open-verification:
 

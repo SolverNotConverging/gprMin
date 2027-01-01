@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from scipy.constants import mu_0
 
-from gprMax import DGTDVolumeDFT, EigenmodePort
+from gprMax import DGTDMesh, DGTDVolumeDFT, EigenmodePort
 from gprMax.toolboxes.cst import build_scene, publish, read_project
 from gprMax.toolboxes.cst.archive import evaluate
 from gprMax.toolboxes.cst.farfield import _deposit, display_mesh, farfield_entries
@@ -164,7 +164,7 @@ def test_history_to_scene(tmp_path):
     from gprMax.dgtd.standalone import _objects
 
     def volumes():
-        scene = build_scene(model, points=5, anchors=(2.1e9, 2.9e9))
+        scene = build_scene(model, points=5)
         return [obj for obj in _objects(scene) if isinstance(obj, DGTDVolumeDFT)]
 
     assert volumes() == []
@@ -174,24 +174,28 @@ def test_history_to_scene(tmp_path):
     assert tetrahedral.save_tetrahedra and tetrahedral.p1[0] == 0
 
 
-@pytest.mark.parametrize("points,extra", [(5, ()), (4, ()), (5, (2.1e9, 2.9e9))])
-def test_broadband_launch_keeps_display_frequency_and_measurement_grid(tmp_path, points, extra):
+@pytest.mark.parametrize("points", [4, 5])
+def test_broadband_launch_uses_tracked_automatic_anchors(tmp_path, points):
     from gprMax.dgtd.modal_refinement import initial_frequencies
     from gprMax.dgtd.standalone import _objects
     from gprMax.eigenmode_config import EigenmodeBandSpec, EigenmodeTrackingConfig
 
     project = read_project(_project(tmp_path))
-    scene = build_scene(project, points=points, anchors=extra, duration=5e-9)
+    scene = build_scene(project, points=points, duration=5e-9)
     port = next(obj for obj in _objects(scene) if isinstance(obj, EigenmodePort))
     anchors = port.kwargs["anchors"]
-    if points == 5 and not extra:
-        assert anchors == "auto"
-    else:
-        assert len(anchors) > 1  # A singleton forces a constant launch profile.
+    assert anchors == "auto" and port.kwargs["tracking"] == "auto"
+    assert port.kwargs["tracking_config"]["midpoint_refinement"]
     band = EigenmodeBandSpec("cst", *project.band, points, significant_range=(1.25e9, 3.75e9))
-    frequencies = initial_frequencies(band, anchors, EigenmodeTrackingConfig())
+    frequencies = initial_frequencies(
+        band, anchors, EigenmodeTrackingConfig(**port.kwargs["tracking_config"])
+    )
     assert frequencies[0] <= 1.25e9 and frequencies[-1] >= 3.75e9
-    assert {*extra, project.mode_frequency, *band.dft_frequencies} <= set(frequencies)
+    assert set(band.dft_frequencies) <= set(frequencies)
+    from gprMax import EigenmodeBand
+
+    spec = next(obj.kwargs for obj in _objects(scene) if isinstance(obj, EigenmodeBand))
+    assert spec["frequencies"] == (() if points == 5 else (2.75e9,))
 
 
 def test_transient_limits_and_mesh_selection(tmp_path):
@@ -219,8 +223,8 @@ End With
     assert duration == 20 * (2 * pulse.chi + pulse.dt)
     assert round(duration * 1e9, 3) == 74.424  # Pulse limit for a compact 2 to 3 GHz model.
     assert automatic.interval == 0.5 / model.band[0]
-    assert automatic.energy_tolerance == 1e-4
-    assert automatic.dft_tolerance == 1e-3 and automatic.consecutive == 3
+    assert automatic.energy_tolerance == 1e-3
+    assert automatic.dft_tolerance == 1e-2 and automatic.consecutive == 3
     assert transient_settings(model, duration=20e-9, energy_db=None) == (20e-9, None)
     limit, policy = transient_settings(model, energy_db=-50, dft_tolerance=0.01, consecutive=4)
     assert limit > 8e-9
@@ -261,25 +265,20 @@ def test_round_trip_limit_matches_the_scene_and_inspection(tmp_path, capsys):
     diagonal = np.linalg.norm(np.array([0.008, 1, 0.0021]) + 2 * clearance)
     trip = 2 * diagonal * np.sqrt(4.4) / c
     limit, _ = transient_settings(model)
-    assert limit == pytest.approx(20 * trip, abs=1e-18)
-    assert round(limit * 1e9, 3) == 297.773
-    for pml in (0.012, 0.035):
-        scene = build_scene(model, pml=pml, round_trips=25)
+    assert limit == pytest.approx(10 * trip, abs=1e-18)
+    for db in (-60, -120):
+        scene = build_scene(model, pml_db=db)
         window = next(x for x in scene.single_use_objects if isinstance(x, TimeWindow))
-        assert window.time == pytest.approx(25 * trip, abs=1e-18)
+        assert window.time == pytest.approx(10 * trip, abs=1e-18)
 
-    cli.main([str(source), "--inspect", "--round-trips", "25"])
+    cli.main([str(source), "--inspect"])
     info = json.loads(capsys.readouterr().out)
     limits = info["automatic_limits"]
-    assert limits["round_trips"] == 25
+    assert limits["round_trips"] == 10
     assert limits["diagonal_m"] == pytest.approx(diagonal)
     assert limits["domain_limit_s"] > limits["pulse_limit_s"]
     assert info["time_limit_s"] == limits["domain_limit_s"] == window.time
-    assert transient_settings(model, duration=20e-9, round_trips=25)[0] == 20e-9
-    assert transient_settings(model, round_trips=1)[0] == limits["pulse_limit_s"]
-    for invalid in (0, -1, True, 1.5):
-        with pytest.raises(ValueError, match="round_trips"):
-            transient_settings(model, round_trips=invalid)
+    assert transient_settings(model, duration=20e-9)[0] == 20e-9
 
 
 def test_round_trip_speed_uses_only_assigned_bulk_media(tmp_path):
@@ -379,14 +378,47 @@ Solid.ChangeMaterial "patch:ground", "copper"
     assert model.solids["patch:ground"].material == "copper"
     (wall,) = (obj for obj in _objects(build_scene(model)) if isinstance(obj, g.SurfaceImpedance))
     assert wall.kwargs["conductivity"] == 58e6
-    assert wall.kwargs["fit_frequency_range"] == model.band
+    from gprMax.toolboxes.cst.scene import _reference_pulse
+
+    low, high = wall.kwargs["fit_frequency_range"]
+    pulse = _reference_pulse(*model.band)
+    assert low < pulse.lower_stop and high > pulse.upper_stop
     with pytest.raises(ValueError, match="positive conductivity"):
         read_project(_project(tmp_path, commands.replace("5.8e7", "0")))
     with pytest.raises(ValueError, match="useroughness"):
         read_project(_project(tmp_path, commands.replace('.Mue "1"', '.UseRoughness "True"')))
 
 
-def test_refinement_comparison_and_time_limit(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "option",
+    [
+        "--drive",
+        "--source",
+        "--round-trips",
+        "--compare-refinements",
+        "--anchors-ghz",
+        "--face-thickness-mm",
+        "--feed-radius-mm",
+        "--load-radius-mm",
+        "--feed-width-mm",
+        "--feed-cylinder-radius-mm",
+        "--load-cylinder-radius-mm",
+        "--fixed-feed-mesh",
+        "--pml-mm",
+        "--max-size-mm",
+        "--angular-step",
+    ],
+)
+def test_cli_rejects_removed_options(option, capsys):
+    from gprMax.toolboxes.cst.__main__ import main
+
+    with pytest.raises(SystemExit) as error:
+        main(["missing.cst", option])
+    assert error.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
+def test_refinement_report_and_time_limit(tmp_path, monkeypatch, capsys):
     from gprMax.toolboxes.cst import __main__ as cli
     from gprMax.toolboxes.cst import runner
 
@@ -397,8 +429,7 @@ def test_refinement_comparison_and_time_limit(tmp_path, monkeypatch, capsys):
     def solve(*, scenes, outputfile, **kwargs):
         refinement = scenes[0].dgtd_domain.solver.mesh_refinement
         level = refinement.max_passes if refinement else 0
-        if not level:
-            assert not scenes[0].dgtd_domain.mesh.feed_refinement
+        assert scenes[0].dgtd_domain.mesh.feed_refinement
         levels.append(level)
         with h5py.File(outputfile.with_suffix(".h5"), "w") as f:
             f.attrs.update(dt=1e-12, Iterations=101)
@@ -409,12 +440,14 @@ def test_refinement_comparison_and_time_limit(tmp_path, monkeypatch, capsys):
                 info.attrs["base_mesh_sha256"] = "m0"
                 for i in range(1, level + 1):
                     info.create_group(f"pass_{i}").attrs.update(
-                        accepted=True, reason="accepted", candidate_mesh_sha256=f"m{i}"
+                        accepted=i == 1, reason="accepted" if i == 1 else "work budget exceeded",
+                        candidate_mesh_sha256=f"m{i}", candidate_tetrahedra=100 * i,
+                        candidate_dt=1e-12, work_ratio=1.5 * i, pilot_seconds=0.5,
                     )
             g = mesh.create_group("convergence")
             g.attrs.update(
                 reason="converged" if level else "time_window",
-                energy_tolerance=1e-4,
+                energy_db=-40,
                 dft_tolerance=1e-3,
                 consecutive=3,
                 eligible_after_s=1e-11,
@@ -440,20 +473,19 @@ def test_refinement_comparison_and_time_limit(tmp_path, monkeypatch, capsys):
             str(target),
             "--refinements",
             "2",
-            "--compare-refinements",
         ]
     )
-    assert levels == [2, 0, 1]
+    assert levels == [2]
     directory = tmp_path / "solved" / "DGTD"
     assert json.loads((directory / "materials.json").read_text()) == read_project(source).materials
     report = json.loads((directory / "convergence.json").read_text())
     assert report["reason"] == "converged"
-    first, second = json.loads((directory / "mesh_comparison.json").read_text())
-    assert not first["both_transients_converged"] and second["both_transients_converged"]
-    assert first["channels"][0]["common_points"] == 1
-    assert first["channels"][0]["max_abs_delta_s"] == 0.25
-    assert second["channels"][0]["max_abs_delta_s"] == 1
-    assert "time limit reached before convergence" in capsys.readouterr().out
+    assert not (directory / "mesh_comparison.json").exists()
+    assert report["refinement"][0]["work_ratio"] == 1.5
+    output = capsys.readouterr().out
+    assert "Mesh refinement 1: accepted" in output and "100 candidate tetrahedra" in output
+    assert "Mesh refinement 2: skipped (work budget exceeded)" in output
+    assert "estimated work 3x" in output and "Final mesh: 12 physical tetrahedra" in output
 
 
 def test_refuse_unknown_operations_and_corrupted_records(tmp_path):
@@ -541,24 +573,61 @@ def test_existing_results_stop_before_the_solver(tmp_path, monkeypatch, existing
     assert list(source.with_suffix("").iterdir()) == [directory]
 
 
+@pytest.mark.parametrize("preset", (*DGTDMesh.presets, "very_coarse", "very-fine"))
+def test_cst_mesh_presets(tmp_path, capsys, preset):
+    from gprMax.toolboxes.cst import __main__ as cli
+
+    source = _project(tmp_path)
+    cli.main([str(source), "--inspect", "--mesh", preset])
+    selected = json.loads(capsys.readouterr().out)["dgtd"]["mesh"]
+    scene = build_scene(read_project(source), mesh=preset)
+    assert selected == scene.dgtd_domain.mesh.preset == DGTDMesh(preset).preset
+
+
 def test_inspect_dgtd_settings_without_creating_results(tmp_path, capsys):
     from gprMax.toolboxes.cst import __main__ as cli
 
     source = _project(tmp_path)
-    cli.main([
-        str(source), "--inspect", "--order", "3", "--max-size-mm", "2", "--pml-mm", "15",
-        "--refinements", "1", "--duration-ns", "20", "--dft-tolerance", "0.0005",
-        "--energy-db", "-50", "--consecutive", "4",
-    ])
+    cli.main(
+        [
+            str(source),
+            "--inspect",
+            "--mesh",
+            "fine",
+            "--pml-db",
+            "-60",
+            "--refinements",
+            "1",
+            "--duration-ns",
+            "20",
+            "--dft-tolerance",
+            "0.0005",
+            "--energy-db",
+            "-50",
+        ]
+    )
     info = json.loads(capsys.readouterr().out)
     assert info["time_limit_s"] == pytest.approx(20e-9)
     assert info["automatic_limits"] is None
     dg = info["dgtd"]
-    assert dg["field_order"] == 3 and dg["refinements"] == 1
-    assert dg["max_size_m"] == 0.002 and dg["pml_m"] == 0.015
-    assert dg["convergence"]["energy_tolerance"] == 1e-5
+    assert dg["field_order"] == 2 and dg["refinements"] == 1
+    assert dg["mesh"] == "fine" and dg["pml_db"] == -60
+    from scipy.constants import c, epsilon_0
+
+    sigma = dg["pml_sigma_max_s_per_m"]
+    assert np.exp(-sigma * dg["pml_m"] / (2 * c * epsilon_0)) == pytest.approx(1e-3)
+    scene = build_scene(read_project(source), mesh="fine", pml_db=-60)
+    from gprMax.dgtd.pml_profiles import Profiles
+    from gprMax.dgtd.standalone import _objects
+
+    profiles = Profiles(list(_objects(scene)))
+    assert profiles.default.maximum == pytest.approx(sigma)
+    assert profiles.port(1).maximum is None
+    assert scene.dgtd_domain.mesh.preset == "fine"
+    assert scene.dgtd_domain.mesh.max_size < build_scene(read_project(source)).dgtd_domain.mesh.max_size
+    assert dg["convergence"]["energy_db"] == -50
     assert dg["convergence"]["dft_tolerance"] == 5e-4
-    assert dg["convergence"]["consecutive"] == 4
+    assert dg["convergence"]["consecutive"] == 3
     cli.main([str(source), "--inspect", "--no-convergence"])
     assert json.loads(capsys.readouterr().out)["dgtd"]["convergence"] is None
     assert not source.with_suffix("").exists()
@@ -577,7 +646,7 @@ def test_publish_mode_grid_and_complex_signal(tmp_path):
         "2e9,1,1,1,1,0.1,-0.3,1,1\n"
         "2.5e9,1,1,1,1,nan,nan,0,0\n"
     )
-    with pytest.warns(UserWarning, match="invalid power-wave"):
+    with pytest.warns(UserWarning, match="invalid scattering"):
         publish(source, target, modes=modes, scattering=[csv])
     assert source.read_bytes() == target.read_bytes() == initial
     result = tmp_path / "copy" / "Result"
@@ -611,6 +680,33 @@ def test_publish_mode_grid_and_complex_signal(tmp_path):
     (tmp_path / "partial").mkdir()
     with pytest.raises(FileExistsError):
         publish(source, tmp_path / "partial.cst", modes=modes)
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_lossy_modal_coefficients_are_not_labelled_power_waves(tmp_path, active):
+    source = _project(tmp_path)
+    target = tmp_path / "lossy.cst"
+    modes, csv = tmp_path / "modes.h5", tmp_path / "lossy.csv"
+    _modes(modes)
+    channels = (
+        "port,mode,active_S_real,active_S_imag"
+        if active else "source_port,source_mode,destination_port,destination_mode,S_real,S_imag"
+    )
+    ids = "1,1" if active else "1,1,1,1"
+    csv.write_text(
+        f"frequency_hz,{channels},power_wave_valid,coefficient_valid\n"
+        f"2e9,{ids},0.1,-0.3,0,1\n"
+        f"3e9,{ids},0.5,0.25,0,1\n"
+    )
+    with pytest.warns(UserWarning, match="DGTD Modal Coefficients"):
+        publish(source, target, modes=modes, scattering=[csv], active=active)
+    result = tmp_path / "lossy" / "Result"
+    tree = (result / "Model.res").read_text()
+    assert r"1D Results\DGTD Modal Coefficients" in tree
+    assert "S-Parameters" not in tree
+    with sqlite3.connect(result / "Storage.sdb") as db:
+        blob = db.execute("SELECT bData FROM SigData1").fetchone()[0]
+    assert struct.unpack("<3Q6d", blob) == (2, 8, 16, 2, 3, 0.1, -0.3, 0.5, 0.25)
 
 
 def test_conservative_huygens_scatter():
@@ -805,25 +901,25 @@ def test_automatic_line_feed_orientation(axis):
     from scipy.constants import c
 
     from gprMax.toolboxes.cst.project import Project
-    from gprMax.toolboxes.cst.terminals import Terminal, volume_feeds
+    from gprMax.toolboxes.cst.terminals import Terminal, resolve_feeds
 
     p1 = (0.002, 0.003, 0.004)
     p2 = tuple(np.asarray(p1) - 0.004 * np.eye(3)[axis])
     model = Project({}, (2e9, 3e9), discrete={1: Terminal(p1, p2, 50)})
-    feed = volume_feeds(model)["cst_gap_1"]
-    assert feed.automatic and feed.width is None
+    feed = resolve_feeds(model)["cst_gap_1"]
+    assert feed.line and feed.width is None
     assert (feed.axis, feed.start, feed.end) == (axis, p1, p2)
     lo, hi = feed.bounds
     radius = c / (100 * model.band[1])
     np.testing.assert_allclose(hi - lo, np.where(np.arange(3) == axis, 0.004, 2 * radius))
     np.testing.assert_allclose(hi + lo, np.add(p1, p2))
     model.band = (2e9, 6e9)
-    assert volume_feeds(model)["cst_gap_1"].radius == pytest.approx(radius / 2)
+    assert resolve_feeds(model)["cst_gap_1"].radius == pytest.approx(radius / 2)
 
 
-def test_automatic_line_on_round_contacts_and_beside_a_fitted_cylinder(tmp_path):
+def test_automatic_line_on_round_contacts_and_beside_a_load(tmp_path):
     from gprMax.toolboxes.cst.project import Solid
-    from gprMax.toolboxes.cst.terminals import Terminal, volume_feeds
+    from gprMax.toolboxes.cst.terminals import Terminal, resolve_feeds
 
     arm = Solid("arm", "PEC", (-.002, -.002, .002), (.002, .002, .025),
                 kind="cylinder", axis=2, radius=.002)
@@ -833,33 +929,20 @@ def test_automatic_line_on_round_contacts_and_beside_a_fitted_cylinder(tmp_path)
     model.ports.clear()
     model.symmetry = dict.fromkeys("xyz", "none")
     model.discrete = {1: wire}
-    line = volume_feeds(model)["cst_gap_1"]
+    line = resolve_feeds(model)["cst_gap_1"]
     assert line.radius == pytest.approx(.00025)
     assert line.support == pytest.approx(.0009)
     model.loads = [Terminal((-.0006, .0008, -.002), (-.0006, .0008, .002), 100)]
     with pytest.warns(UserWarning):
-        domain = build_scene(model, load_cylinder_radii={1: .0004}).dgtd_domain
-    planned = volume_feeds(model, load_cylinder_radii={1: .0004})["cst_gap_1"]
-    assert planned.radius == pytest.approx(.0002)
+        domain = build_scene(model).dgtd_domain
+    planned = resolve_feeds(model)["cst_gap_1"]
+    assert planned.radius == pytest.approx(.00015)
     assert domain.make_spec().terminal_columns[0][2:] == pytest.approx((planned.radius, planned.support))
 
 
-def test_feed_refinement_report_and_fixed_mesh_option(tmp_path, monkeypatch):
-    from gprMax.toolboxes.cst import __main__ as cli
+def test_feed_refinement_report(tmp_path, capsys):
     from gprMax.toolboxes.cst.diagnostics import write_summary
 
-    source = _project(tmp_path)
-    target = tmp_path / "solved.cst"
-    flags = []
-
-    def run(project, output, **options):
-        flags.append(options["feed_refinement"])
-        return output
-
-    monkeypatch.setattr(cli, "run_project", run)
-    cli.main([str(source), "--output", str(target)])
-    cli.main([str(source), "--output", str(target), "--fixed-feed-mesh"])
-    assert flags == [True, False]
     with h5py.File(tmp_path / "simulation.h5", "w") as f:
         f.attrs.update(dt=1e-12, Iterations=101)
         mesh = f.create_group("dgtd")
@@ -871,6 +954,7 @@ def test_feed_refinement_report_and_fixed_mesh_option(tmp_path, monkeypatch):
             work_ratio=1.25,
         )
     write_summary(tmp_path)
+    assert "Feed sizing: accepted" in capsys.readouterr().out
     report = json.loads((tmp_path / "convergence.json").read_text())
     assert report["feed_refinement"] == dict(
         accepted=True, reason="accepted", base_tetrahedra=10, work_ratio=1.25
@@ -879,7 +963,7 @@ def test_feed_refinement_report_and_fixed_mesh_option(tmp_path, monkeypatch):
 
 def test_automatic_line_feed_fits_contact_and_terminal_spacing():
     from gprMax.toolboxes.cst.project import Project, Solid
-    from gprMax.toolboxes.cst.terminals import Terminal, feed_report, volume_feeds
+    from gprMax.toolboxes.cst.terminals import Terminal, feed_report, resolve_feeds
 
     # A 4 mm gap between two 4 mm square dipole arms. The shunt is 1 mm
     # from the drive. Each circular support leaves 10% clearance.
@@ -894,21 +978,17 @@ def test_automatic_line_feed_fits_contact_and_terminal_spacing():
         assert info[gap]["support"] == pytest.approx(0.00045)
         assert info[gap]["limited_by"].startswith("spacing")
         assert info[gap]["initial_radius_m"] > info[gap]["radius"]
-    assert volume_feeds(model, feed_widths={1: 0.0012})[shunt].radius == pytest.approx(0.0001)
-    assert volume_feeds(model, load_radii={1: 0.0004})[drive].radius == pytest.approx(0.000125)
-    with pytest.raises(ValueError, match="overlaps"):
-        volume_feeds(model, feed_widths={1: 0.0012}, load_radii={1: 0.0005})
     model.loads = [port]
     with pytest.raises(ValueError, match="overlaps"):
-        volume_feeds(model)
+        resolve_feeds(model)
     model.loads = [Terminal((0.0015, 0, 0.002), (0.0015, 0, -0.002), 100)]
-    gap = volume_feeds(model)[shunt]
+    gap = resolve_feeds(model)[shunt]
     assert gap.radius == pytest.approx(0.000125)
     assert gap.limited_by == "contact with arm"
     assert gap.bounds[1][0] < arm.hi[0]
 
 
-def test_discrete_and_volume_feed(tmp_path, capsys):
+def test_discrete_line_and_passive_load(tmp_path, capsys):
     import gprMax as g
     from gprMax.dgtd.standalone import _objects
     from gprMax.toolboxes.cst.project import source_channels
@@ -941,7 +1021,6 @@ End With
     from scipy.constants import c
 
     from gprMax.toolboxes.cst.__main__ import main
-    from gprMax.toolboxes.cst.terminals import volume_feeds
 
     with pytest.warns(UserWarning, match="finite-radius lines"):
         scene = build_scene(model)
@@ -956,75 +1035,20 @@ End With
     radius = c / (100 * model.band[1])
     assert not any(d.get("tag") for _, d in scene.dgtd_domain.solids)
     with pytest.warns(UserWarning):
-        refined = build_scene(
-            model,
-            points=5,
-            refinements=2,
-            max_size=1e-3,
-            curvature_points=24,
-            feed_refinement=False,
-        )
-    assert not refined.dgtd_domain.mesh.feed_refinement
+        refined = build_scene(model, refinements=2, mesh="fine")
+    assert refined.dgtd_domain.mesh.feed_refinement
     assert refined.dgtd_domain.solids == scene.dgtd_domain.solids
-    with pytest.warns(UserWarning):
-        mixed = build_scene(model, feed_radii={3: 6e-4}, load_widths={1: 1e-3})
-    explicit = {d["tag"]: (k, d) for k, d in mixed.dgtd_domain.solids if d.get("tag")}
-    line = next(o for o in _objects(mixed) if isinstance(o, g.TransmissionLine))
-    assert line.radius == 6e-4 and line.gap is None
-    kind, resistor = explicit["cst_load_gap_1"]
-    assert kind == "Box"
-    np.testing.assert_allclose(np.subtract(resistor["p2"], resistor["p1"]), [1e-3] * 3)
-    with pytest.warns(UserWarning):
-        cylinders = build_scene(model, feed_cylinder_radii={3: 6e-4}, load_cylinder_radii={1: 3e-4})
-    radii = {d["tag"]: d["r"] for k, d in cylinders.dgtd_domain.solids if k == "Cylinder"}
-    assert radii == {"cst_gap_3": 6e-4, "cst_load_gap_1": 3e-4}
-    with pytest.raises(ValueError, match="width or a radius"):
-        build_scene(model, feed_cylinder_radii={3: 6e-4}, feed_radii={3: 6e-4})
-    with pytest.raises(ValueError, match="discrete ports"):
-        build_scene(model, feed_widths={1: 1e-3})
-    with pytest.raises(ValueError, match="width or a radius"):
-        build_scene(model, feed_widths={3: 1e-3}, feed_radii={3: 1e-3})
-    with pytest.raises(ValueError, match="width or a radius"):
-        build_scene(model, load_widths={1: 1e-3}, load_radii={1: 1e-3})
-    with pytest.raises(ValueError, match="overlaps"):
-        build_scene(model, feed_radii={3: 2e-3})
-    with pytest.raises(ValueError, match="one-based"):
-        build_scene(model, load_radii={0: 1e-3})
-    for value in (-1, 0, np.inf, np.nan):
-        with pytest.raises(ValueError, match="positive finite"):
-            volume_feeds(model, feed_radii={3: value})
-        with pytest.raises(ValueError, match="positive finite"):
-            volume_feeds(model, load_widths={1: value})
 
     source = _project(tmp_path, commands)
     main([str(source), "--inspect"])
-    info = json.loads(capsys.readouterr().out)["volume_feeds"]
+    info = json.loads(capsys.readouterr().out)["feeds"]
     assert set(info) == {"cst_gap_3", "cst_load_gap_1"}
     for item in info.values():
-        assert item["automatic"] and item["shape"] == "line" and item["sides"] is None
+        assert item["shape"] == "line"
         assert item["initial_radius_m"] == pytest.approx(radius)
-        assert item["width"] is None and item["radius"] == pytest.approx(0.002 / 8)
+        assert "width" not in item and item["radius"] == pytest.approx(0.002 / 8)
         assert item["fmax_hz"] == model.band[1]
-        assert item["mesh_area_m2"] is None
         assert item["nominal_area_m2"] == pytest.approx(np.pi * item["radius"]**2)
-    main([str(source), "--inspect", "--feed-width-mm", "3", "0.6", "--load-width-mm", "1", "0.3"])
-    info = json.loads(capsys.readouterr().out)["volume_feeds"]
-    assert info["cst_gap_3"]["width"] == pytest.approx(6e-4)
-    assert info["cst_load_gap_1"]["width"] == pytest.approx(3e-4)
-    assert not any(item["automatic"] for item in info.values())
-    main([str(source), "--inspect", "--feed-radius-mm", "3", "0.6", "--load-radius-mm", "1", "0.3"])
-    info = json.loads(capsys.readouterr().out)["volume_feeds"]
-    assert info["cst_gap_3"]["radius"] == pytest.approx(6e-4)
-    assert not info["cst_gap_3"]["automatic"]
-    assert info["cst_gap_3"]["mesh_area_m2"] is None
-    assert info["cst_gap_3"]["nominal_area_m2"] == pytest.approx(np.pi * (6e-4) ** 2)
-    assert info["cst_load_gap_1"]["radius"] == pytest.approx(3e-4)
-    main([str(source), "--inspect", "--feed-cylinder-radius-mm", "3", "0.6"])
-    cylinder = json.loads(capsys.readouterr().out)["volume_feeds"]["cst_gap_3"]
-    assert cylinder["shape"] == "circular"
-    assert 0 < cylinder["mesh_area_m2"] < cylinder["nominal_area_m2"]
-    with pytest.raises(SystemExit):
-        main([str(source), "--inspect", "--feed-radius-mm", "3.2", "1"])
     voltage = commands.replace("SParameter", "Voltage").replace(
         '.Impedance "75"', '.InvertDirection "True"'
     )
@@ -1072,7 +1096,8 @@ def test_discrete_power_wave_normalization(tmp_path, reversed_sheet):
             line["Vinc"] = pulse if i == 1 else 0 * pulse
             line["Vtotal"] = 1.25 * pulse if i == 1 else 1.5 * np.roll(pulse, 3)
     terminal_column(tmp_path, project, [2], 3)
-    series, omitted = read_scattering([tmp_path / "simulation_sparameters.csv"])
+    series, omitted, modal = read_scattering([tmp_path / "simulation_sparameters.csv"])
+    assert not modal
     assert omitted == 2
     # Reflection is invariant. Transmission has a 30 ps delay, and
     # reversing either port adds half a cycle at every frequency.
@@ -1171,9 +1196,9 @@ End With
     solid = model.solids["scatter:object"]
     np.testing.assert_allclose(solid.centre, [0.002, 0.001, 0.003])
     assert solid.radius == 0.001
-    scene = build_scene(model, curvature_points=44)
+    scene = build_scene(model, mesh="fine")
     assert scene.dgtd_domain.solids[0][0] == kind
-    assert scene.dgtd_domain.mesh.curvature_points == 44
+    assert scene.dgtd_domain.mesh.sizing(model.band[1]).curvature_points == 28
     points, triangles = _round_surface(solid)
     a, b, c = (points[triangles] - solid.centre).transpose(1, 0, 2)
     assert np.all((np.cross(b - a, c - a) * a).sum(axis=1) > 0)
@@ -1251,3 +1276,186 @@ def test_automatic_sweep_publishes_each_column_once(tmp_path, monkeypatch):
     assert [p.parent.name for p in outputs[0]["scattering"]] == ["port1_mode1", "port1_mode2"]
     assert len(outputs[0]["solution"]) == 2
     assert not outputs[0]["active"]
+
+
+@pytest.mark.parametrize("mode", ["2", "All"])
+def test_explicit_stimulation_survives_excitation_list_reset(tmp_path, mode):
+    from gprMax.toolboxes.cst.project import excitation_plan
+
+    commands = HISTORY.replace('NumberOfModes "1"', 'NumberOfModes "2"')
+    commands += f"""
+With FDSolver
+ .Stimulation "1", "{mode}"
+ .ResetExcitationList
+End With
+"""
+    model = read_project(_project(tmp_path, commands))
+    expected = [(1, 2)] if mode == "2" else [(1, 1), (1, 2)]
+    assert excitation_plan(model) == [dict(kind="independent", channels=expected)]
+    with pytest.raises(ValueError, match="empty excitation list"):
+        read_project(_project(tmp_path, commands.replace(f'"1", "{mode}"', '"List", "List"')))
+
+
+def test_saved_simultaneous_selection_runs_once(tmp_path, monkeypatch, capsys):
+    from gprMax import EigenmodeExcitation
+    from gprMax.dgtd.standalone import _objects
+    from gprMax.toolboxes.cst import __main__ as cli, runner
+    from gprMax.toolboxes.cst.project import excitation_plan
+
+    second = "With Port" + HISTORY.split("With Port")[1].split("With Monitor")[0]
+    second = second.replace('PortNumber "1"', 'PortNumber "2"').replace("ymax", "ymin")
+    commands = (
+        HISTORY
+        + second.replace('"4", "4"', '"-4", "-4"')
+        + """
+With CombineResults
+ .SetLabel "pair"
+ .SetOffsetType "phase"
+ .SetExcitationValues "port","1","1","1","0"
+ .SetExcitationValues "port","2","1","0.5","90"
+ .AddToExcitationList
+End With
+With Solver
+ .StimulationPort "Selected"
+ .ResetExcitationModes
+ .ActivateExcitation "Simultaneous","pair","1","True"
+End With
+"""
+    )
+    path = _project(tmp_path, commands)
+    cli.main([str(path), "--inspect"])
+    plan = json.loads(capsys.readouterr().out)["excitation_plan"]
+    assert len(plan) == 1 and plan[0]["label"] == "pair"
+    scenes, outputs = [], []
+    monkeypatch.setattr(runner.g, "run", lambda **kw: scenes.extend(kw["scenes"]))
+    monkeypatch.setattr(runner, "write_summary", lambda folder: {"mesh_sha256": "same"})
+    monkeypatch.setattr(runner, "_publish", lambda *args, **kw: outputs.append(kw))
+    runner.run_project(path)
+    assert len(scenes) == len(outputs) == 1
+    drives = [o.kwargs for o in _objects(scenes[0]) if isinstance(o, EigenmodeExcitation)]
+    assert [(d["port"], d["amplitude"], d["phase_deg"]) for d in drives] == [
+        (1, 1, 0),
+        (2, 0.5, 90),
+    ]
+    assert outputs[0]["active"]
+    assert outputs[0]["scattering"][0].name == "simulation_active_sparameters.csv"
+    # An unselected saved combination must not replace an explicit FD sweep.
+    model = read_project(_project(tmp_path, commands + 'FDSolver.Stimulation "All","All"'))
+    assert excitation_plan(model) == [dict(kind="independent", channels=[(1, 1), (2, 1)])]
+    model.excitations = [("1", "1"), ("pair", "1")]
+    assert [case["kind"] for case in excitation_plan(model)] == ["independent", "combination"]
+
+
+def test_cst_power_signals_and_missing_modal_bins(tmp_path):
+    from gprMax.toolboxes.cst.curves import write_curves, write_powers
+    from gprMax.toolboxes.cst.farfield import antenna_powers
+
+    model = read_project(_project(tmp_path))
+    with h5py.File(tmp_path / "test.h5", "w") as f:
+        port = f.create_group("eigenmode_ports/port1")
+        port.attrs.update(ModeIndices=[1], ExcitationModes=[1])
+        port["frequency"] = [2.5e9]
+        port["incident"] = [[2.0 + 0j]]
+        port["outgoing"] = [[1.0 + 0j]]
+        for key in ("power_basis_valid", "power_wave_valid", "coefficient_valid", "incident_valid"):
+            port[key] = [[True]]
+        port["power_matrix_valid"] = [True]
+        port["electric_cross_power_matrix"] = port["power_matrix"] = np.ones((1, 1, 1), complex)
+        radiation = f.create_group("radiation")
+        radiation["frequencies"] = [2.5e9, 2.75e9]
+        radiation["far_field/pattern/radiated_power"] = [4.0, 1.0]
+        with pytest.warns(UserWarning, match="missing port power"):
+            powers = antenna_powers(model, radiation)
+        # A magnetic symmetry plane doubles both incident and accepted power.
+        np.testing.assert_allclose(powers["Stimulated"], [1, 0])
+        np.testing.assert_allclose(powers["Accepted"], [0.75, 0])
+        np.testing.assert_allclose(powers["Radiated"], [0.5, 1])
+        write_curves(tmp_path, {(1, 1, 1, 1): [(2.5, 0.5, 0.0)]})
+        write_powers(tmp_path, "1", radiation["frequencies"][:], powers)
+    with sqlite3.connect(tmp_path / "Storage.sdb") as db:
+        names = dict(db.execute("SELECT name, sig_id FROM SigHeader"))
+        assert set(names) == {
+            "cS1(1)1(1).sig",
+            "AcceptedPower_1.sig",
+            "StimulatedPower_1.sig",
+            "RadiatedPower_1.sig",
+        }
+        (blob,) = db.execute(
+            "SELECT bData FROM SigData1 WHERE sig_id=?", (names["AcceptedPower_1.sig"],)
+        ).fetchone()
+        assert struct.unpack("<3Q6d", blob) == (2, 8, 16, 2.5, 2.75, 0.75, 0, 0, 0)
+
+
+def test_circular_waveguide_bore_and_viewer_end_rings(tmp_path):
+    from gprMax.toolboxes.cst.native import _round_surface
+
+    commands = HISTORY.split("With Material")[0].replace('"magnetic"', '"none"') + """
+With Material
+ .Name "Copper"
+ .Type "Lossy metal"
+ .Kappa "5.8e7"
+ .Create
+End With
+With Cylinder
+ .Name "wall"
+ .Component "guide"
+ .Material "Copper"
+ .Axis "z"
+ .Xcenter "1"
+ .Ycenter "-3"
+ .Zrange "0","48"
+ .OuterRadius "18"
+ .InnerRadius "12"
+ .Create
+End With
+With Port
+ .PortNumber "1"
+ .Coordinates "Free"
+ .Orientation "zmin"
+ .NumberOfModes "5"
+ .Xrange "-11","13"
+ .Yrange "-15","9"
+ .Zrange "0","0"
+ .Create
+End With
+"""
+    model = read_project(_project(tmp_path, commands))
+    tube = model.solids["guide:wall"]
+    scene = build_scene(model, source=(1, 1))
+    cylinders = [p for kind, p in scene.dgtd_domain.solids if kind == "Cylinder"]
+    assert [p["material_id"] for p in cylinders] == ["Copper", "free_space"]
+    assert [p["r"] for p in cylinders] == pytest.approx([0.018, 0.012])
+    vertices, faces = _round_surface(tube)
+    triangles = vertices[faces] - tube.centre
+    a, b, c = triangles.transpose(1, 0, 2)
+    normals = np.cross(b - a, c - a)
+    ends = abs(normals[:, 2]) > 0
+    radii = np.linalg.norm(triangles[:, :, :2], axis=2)
+    np.testing.assert_allclose(radii[ends].min(axis=1), tube.inner_radius)
+    np.testing.assert_allclose(radii[ends].max(axis=1), tube.radius)
+    assert (a[ends, 2] * normals[ends, 2] > 0).all()
+    inward = (a * normals).sum(axis=1) < 0
+    np.testing.assert_array_equal(inward, np.isclose(radii.max(axis=1), tube.inner_radius))
+    with pytest.raises(ValueError, match="inner radius"):
+        read_project(_project(tmp_path, commands.replace('InnerRadius "12"', 'InnerRadius "18"')))
+
+
+def test_copper_cylinder_contacts_limit_automatic_line_radius(tmp_path):
+    from gprMax.toolboxes.cst.project import Solid
+    from gprMax.toolboxes.cst.terminals import Terminal, feed_report
+
+    model = read_project(_project(tmp_path))
+    model.ports.clear()
+    model.symmetry = dict.fromkeys("xyz", "none")
+    model.materials = {"Copper": dict(conductivity=5.8e7)}
+    model.solids = {}
+    for name, low, high in [("bottom", -0.025, -0.002), ("top", 0.002, 0.025)]:
+        model.solids[name] = Solid(
+            name, "Copper", (-0.002, -0.002, low), (0.002, 0.002, high), "cylinder", 2, 0.002
+        )
+    model.discrete = {1: Terminal((0, 0, -0.002), (0, 0, 0.002), 50)}
+    feed = feed_report(model)["cst_gap_1"]
+    assert feed["radius"] == pytest.approx(0.0005)
+    with pytest.warns(UserWarning, match="finite-radius lines"):
+        spec = build_scene(model).dgtd_domain.make_spec()
+    assert spec.terminal_columns[0][2:] == pytest.approx((feed["radius"], feed["support"]))

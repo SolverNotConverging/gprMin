@@ -357,7 +357,10 @@ def test_nonfinite_samples_raise(quantity):
 
 
 @pytest.mark.parametrize("metal", [False, True])
-def test_plane_wave_device_sync_and_residual_guard(metal):
+@pytest.mark.parametrize(
+    "policy,ringing", [({}, 2e-5), ({"dft_tolerance": 1e-3, "energy_db": -60}, 2e-6)]
+)
+def test_plane_wave_device_sync_and_residual_guard(metal, policy, ringing):
     from gprMax.convergence_device import sync_plane_waves
 
     grid = _grid()
@@ -383,7 +386,7 @@ def test_plane_wave_device_sync_and_residual_guard(metal):
         else:
             array = SimpleNamespace(get=lambda a=device[name]: a)
         setattr(wave, name + "_dev", array)
-    monitor = _monitor(grid, frequencies=(), consecutive=1)
+    monitor = _monitor(grid, frequencies=(), consecutive=1, **policy)
     assert monitor.eligible == 4 * grid.dt + 0.5
     np.testing.assert_array_equal(monitor.frequencies, [1.5])
     grid.Ez.fill(1)
@@ -391,7 +394,8 @@ def test_plane_wave_device_sync_and_residual_guard(metal):
     assert not monitor.check(1)
     grid.Ez.fill(0)
     assert not monitor.check(8)  # Wait for the full line transit.
-    device["H_fields_s"][0, 2] = 2e-6
+    # Z times the magnetic amplitude is twice the drive cutoff in each case.
+    device["H_fields_s"][0, 2] = ringing
     sync_plane_waves(grid, metal)
     assert not monitor.check(9)  # Ringing persists in the source line.
     device["H_fields_s"].fill(0)
@@ -516,7 +520,7 @@ def test_network_ports_match_fixed_window_after_early_stop(tmp_path, request, ba
             scene.add(obj)
         if early:
             scene.add(g.Convergence(
-                dft_tolerance=0.01, energy_tolerance=0.01, interval=5e-11, consecutive=2
+                dft_tolerance=0.01, energy_db=-20, interval=5e-11, consecutive=2
             ))
         g.run(scenes=[scene], outputfile=tmp_path / name, hide_progress_bars=True, log_level=50, **options)
         return h5py.File(tmp_path / f"{name}.h5")
@@ -720,7 +724,7 @@ def test_surface_impedance_early_stop_matches_long_run(
         ):
             scene.add(obj)
         if early:
-            scene.add(g.Convergence(interval=4e-11, energy_tolerance=1e-3, dft_tolerance=1e-2, consecutive=2))
+            scene.add(g.Convergence(interval=4e-11, energy_db=-30, dft_tolerance=1e-2, consecutive=2))
             scene.add(g.TimeStepStabilityFactor(f=1.0))
         else:
             scene.add(g.TimeStepStabilityFactor(f=0.99))

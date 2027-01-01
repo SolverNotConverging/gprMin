@@ -11,7 +11,6 @@ from gprMax.dgtd.reference import Simplex
 from .native import (
     element,
     field_metadata,
-    frequency_index,
     numbers,
     tree_item,
     write_slim,
@@ -282,13 +281,13 @@ def _write_mode(directory, project, port, number, mode, j, indices, grid):
 
 
 def mode_entries(directory, project, h5):
-    """Show every tracked frequency in one mode item, starting at the CST reference."""
+    """Show every tracked frequency in one mode item, starting nearest the CST reference."""
     entries = []
     for number, aperture in project.ports.items():
         port = h5[f"ports/{number}"]
         grid = _triangular_port(directory, project, port, number)
         freq = port["frequencies"][:]
-        reference = frequency_index(freq, project.mode_frequency)
+        reference = int(np.argmin(np.abs(freq - project.mode_frequency)))
         indices = [reference] + [i for i in range(len(freq)) if i != reference]
         modes = port["mode_indices"][:]
         if len(modes) != aperture.modes:

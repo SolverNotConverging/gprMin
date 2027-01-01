@@ -59,7 +59,7 @@ high frequency and 3.4 at low frequency. The relaxation time is 40 ps.
 
 The three entries in ``material_ids`` specify the diagonal material laws
 along the global x, y and z axes. In this box the in-plane electric field
-drives a Debye polarization, and the normal electric field sees a constant
+drives a Debye polarisation, and the normal electric field sees a constant
 relative permittivity of 3.0. Use ``material_id="laminate_xy"`` for an
 isotropic block with the same dispersive response along all axes. An
 imported Gmsh volume accepts the same assignment, for example
@@ -137,7 +137,7 @@ every face. A scatterer wholly inside the DG volume can have a different
 law. With a :ref:`stack of layers <dgtd-layers>`, match the full law
 separately on each slab and keep host material averaging enabled.
 For a dispersive background both ``"auto"`` and ``"none"`` retain geometric
-Whitney coupling and advance polarization on each shared electric edge.
+Whitney coupling and advance polarisation on each shared electric edge.
 The fitted spatial profiles exclude dispersive media, even when ``er``
 and ``se`` coincide with a conductive calibration.
 

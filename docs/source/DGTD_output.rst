@@ -151,7 +151,7 @@ TE uses ``"constant"``. In 3D the trace is ``"whitney"`` or
 
 The ``/dgtd`` attributes ``yee_electric_loss_rate`` and
 ``yee_magnetic_loss_rate`` give the interface damping rates in inverse seconds.
-``yee_electric_poles`` gives the largest number of electric polarization
+``yee_electric_poles`` gives the largest number of electric polarisation
 poles on any shared edge. The material parameters appear in
 ``constitutive_axes_xyz``.
 

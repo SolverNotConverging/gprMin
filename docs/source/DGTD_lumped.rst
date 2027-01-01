@@ -162,7 +162,7 @@ physical dimensions fixed.
 
 .. warning::
 
-   DGTD reports the radius used to regularize every 3D line port.
+   DGTD reports the radius used to regularise every 3D line port.
    The input impedance depends on this radius. To resolve the field
    inside a known contact, specify its physical volume using
    ``gap`` and ``polarisation``. Omit ``radius`` for a named gap.
@@ -319,7 +319,7 @@ waveform amplitude to half the open-circuit generator voltage.
 
 The coupled mesh pilot preserves the physical feed dimensions. Both
 Verlet methods advance the series compensation with the load. The
-solver updates the current, conductivity and polarization together at
+solver updates the current, conductivity and polarisation together at
 the electric midpoint. A hard source imposes the voltage at each active
 fine-step endpoint. The solver records voltage and current on the host
 clock, including the final sample for the 3D terminal. Both subgrid
@@ -331,7 +331,7 @@ Magnetic frill on a PEC wall
 ============================
 
 For a monopole extending from a PEC plane in the positive axial direction,
-use ``MagneticFrillSource`` on a standalone 3D RK4 or AB3 domain.
+use ``MagneticFrillSource`` on a standalone 3D domain with RK4, AB3 or LTS-AB3.
 The following feed sits on the bottom face at z = 0, in air.
 
 .. code-block:: python
@@ -348,11 +348,11 @@ It uses :math:`b = a \exp(2\pi Z_0 / \eta)` for the outer radius, where
 :math:`\eta` is the intrinsic impedance of that dielectric. The whole
 annulus must lie on the fitted PEC wall. The magnetic load uses the
 azimuthal field to measure current, with voltage :math:`2 V^+ - Z_0 I`.
-Each wall triangle sampled by the aperture uses a centered PEC flux.
+Each wall triangle sampled by the aperture uses a centred PEC flux.
 The drive itself covers only the annulus. Refine the antenna mesh to
 check convergence of the feed current.
 Inspect ``frills/frill1`` for both radii, the line traces and S11.
-Use ``frill1`` as the port ID for power normalization.
+Use ``frill1`` as the port ID for power normalisation.
 
 .. _dgtd-terminal-output:
 

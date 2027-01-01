@@ -90,12 +90,14 @@ jobs:
           -p testing.cpu_shards --cpu-shard ${{ matrix.shard }}
 
   # Keep the existing required check. A skipped downstream job can count
-  # as passing, so explicitly check the matrix result even on failure.
+  # as passing, so explicitly check both results even on failure.
   cpu-tests:
     name: CPU tests
-    needs: cpu-shards
+    needs: [cpu-shards, dgtd-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all CPU partitions to pass
-        run: test "${{ needs.cpu-shards.result }}" = success
+      - name: Require all CPU jobs to pass
+        run: |
+          test "${{ needs.cpu-shards.result }}" = success
+          test "${{ needs.dgtd-tests.result }}" = success

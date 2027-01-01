@@ -1,19 +1,17 @@
 """Continue native roots and choose power-normalized DG port channels."""
 
 import numpy as np
-from scipy.constants import c
 from scipy.optimize import linear_sum_assignment
 
 from gprMax.eigenmode_tracking import (
     _canonical_subspace_transform,
     _orthonormal,
-    _persistent_groups,
     _span_members,
     normalize_groups,
     normalize_polarizations,
 )
 
-from .modal_refinement import assign_profiles, tracking_vectors
+from .modal_refinement import assign_profiles, spectral_groups, tracking_vectors
 from .port_characters import channel_characters
 
 
@@ -42,7 +40,6 @@ def _assign(previous, old, new, margin, threshold, config=None, current=None):
     score = abs(old.conj().T @ new) ** 2
     perm = np.full(len(score), -1, int)
     remaining = set(range(len(score)))
-    spans = {}
     for group in previous.groups:
         match = _span_members(old[:, group], new, sorted(remaining), margin)
         if match is None:
@@ -50,7 +47,6 @@ def _assign(previous, old, new, margin, threshold, config=None, current=None):
         members, overlap = match
         if overlap < threshold:
             continue
-        spans[group] = overlap
         rows, cols = linear_sum_assignment(-score[np.ix_(group, members)])
         perm[np.asarray(group)[rows]] = np.asarray(members)[cols]
         remaining.difference_update(members)
@@ -62,7 +58,7 @@ def _assign(previous, old, new, margin, threshold, config=None, current=None):
         )
         perm[ids] = available[cols]
         score[ids, perm[ids]] = overlap
-    return perm, score[np.arange(len(perm)), perm], spans
+    return perm, score[np.arange(len(perm)), perm]
 
 
 def _flux(fem, e, h):
@@ -176,13 +172,10 @@ def _diagnostics(frame, coefficients):
     return residual, divergence
 
 
-def _candidate_groups(fem, frame, gap, spans):
-    """Check rotation characters on each candidate, including nested exact pairs."""
-    # The trial window is in effective index. It never authorizes mixing on
-    # its own. A resolved doublet needs both symmetry and field evidence.
-    neff = frame.beta * c / (2 * np.pi * frame.frequency)
+def _candidate_groups(fem, frame, gap):
+    """Test field symmetry within clusters of the normalized FEM eigenvalues."""
     groups = {}
-    frame.gap = np.zeros(len(neff))
+    frame.gap = np.zeros(len(frame.beta))
 
     def consider(ids, repeated):
         m = None
@@ -193,35 +186,17 @@ def _candidate_groups(fem, frame, gap, spans):
         if repeated or m is not None:
             groups[tuple(i + 1 for i in ids)] = (m, repeated)
 
-    for block in _persistent_groups(neff, gap):
-        if len(block) < 2:
-            continue
+    for block, spread in spectral_groups(frame, gap):
         ids = list(block)
-        values = neff[ids]
-        spread = np.max(abs(values[:, None] - values)) / max(1.0, max(abs(values)))
         frame.gap[ids] = spread
-        repeated = spread <= 1e-12
-        if repeated or len(ids) == 2:
-            consider(ids, repeated)
+        if spread <= 1e-12 or len(ids) == 2:
+            consider(ids, repeated=spread <= 1e-12)
         else:
-            # A broad search window may also contain a distinct neighbouring
-            # root. Keep exact subspaces inside it for character decomposition.
-            for subset in _persistent_groups(values, 1e-12):
-                if len(subset) > 1:
-                    consider([ids[i] for i in subset], repeated=True)
-    # Near cutoff a small change of frequency can move a verified pair
-    # just beyond its discovery window. Continue only a strongly overlapping
-    # pair that still transforms as a two-dimensional harmonic.
-    occupied = {j - 1 for group in groups for j in group}
-    for block in spans:
-        if len(block) != 2 or occupied.intersection(block):
-            continue
-        ids = list(block)
-        a, b = neff[ids]
-        spread = abs(a - b) / max(1.0, abs(a), abs(b))
-        if gap < spread <= min(10 * gap, 1e-3):
-            frame.gap[ids] = spread
-            consider(ids, repeated=False)
+            # A broad search window can contain distinct neighbouring roots.
+            # Keep exact subspaces inside it for character decomposition.
+            for subset, _ in spectral_groups(frame, 1e-12):
+                if set(subset).issubset(block):
+                    consider(list(subset), repeated=True)
     return groups
 
 
@@ -269,12 +244,11 @@ def track_modes(
     if gap is None:
         gap = 1e-3 if fem.order == 1 else 1e-5
     perm = np.arange(count)
-    spans = {}
     frame.individual_overlap = np.ones(count)
     if previous is not None:
         old = _tracking_vectors(fem, previous)
         new = _tracking_vectors(fem, frame)
-        perm, frame.individual_overlap, spans = _assign(
+        perm, frame.individual_overlap = _assign(
             previous, old, new, subspace_margin, tracking_overlap, config, frame
         )
         # Use the joint E/H product for matching and continuation within each regime.
@@ -289,7 +263,7 @@ def track_modes(
         raise ValueError("Singular aperture mode near cutoff")
     for field in frame.fields():
         field /= norms[:, None, None, None]
-    groups = _candidate_groups(fem, frame, gap, spans)
+    groups = _candidate_groups(fem, frame, gap)
     if any(tuple(sorted(g)) not in groups for g in declared):
         raise ValueError("Declared FEM modes are spectrally resolved without a verified symmetry pair")
     targets = _polarization_targets(

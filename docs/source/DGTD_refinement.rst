@@ -60,7 +60,7 @@ step numbers. Each later pass has its own group.
 Gmsh regenerates the original CAD with local targets in addition to the
 requested production sizes. The solver checks the resulting element count,
 stable step and estimated work against the original mesh. It keeps the
-last accepted mesh if the pilot has no localized signal, the proposed
+last accepted mesh if the pilot has no localised signal, the proposed
 mesh is unchanged or a budget is exceeded. The final simulation starts
 from zero with the requested field order, time integrator, loads and
 monitors. With fixed geometry, subsequent shots reuse that mesh.
@@ -253,7 +253,7 @@ Use the following controls to adjust the policy.
      - Positive length in metres controlling the spread of observation sensitivity. The default is twice the median longest physical element edge.
    * - ``goal_strength``
      - ``8.0``
-     - Positive multiplier for the normalized observation sensitivity. The largest multiplier on the squared error estimate is one plus this value.
+     - Positive multiplier for the normalised observation sensitivity. The largest multiplier on the squared error estimate is one plus this value.
 
 Both callbacks receive an array of shape ``(K, 3)`` containing mapped
 element centres in metres. In a 2D model the invariant coordinate is
@@ -339,8 +339,8 @@ The work model omits pilot and setup time, backend padding, auxiliary
 histories, host time-step rounding and device overhead. A lower estimate
 can still give a slower run, particularly with expanded field storage.
 
-GPU calibration and mixed faces
--------------------------------
+Advanced GPU calibration and mixed faces
+----------------------------------------
 
 To measure native RK4 kernels on the GPU you intend to use, run
 the calibration driver from the repository root. Choose a quiet device
@@ -509,8 +509,9 @@ or an explicit order up to four on a P5 or P6 model.
 See the :ref:`graded cavity <dgtd-hp-examples>` for the effect of
 placing P6 on the largest tetrahedra.
 
-When updating an existing source checkout, rebuild the Cython extensions
-with ``python setup.py build_ext --inplace --force`` before using P5 or P6.
+A wheel includes the compiled extensions. If you update a source checkout,
+rebuild them with ``python setup.py build_ext --inplace --force`` before
+using P5 or P6.
 
 Storage, performance and diagnostics
 ------------------------------------
@@ -548,6 +549,7 @@ file inspect ``hp`` under the DGTD output group. For a standalone run use
 .. code-block:: python
 
    import h5py
+   import numpy as np
 
    with h5py.File("model.h5") as f:
        hp = f["dgtd/hp"]
@@ -566,11 +568,11 @@ For ``selector="cost"``, compare ``predicted_work``, ``legacy_work`` and
 ``uniform_work`` with ``work_budget``. The ratio ``work_ratio`` uses uniform
 work as its denominator. The corresponding ``predicted_error``,
 ``legacy_error`` and ``uniform_error`` are dimensionless ranking estimates
-on this mesh. Compare them only for a common pilot and normalization.
+on this mesh. Compare them only for a common pilot and normalisation.
 The arrays ``legacy_orders``, ``element_work``, ``squared_error`` and
 ``gain_per_work`` give cell-level diagnostics. The last array estimates
 the benefit of one further degree before eligibility and budget checks.
-``priority`` normalizes it by the largest value. VTKHDF preview adds
+``priority`` normalises it by the largest value. VTKHDF preview adds
 ``LegacyOrder`` and ``EstimatedWork``. Reused scans preserve the original
 selection and record ``current_element_work``, ``current_work``,
 ``current_uniform_work``, ``current_work_ratio`` and ``current_over_budget``

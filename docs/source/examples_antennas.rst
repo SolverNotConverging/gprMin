@@ -116,13 +116,13 @@ The ``NTFFSurface`` encloses the complete dipole and feed. The rectangular-
 window ``NTFFFrequencyTransform`` accumulates conventional equivalent-current
 surface phasors at 950 MHz. ``NTFFAntennaPorts`` associates the transform with
 the physical ``feed`` port; this association supplies accepted and incident
-power for gain, realized gain, and efficiency. Every physical port in a
+power for gain, realised gain, and efficiency. Every physical port in a
 multiport antenna must be listed, including ports whose source amplitude is
 zero.
 
 ``NTFFFarFieldArray`` stores a full-sphere grid with a five-degree angular
 step. Directivity is normalised by total radiated power, gain additionally
-includes radiation efficiency, and realized gain additionally includes port
+includes radiation efficiency, and realised gain additionally includes port
 mismatch. The definitions and HDF5 datasets are given in
 :ref:`output-ntff`.
 
@@ -134,21 +134,21 @@ Run and plot the example using:
     python examples/antennas/wire_dipole/plot_wire_dipole_pattern.py
 
 Omit ``-gpu 0`` for a CPU simulation. The plot combines a principal-plane
-cut with a 3-D realized-gain surface. Its radial coordinate is clipped to a
-30 dB dynamic range while colour retains the absolute realized gain in dBi.
+cut with a 3-D realised-gain surface. Its radial coordinate is clipped to a
+30 dB dynamic range while colour retains the absolute realised gain in dBi.
 
 .. _antenna-wire-dipole-pattern:
 
 .. figure:: ../../images_shared/antenna_wire_dipole_pattern.png
     :width: 760px
 
-    Directivity, gain, and realized gain of the PEC wire dipole at 950 MHz,
-    with the corresponding three-dimensional realized-gain pattern.
+    Directivity, gain, and realised gain of the PEC wire dipole at 950 MHz,
+    with the corresponding three-dimensional realised-gain pattern.
 
 The calculated peak directivity is 2.14 dBi, close to the theoretical 2.15
 dBi of a thin half-wave dipole. Because the antenna materials are lossless,
 the radiation efficiency is approximately 100%. The 50 Ohm feed has a 96.6%
-mismatch efficiency at 950 MHz, giving a peak realized gain of 1.99 dBi and a
+mismatch efficiency at 950 MHz, giving a peak realised gain of 1.99 dBi and a
 total efficiency of 96.6%. These values are frequency-specific and should be
 checked for mesh, domain, surface-position, and time-window convergence.
 

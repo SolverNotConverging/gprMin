@@ -166,7 +166,7 @@ confidence. Check the assignments against the CAD model before meshing.
   section coordinate for the mesh. The assembled solids are fragmented
   together so their shared faces conform. Repeated placements have
   separate entries in the STEP preview report.
-* The reader normalizes STEP file units to millimetres. Set
+* The reader normalises STEP file units to millimetres. Set
   ``rotate_deg=(rx, ry, rz)`` for rotations around the CAD origin in
   ``rotate_order="xyz"`` order. Any permutation of these axes is valid.
   Set ``rotate_about="bbox"`` for the global assembly bounding-box centre.
@@ -174,7 +174,7 @@ confidence. Check the assignments against the CAD model before meshing.
   included shapes must fit inside the DG region.
 * Use the STEPtoVoxel assignment CSV, including excluded rows, or a dictionary
   mapping **every** unique component name to a material ID or ``None``.
-  Names use the toolbox's identifier normalization. Parts identified only
+  Names use the toolbox's identifier normalisation. Parts identified only
   through a file-order guess are rejected. The highest CSV priority wins
   at a volume overlap. Dictionary entries are applied in insertion order.
   STEP parts overlay native DG solids, which can supply a background layer.
@@ -226,7 +226,7 @@ stores and dissipates more electrical energy.
 
 For a first model, start with a flat ``Box`` and one measured material.
 Use a variable soil when the question involves changes in moisture,
-surface texture or clutter. A random realization is a synthetic scenario.
+surface texture or clutter. A random realisation is a synthetic scenario.
 A measured site needs measured parameters and a comparison against data.
 
 Choosing soil materials
@@ -301,7 +301,7 @@ magnetic time histories at the mesh cuts. These are interpolated at each
 field stage with the local first-arrival delay. This stores two histories
 per distinct projected depth. A gated source must span at least one
 waveform interval. Reduce the time step to check convergence for short
-pulses. Incident-flux, scattering-width and RCS normalizations require
+pulses. Incident-flux, scattering-width and RCS normalisations require
 a uniform lossless reference medium.
 
 Distinguishing objects made of one material

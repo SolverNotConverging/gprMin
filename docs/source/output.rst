@@ -86,6 +86,9 @@ Each row of ``time_s``, ``relative_energy``, ``relative_dft_change`` and
 ``consecutive_passes`` describes one check. The field energy dataset is
 ``field_energy_J`` in 3D or ``field_energy_J_per_m`` in 2D. The group also
 records the tolerances, check interval and earliest eligible time.
+The terminal displays ``relative_dft_change`` as a fraction and
+``relative_energy`` as :math:`10\log_{10}(E/E_\mathrm{peak})` in dB.
+The HDF5 file retains the linear energy ratio at every check.
 
 For a Yee run with :math:`N` completed steps, the last check follows
 the field update at :math:`N\Delta t`. The last electric receiver sample
@@ -594,7 +597,7 @@ Every eigenmode-study case instead contains
 nominal incident modal channel. ``incident`` and ``outgoing`` contain the
 complete measured modal vectors for that run, ordered by ``channel_ports``
 and ``channel_modes``; ``power_wave_valid`` and ``coefficient_valid_wave`` are their
-validity masks. ``S_column`` is the single-source-normalized per-run
+validity masks. ``S_column`` is the single-source-normalised per-run
 diagnostic retained alongside those raw waves. It is not the authoritative
 column when passive ports have residual incident waves.
 
@@ -668,10 +671,10 @@ When an array codebook is attached, the same aggregate may also contain:
             maximum_phi
             valid
 
-The embedded fields have units of range-normalized field per square root watt
+The embedded fields have units of range-normalised field per square root watt
 of incident modal power. The requested-direction and full-sphere arrays retain
 complex fields, rather than per-channel directivity or power, so coherent
-cross terms are included when a state is synthesized. The sphere ``weights``
+cross terms are included when a state is synthesised. The sphere ``weights``
 integrate radiation intensity over solid angle. ``valid`` is false wherever
 an active input does not have a physical propagating power-wave S coefficient;
 such bins are stored as NaN for power-derived state results.
@@ -705,6 +708,10 @@ text when it came from a JSON file.
                 outgoing
                 power_wave_valid
                 coefficient_valid_wave
+        dgtd/ [standalone mesh and solver settings or coupled region data]
+            <id>/ [one group per region for multiple DGTD subgrids]
+        volume_dft/ [standalone DGTD volume monitors]
+            volume1/
         rxs/
             rx1/
                 Name
@@ -854,7 +861,7 @@ matching construction layout/index also supports generated or duplicate names.
 For generated names in the same layout, the ordinal takes precedence over
 coordinates embedded in the name, which may change during a scan. Ambiguous
 matches fail (Marimo skips the trace with a warning). Legacy single-receiver
-files without labels remain supported; unlabeled or duplicate-labeled legacy
+files without labels remain supported; unlabelled or duplicate-labelled legacy
 multi-receiver files require explicit, verified per-file selections rather
 than an inferred mapping. Positions may move and are kept with their samples.
 
@@ -1474,10 +1481,10 @@ rows at ports 1 and 2 give S11 and S21 respectively.
 
 **Anchor frequencies.** Each mode has two sets of reference fields.
 ``anchor_mode_valid`` selects the propagating profiles used by TF/SF
-source synthesis and real-power normalization. Their reference power is
+source synthesis and real-power normalisation. Their reference power is
 1 W in 3D or 1 W/m in 2D. ``anchor_mode_reference_valid`` selects the successfully
 tracked profiles used only by modal monitoring and can include evanescent
-anchors. For generalized-only bins, the applicable contiguous evanescent
+anchors. For generalised-only bins, the applicable contiguous evanescent
 reference run is converted to a common E/H-balanced scale before its E, H,
 and effective index are interpolated with matching branch-local weights.
 Propagating and evanescent anchors are never mixed across cutoff, and
@@ -1523,7 +1530,7 @@ both have shape
     P(c)=\operatorname{Re}\{c^\mathrm{H}Wc\}.
 
 This full quadratic form is required when finite-grid modal profiles are not
-exactly orthogonal. The incident and outgoing arrays are generalized modal
+exactly orthogonal. The incident and outgoing arrays are generalised modal
 travelling-wave coefficients; an individual coefficient magnitude squared is
 not an additive power when ``power_matrix`` is non-diagonal. The electric
 cross-power matrix is retained to reconstruct total-field flux in lossy
@@ -1552,7 +1559,7 @@ When every FDTD eigenmode port has a passive matched guide and no
 ``EigenmodeExcitation`` is defined, the same HDF5 groups contain the raw
 ``incident`` and ``outgoing`` modal spectra. No ``S`` datasets or
 ``<output>_sparameters.csv`` file are written because there is no active
-incident spectrum by which to normalize them.
+incident spectrum by which to normalise them.
 
 With simultaneous modal drives, or a modal drive on the Yee grid and
 an active source in a DGTD subgrid, the groups
@@ -1717,7 +1724,7 @@ coordinates, and the complex relative permittivity and permeability evaluated
 at every transform frequency. The transform-level scalar ``wave_speed`` and
 ``impedance`` are collection metadata for the positive-axis exterior; the
 far-field group uses the appropriate observation half-space for every
-direction. Its normalization attribute is therefore
+direction. Its normalisation attribute is therefore
 ``r * exp(+j*k_observation_halfspace*r) * field``.
 
 For a PEC-backed stack, ``termination`` records ``kind=pec``, its
@@ -1735,12 +1742,12 @@ gprMax real precision.
 The ``time_far_field`` group is produced by ``#ntff_time_far_field`` or its
 array form, or by the corresponding direct layered-time commands. The
 homogeneous form records ``formulation=equivalent_current_1997`` and the
-normalization ``r * field at reduced time t - r/c``. A direct layered result
+normalisation ``r * field at reduced time t - r/c``. A direct layered result
 records ``formulation=planar_layered_equivalent_current_time``, its transform
 and background IDs, path tolerance and safety limit, resolved lossless stack,
 observation-half-space properties, retained impulse counts, and the summed
 absolute amplitudes of paths discarded at the configured threshold. Its
-normalization is ``r * field at reduced time t - r/c_observation``.
+normalisation is ``r * field at reduced time t - r/c_observation``.
 The last axis of both impulse datasets is labelled by its ``response_order``
 attribute as ``Vi_e, Vv_e, Vi_h, Vv_h``.
 
@@ -1841,7 +1848,7 @@ With an ``#ntff_antenna_ports`` association, ``exterior_efficiency`` stores
     \qquad
     \eta_{\mathrm{realized},r}=\frac{P_r}{P_\mathrm{inc}},
 
-and the maximum gain and realized gain in each exterior:
+and the maximum gain and realised gain in each exterior:
 
 .. math::
 
@@ -1854,14 +1861,15 @@ The coupling-efficiency names distinguish these regional quantities from the
 total radiation and total efficiencies. The corresponding validity masks use
 the same mesh, terminal, incident-spectrum, and positive-power checks as the
 ordinary gain outputs. Summing the two accepted coupling efficiencies gives
-``radiation_efficiency``; summing the two realized coupling efficiencies gives
+``radiation_efficiency``; summing the two realised coupling efficiencies gives
 ``total_efficiency`` wherever those quantities are valid.
 
 For a ``#ksir_antenna_ports`` or ``#ntff_antenna_ports`` association, per-port
 powers have shape ``(nports, nfrequencies)``. Total powers and all validity
-masks have shape ``(nfrequencies,)``. Eigenmode ports can normalize either a
-closed KSIR or equivalent-current transform. KSIR rejects an open surface,
-regardless of source type. Here ``nfrequencies`` is the transform frequency
+masks have shape ``(nfrequencies,)``. For Yee eigenmode ports, use
+``#ntff_antenna_ports`` with the equivalent-current transform. DGTD
+eigenmode ports also support gain from a closed KSIR surface. KSIR
+requires all six faces. Here ``nfrequencies`` is the transform frequency
 count: when the eigenmode DFT grid is denser, the per-port modal arrays in the
 far-field ``port_power`` group contain only the matching transform subset. The
 complete modal grid remains in the top-level eigenmode-port group.
@@ -1901,11 +1909,11 @@ derived power can be checked independently. For modal ports those terminal
 arrays and reference impedance are NaN because no artificial voltage/current
 equivalent is introduced; ``representations`` identifies them as
 ``modal_power_waves`` (the retained schema identifier), and ``modal_ports``
-retains the generalized modal amplitudes, electric cross-power matrix, and
+retains the generalised modal amplitudes, electric cross-power matrix, and
 Hermitian forward-wave power matrix. Where the real-power masks are true,
 modal amplitudes have units ``sqrt(W) s`` and their dimensionless quadratic
 matrices produce ``W s**2`` spectral power. A finite coefficient outside that
-mask is a generalized reference-basis amplitude only; its magnitude squared
+mask is a generalised reference-basis amplitude only; its magnitude squared
 is not power. A zero-amplitude
 conventional source remains a terminated port with zero incident voltage; its
 terminal voltage/current and signed accepted power can still be non-zero
@@ -1930,7 +1938,7 @@ as ``NaN``.
 
 When requested, ``far_field/<output_id>/fields/rcs`` contains real, linear
 bistatic radar cross section in square metres. It is not stored in dBsm. For
-the range-normalized scattered electric field
+the range-normalised scattered electric field
 :math:`F_\mathrm{s}=r\exp(+jkr)E_\mathrm{s}`, gprMax calculates
 
 .. math::
@@ -2048,7 +2056,7 @@ NTFF surfaces must strictly enclose every impressed source. For plane-wave
 scattering models, the associated total-field/scattered-field box must be
 strictly enclosed by the NTFF surface. The integration surface then samples
 the scattered-field region outside the TFSF box, while the associated
-numerical plane wave supplies the incident-field normalization used for RCS.
+numerical plane wave supplies the incident-field normalisation used for RCS.
 Sources and scatterers may reside on an HSG subgrid enclosed by these
 main-grid surfaces. Neither an NTFF surface nor a TFSF correction surface may
 touch or cut the HSG outer coupling surface; an overlapping surface must
@@ -2092,11 +2100,11 @@ flag set to false. In that case the host stores only the continuous law.
 
 For every model used by the Yee boundary, ``fdtd_discrete`` stores the
 exact local ``f`` and ``q`` pole vectors and the ``TimeStep``, ``Z0``, and
-``PassivityChecked`` attributes. Together with the continuous realization,
+``PassivityChecked`` attributes. Together with the continuous realisation,
 these reproduce both the in-place FDTD recurrence and the equivalent FDFD
 transfer. A defined but unused model has no discrete subgroup. The model hash
 covers the continuous model and fitting provenance. The current schema does
-not serialize the complete
+not serialise the complete
 sparse geometry/port map, so geometry reproducibility still depends on the
 input model and normal gprMax output metadata.
 
@@ -2109,7 +2117,7 @@ For the propagation constants at the requested output frequencies, read
 ``beta`` in rad/m. Its axes are ``(frequency, mode)``, the reverse of
 ``incident`` and ``outgoing``.
 
-For example, inspect one used realization with:
+For example, inspect one used realisation with:
 
 .. code-block:: python
 
@@ -2241,7 +2249,7 @@ The following are steps to get started with viewing snapshot files in Paraview:
 
 #. **Open the file** either from the File menu or toolbar. Paraview should recognise the time series based on the file name and load in all the files.
 #. Click the **Apply** button in the Properties panel. You should see an outline of the snapshot volume.
-#. Use the **Coloring** drop down menu to select the field component you want to visual, e.g. **Ex**, **Ey**, **Ez**, **Hx**, **Hy**, **Hz**.
+#. Use the **Coloring** drop down menu to select the field component you want to visualise, e.g. **Ex**, **Ey**, **Ez**, **Hx**, **Hy**, **Hz**.
 #. From the **Representation** drop down menu select **Surface**.
 #. You can step through or play as an animation the time steps using the **time controls** in the toolbar.
 
@@ -2263,9 +2271,8 @@ also contains the integer cell array ``TagID``. VTKHDF field data stores the
 matching ``geometry_tag_ids`` and ``geometry_tag_names`` arrays; ID zero means
 ``untagged``. The tag array records the final voxelised geometry after ordered
 overwrites and is not affected by dielectric smoothing. It is omitted
-entirely for models without tags. Per-cell-edge geometry views do not export
-tags because zero-thickness edge and plate objects do not yet have tag
-semantics.
+entirely for models without tags. Per-edge Yee geometry views omit tags.
+On a Yee grid, zero-thickness edges and plates have no cell volume to tag.
 
 Both normal and fine geometry views contain typed catalogues of active sources
 and receivers. Localised sources and receiver ports are represented by one

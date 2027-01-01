@@ -1,6 +1,7 @@
 """Checks shared by native, standalone and embedded DGTD input declarations."""
 
 from dataclasses import replace
+from math import sin
 from types import SimpleNamespace
 
 import h5py
@@ -235,6 +236,23 @@ def test_restart_tracks_additional_operator_and_sheet():
     assert identity() == before
     spec.terminal_sheets["gap"] = ([2, 2, 3], [2, 4, 5])
     assert identity() != before
+
+
+def _pulse_helper(t):
+    return sin(t)
+
+
+def test_restart_tracks_waveform_helpers(monkeypatch):
+    from gprMax.study_identity import _callable_signature
+
+    def pulse(t):
+        return _pulse_helper(t) * sin(t)
+
+    for func in (sin, np.sin, pulse):
+        assert _callable_signature(func) == _callable_signature(func)
+    before = _callable_signature(pulse)
+    monkeypatch.setitem(globals(), "_pulse_helper", lambda t: sin(2 * t))
+    assert _callable_signature(pulse) != before
 
 
 def test_restart_distinguishes_waveforms_between_half_steps():

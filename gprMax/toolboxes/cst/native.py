@@ -95,6 +95,20 @@ def _round_surface(solid):
             [solid.radius * np.tile(circle, (2, 1)), np.repeat([-half, half], len(angles))]
         )
     points = np.roll(points, axis - 2, axis=1)
+    if solid.inner_radius:
+        # Connect four rings. A convex hull would close both ends of the bore.
+        inner = solid.centre + points * np.where(
+            np.arange(3) == axis, 1.0, solid.inner_radius / solid.radius
+        )
+        points = np.vstack([points + solid.centre, inner])
+        n = len(circle)
+        faces = []
+        for i in range(n):
+            j = (i + 1) % n
+            for left, right in ((0, n), (n, 3 * n), (3 * n, 2 * n), (2 * n, 0)):
+                faces.append((left + i, left + j, right + j))
+                faces.append((left + i, right + j, right + i))
+        return points, np.asarray(faces)
     faces = ConvexHull(points).simplices
     a, b, c = points[faces].transpose(1, 0, 2)
     inward = (np.cross(b - a, c - a) * a).sum(axis=1) < 0

@@ -222,7 +222,7 @@ class _Lumped:
             from .frill import aperture
 
             if verlet:
-                raise ValueError("A magnetic frill needs standalone 3D DGTD RK4 or AB3")
+                raise ValueError("A magnetic frill needs standalone 3D DGTD with RK4, AB3 or LTS-AB3")
             self.frill = aperture(op, obj)
             rows = self.frill.rows
             self.name = f"frills/frill{number}"

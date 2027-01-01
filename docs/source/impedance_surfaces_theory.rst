@@ -130,10 +130,10 @@ Laplace variable, the fitted impedance on the frequency axis is
 
 Retaining the surface current in the boundary equation avoids fitting
 the large admittance :math:`1/Z_s` of a good conductor. The internal
-realization is real and proper, with no proportional :math:`sE` term.
+realisation is real and proper, with no proportional :math:`sE` term.
 The public inputs are resistance, a preset or conductivity. Every
 fitted model must specify a finite validity
-band. FDTD can advance the passive realization over its whole discrete
+band. FDTD can advance the passive realisation over its whole discrete
 spectrum, but the specified fit accuracy applies only inside that band. An
 impedance-aware FDFD solve refuses to extrapolate a declared physical or
 bilinear-warped evaluation frequency.
@@ -246,8 +246,8 @@ produce a certified maximum complex relative error no larger than
 claim of a mathematical global optimum over all possible pole locations. An
 explicit integer is an exact state count.
 The normalised good-conductor problem depends on bandwidth ratio rather than
-conductivity or absolute frequency, so each ratio-and-pole-count realization
-is cached and scaled to the requested band and metal. That realization is
+conductivity or absolute frequency, so each ratio-and-pole-count realisation
+is cached and scaled to the requested band and metal. That realisation is
 independent of the requested tolerance; tolerance is used only to accept or
 reject its certified error during order selection. Consequently every
 common-metal preset selects the same pole count for the same frequency ratio
@@ -286,7 +286,7 @@ For the default 0.2% tolerance, representative selections are:
      - 13
      - 0.1412%
 
-The realization stored by gprMax is
+The realisation stored by gprMax is
 
 .. math::
 
@@ -364,7 +364,7 @@ resistance. The exact PMC uses :math:`Z_0=+\infty` and zero reciprocal.
 Local Foster recurrence
 -----------------------
 
-For the supported metal realization, :math:`A` and therefore :math:`F` are
+For the supported metal realisation, :math:`A` and therefore :math:`F` are
 diagonal. The time-step kernel does not store or multiply the zero off-diagonal
 entries. For pole :math:`m`, define
 
@@ -462,7 +462,7 @@ Give each connected group its own electric sample and circulation.
 For each sector, a blocked side contributes an impedance port whose
 normal points into that sector. Adjacent half lengths with equal normal
 and impedance combine. A connected sector has at most two ends. Each
-equation owns separate material polarization and surface-current states.
+equation owns separate material polarisation and surface-current states.
 
 When the component is active, the normal magnetic field on a sheet
 has two independent half-cell samples. Each uses the permeability and magnetic conductivity of its
@@ -504,7 +504,7 @@ Thus a flat boundary retains one half of the ordinary dual area. A convex
 box edge retains three quarters; re-entrant staircase configurations can
 retain one quarter. Heterogeneous retained quadrants are integrated
 independently, including Debye, Lorentz, Drude, and inclusive mixtures.
-Polarization histories use only the retained areas; repeated quadrants of
+Polarisation histories use only the retained areas; repeated quadrants of
 the same material share a history with their areas summed.
 
 Each retained quadrant also contributes half-line magnetic-circulation
@@ -565,7 +565,7 @@ On a PMC plane, the clipped electric update integrates only the physical
 quadrants and closes the contour along the plane, where tangential H is zero.
 The reduced electric area gives the same update as the full mirrored geometry
 with odd tangential H. Surface-current ports also use their physical lengths;
-reported surface areas describe the modeled portion of the geometry.
+reported surface areas describe the modelled portion of the geometry.
 
 See :ref:`impedance-geometry` for the placement rules at contacts and
 symmetry planes.
@@ -652,7 +652,7 @@ Dispersive retained quadrants
 -----------------------------
 
 At a dispersive contact the same scalar elimination includes both bulk
-polarization and surface-current histories. Let :math:`A_q` be the retained
+polarisation and surface-current histories. Let :math:`A_q` be the retained
 area assigned to material :math:`q`, and let :math:`EA_q,EB_q` be its ordinary
 bulk dispersive electric coefficients before division. The electric row uses
 
@@ -676,12 +676,12 @@ Each retained material pole owns the area-scaled complex history
 
    S_{q,m}^{n+1}=d_{q,m}S_{q,m}^n+b_{q,m}(e^n-e^{n+1}).
 
-Both the instantaneous polarization contribution and Drude's equivalent
+Both the instantaneous polarisation contribution and Drude's equivalent
 conductivity are included in :math:`EA_q,EB_q`. Updating only the history
 term would omit their implicit contribution to the electric solve.
 The sparse kernel advances :math:`S` with the final boundary E, after the
 bulk A/B stages. The private held material prevents those stages from
-advancing the same histories. Resetting the grid clears both polarization
+advancing the same histories. Resetting the grid clears both polarisation
 and surface-current states.
 
 Real and imaginary parts occupy separate columns in the field precision.
@@ -805,7 +805,7 @@ The scalar electric solve and wall recurrence cost
 :math:`O(N_E+\sum_k p_k)` operations per step. A frequency-independent
 wall has :math:`p_k=0`. Fitted models share their pole coefficients.
 The storage expressions exclude sparse geometry, coefficient tables,
-bulk polarization, PML and output buffers. The initial memory estimate
+bulk polarisation, PML and output buffers. The initial memory estimate
 counts potential edges and ports before neighbouring faces merge, so it
 can exceed the final allocation on a smooth wall. See
 :ref:`impedance-fields` for a comparison against the model build log.
@@ -858,7 +858,7 @@ The midpoint boundary equation is
       =\frac{\widetilde k}{\widetilde e}
       =\frac{c_\theta}{Z_{\mathrm{alg}}}.
 
-For a trapezoidal realization,
+For a trapezoidal realisation,
 
 .. math::
 
@@ -908,7 +908,7 @@ exact discrete-time surface load:
        +\sum_p\ell_p\frac{c_\theta}{Z_{\mathrm{alg},p}}.
 
 The standard rectangular finite-difference curl row is replaced by the
-compiled clipped line circulation, normalized by :math:`A_e k_{0,\mathrm{operator}}`, where
+compiled clipped line circulation, normalised by :math:`A_e k_{0,\mathrm{operator}}`, where
 :math:`k_{0,\mathrm{operator}}=\Omega/c` is ``solver.operator_k0``.
 Independent retained masks remove metal-interior E and H
 degrees of freedom without
@@ -928,7 +928,7 @@ The passive forward branch gives attenuation and evanescent decay in positive
 and monitor spatial phases use :math:`\beta`.
 
 Low-level calls that omit ``fdtd_dt`` retain the physical-frequency P/Q
-normalization: the coefficient denominator uses :math:`j\omega\epsilon_0A_e`
+normalisation: the coefficient denominator uses :math:`j\omega\epsilon_0A_e`
 and :math:`k_{0,\mathrm{operator}}=k_0=\omega/c`, while the boundary numerator still comes from its
 exact discrete recurrence. See :doc:`eigenmode_port_theory` for both optional grid
 parameters.
@@ -936,7 +936,7 @@ parameters.
 .. important::
 
    The surface ADE, midpoint factor, boundary electric mass, conductivity,
-   clipped transverse curl, and retained boundary polarization histories are
+   clipped transverse curl, and retained boundary polarisation histories are
    reduced exactly for the FDTD time step.
    Eigenmode sources also use the owning grid's leapfrog temporal symbol and
    longitudinal spatial difference. Bulk nondispersive conductivity includes
@@ -1053,7 +1053,7 @@ separate forward and backward coefficients. For two downstream planes at
 This two-plane ratio removes source amplitude and most startup sensitivity.
 The source-plane ratio :math:`b_1/a_1` independently measures launch mismatch.
 See :doc:`eigenmode_port_theory` for broadband anchor tracking, one-watt
-normalization, I/Q source synthesis, modal DFTs, and the complete HDF5 modal
+normalisation, I/Q source synthesis, modal DFTs, and the complete HDF5 modal
 schema.
 
 Analytical rectangular-guide reference
@@ -1170,7 +1170,7 @@ tangential H sample the material half a cell into the device, on the
 positive side for ``direction="+"`` and the negative side for
 ``direction="-"``. For each tangential electric edge the compiler uses the
 device-side wall and retained material for both halves of the dual face. This preserves
-the retained area, current lengths and bulk polarization weights of a
+the retained area, current lengths and bulk polarisation weights of a
 straight continuation. It also keeps normal H inside the continued metal
 inactive. The magnetic circulation still samples the staggered fields on
 the two grids. The :ref:`legacy guide <legacy-virtual-waveguide>` requires
@@ -1209,10 +1209,10 @@ to the ordinary curl from the native PML histories. The surface equation is
      - h_{{\rm bulk},e}^n - \sum_p (g_p/Z_{0p})h_p^n + A_e Q_e^{n+1/2},
 
 where :math:`d_e` is the local implicit denominator, :math:`a_e` its
-old-field numerator, :math:`h_{{\rm bulk},e}^n` the bulk-polarization history load,
+old-field numerator, :math:`h_{{\rm bulk},e}^n` the bulk-polarisation history load,
 and :math:`h_p` the sum of the Foster histories at port :math:`p`.
 The denominator and numerator include the retained-area sums of electric
-storage, conductivity, and instantaneous polarization terms. Uniform
+storage, conductivity, and instantaneous polarisation terms. Uniform
 extrusion makes the longitudinal clipped-H fraction
 cancel against the retained area, so the native stretched derivative is
 applicable. For the continuous stretched-coordinate interpretation and its
@@ -1228,16 +1228,16 @@ it applies
     \Delta y_{pm}=q_{pm}\Delta E_e/(2Z_{0p}),\qquad
     \Delta S_{em}=-b_{em}\Delta E_e.
 
-Here :math:`S_{em}` is a bulk-polarization state satisfying
+Here :math:`S_{em}` is a bulk-polarisation state satisfying
 :math:`S_{em}^{n+1}=f_{em}S_{em}^n+b_{em}(E_e^n-E_e^{n+1})`.
 The geometric curl scaling does not require a homogeneous or lossless host.
-Different retained materials contribute their own masses and polarization
+Different retained materials contribute their own masses and polarisation
 histories; no effective bulk pole model is assigned to the PML capture row.
 That row has unit curl-correction coefficient and zero ordinary curl and
-bulk-polarization update, preventing duplicate constitutive updates.
+bulk-polarisation update, preventing duplicate constitutive updates.
 
 This is algebraically the same coupled solve, including the midpoint-time
-surface-current and bulk-polarization histories. Adding the PML increment to :math:`E^n` before
+surface-current and bulk-polarisation histories. Adding the PML increment to :math:`E^n` before
 solving would give the wrong damping and history for finite impedance.
 The automatic time-step factor of at most 0.99 also applies to these models.
 
@@ -1257,7 +1257,7 @@ are compared with a simultaneous dense solve in
 comparison is ``testing/validation/impedance_surface/validate_microstrip_pml.py``.
 On CPU, CUDA and Metal, a matched port's auxiliary guide copies the full
 retained-area conductivity and bulk pole coefficients along the guide.
-Each auxiliary edge has independent polarization and Foster histories.
+Each auxiliary edge has independent polarisation and Foster histories.
 The ordinary dispersive aperture samples use the
 same bulk ADE recurrence as the continuous grid. Comparisons in
 ``tests/eigenmode/ports/test_virtual_waveguide_impedance.py`` cover lossy, Debye, Lorentz,
@@ -1338,7 +1338,7 @@ This condition addresses the negative-real-stretch mechanism, not every
 possible material, mesh, or PML stability issue. The reproducible diagnosis,
 input recipe, time-step controls, and reflection results are in
 ``testing/validation/impedance_surface/results/pml_profile_investigation/README.md``.
-MRIPML adds its pole terms and has different parameter normalization; do
+MRIPML adds its pole terms and has different parameter normalisation; do
 not apply the HORIPML product argument to that formulation.
 
 Validation and benchmarking
@@ -1455,8 +1455,8 @@ Dispersive-contact benchmark
 The box benchmark accepts ``--exterior debye``, ``lorentz``, ``drude``, or
 ``mixed``. The same exterior is used for its ordinary-grid baseline. The
 dispersive hot loop includes both electric A/B stages, and the JSON records
-boundary polarization pole count, state bytes, coefficient/index bytes, and
-polarization update rate in addition to the surface-current measurements.
+boundary polarisation pole count, state bytes, coefficient/index bytes, and
+polarisation update rate in addition to the surface-current measurements.
 
 The combined sweep also runs pulse-driven Python/Cython comparisons,
 late-time decay checks, and convergence toward an ordinary PEC box as the
@@ -1523,7 +1523,7 @@ cannot return within the 4 ns analysis record. The 0.5 mm mesh has a maximum
 continuum phase RMS error of 0.001497 degree across the four host/conductivity
 pairs. Both 1 and 0.5 mm meshes pass all plane-wave acceptance checks. The additional
 discrete prediction includes time staggering, the retained half-cell mass,
-Debye recurrence and bilinear impedance realization; its maximum phase RMS
+Debye recurrence and bilinear impedance realisation; its maximum phase RMS
 error is 0.00005387 degree. A negative-control regression removes the
 boundary polarisation history and fails the 0.0002 degree discrete error threshold.
 
@@ -1538,7 +1538,7 @@ and recorded comparisons are in
 Reproducing the discrete model
 ==============================
 
-See :ref:`impedance-output` for the stored surface realization, discrete
+See :ref:`impedance-output` for the stored surface realisation, discrete
 coefficients, fit provenance, and modal anchor metadata.
 
 Implementation map
@@ -1552,7 +1552,7 @@ Implementation map
    * - Module
      - Responsibility
    * - ``gprMax/impedance_surfaces.py``
-     - Model validation/discretization, voxel-boundary compilation, packed
+     - Model validation/discretisation, voxel-boundary compilation, packed
        records, and the Python reference update.
    * - ``gprMax/surface_impedance_presets.py``
      - Metal reference data, good-conductor target, and passive Foster
@@ -1601,14 +1601,14 @@ band. The conditions below explain the underlying failure.
 
 ``non-positive discrete feedthrough Z0``
     The locally implicit elimination divides by ``Z0``. The fitted
-    realization needs positive discrete feedthrough. Adding a small
+    realisation needs positive discrete feedthrough. Adding a small
     offset to the denominator changes the surface response.
 
 GPU time stepping
 =================
 
 The CPU, CUDA and Metal solvers use the same clipped Yee edges, field
-coefficients and pole realizations in 2D and 3D. During setup, CUDA and
+coefficients and pole realisations in 2D and 3D. During setup, CUDA and
 native single-precision Metal group edges with identical curl stencils,
 surface coefficients and history lengths. Groups are scheduled in batches
 of up to 32 edges.
@@ -1619,7 +1619,7 @@ Temporary arrays for source increments and saved PML fields contain only
 the edges intersecting the corresponding source planes or PML slabs.
 
 Each thread sums the old histories, solves one tangential electric field
-and updates all currents and bulk polarizations attached to that edge.
+and updates all currents and bulk polarisations attached to that edge.
 Only the edges in a longitudinal PML need to save their old field before
 the ordinary PML kernel evaluates the stretched derivative. The modal
 source and PML contributions enter the solved field before its history
@@ -1640,7 +1640,7 @@ magnetic quadratures in time blocks with an 8 MiB budget per source.
 
 At a convergence check the GPU integrates the retained Yee volumes and
 both sides of each sheet. It tests the squared norms of the surface,
-polarization and split-field histories against their individual peaks.
+polarisation and split-field histories against their individual peaks.
 Native Metal scales the sums of squares before reducing them in single precision.
 The host applies the volume factors to the reduced sums in double precision.
 At a split edge, opposing contributions to the curl can nearly cancel.
@@ -1680,7 +1680,7 @@ Transmissive sheets
 
 The opaque sheet model has independent one-sided surface currents.
 Transmission through a film would require a law coupling its two field
-traces, for example a generalized sheet transition condition. Such a
+traces, for example a generalised sheet transition condition. Such a
 law would also need a corresponding modal operator and energy tests.
 
 Tensor and nonlocal surfaces
