@@ -54,17 +54,17 @@ def run_summary(solution):
             result.update(
                 reason=a["reason"],
                 energy_db=float(a["energy_db"]),
-                dft_tolerance=float(a["dft_tolerance"]),
+                dft_tolerance=float(a["dft_tolerance"]) if "dft_tolerance" in a else None,
                 consecutive=int(a["consecutive"]),
                 eligible_after_s=float(a["eligible_after_s"]),
                 time_limit_s=float((a["requested_samples"] - 1) * f.attrs["dt"]),
             )
             if len(checks["time_s"]):
-                change = float(checks["relative_dft_change"][-1])
+                change = float(checks["relative_dft_change"][-1]) if "relative_dft_change" in checks else None
                 result["last_check"] = dict(
                     time_s=float(checks["time_s"][-1]),
                     relative_energy=float(checks["relative_energy"][-1]),
-                    relative_dft_change=change if math.isfinite(change) else None,
+                    relative_dft_change=change if change is not None and math.isfinite(change) else None,
                     consecutive_passes=int(checks["consecutive_passes"][-1]),
                 )
         return result

@@ -177,10 +177,12 @@ def observations(monitors, stopping, strides, *, dipoles, waves, ports, terminal
     if strides is not None:
         logger.info("DGTD elements by time stride, %s", _histogram(strides, "x"))
     if stopping is not None:
+        dft = stopping.spec.dft_tolerance
+        extra = "" if dft is None else f" and relative complex DFT change <= {dft:g}"
         logger.info(
-            "DGTD convergence, %d frequencies, energy <= %g dB and relative complex DFT change <= %g "
+            "DGTD convergence, %d frequencies, energy <= %g dB%s "
             "for %d consecutive checks every %d samples, eligible after %.9g s",
-            len(stopping.frequencies), stopping.spec.energy_db, stopping.spec.dft_tolerance,
+            len(stopping.frequencies), stopping.spec.energy_db, extra,
             stopping.spec.consecutive, stopping.stride, stopping.eligible,
         )
 
@@ -197,10 +199,13 @@ def finished(group, samples, elapsed):
         report = group["convergence"]
         reason = "converged" if report.attrs["reason"] == "converged" else "time window reached"
         if report["time_s"].size:
+            extra = ""
+            if "relative_dft_change" in report:
+                extra = f", relative DFT change {report['relative_dft_change'][-1]:.6g}"
             logger.info(
-                "DGTD %s at %d/%d samples, final energy %.1f dB, relative DFT change %.6g",
+                "DGTD %s at %d/%d samples, final energy %.1f dB%s",
                 reason, samples, report.attrs["requested_samples"],
-                energy_level_db(report["relative_energy"][-1]), report["relative_dft_change"][-1],
+                energy_level_db(report["relative_energy"][-1]), extra,
             )
         else:
             logger.info("DGTD %s before the first scheduled convergence check", reason)

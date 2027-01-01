@@ -14,7 +14,6 @@ from gprMax import DGTDMesh
 from .project import excitation_plan, read_project
 from .runner import run_project
 from .scene import (
-    DEFAULT_DFT_TOLERANCE,
     DEFAULT_ENERGY_DB,
     DEFAULT_MESH,
     DEFAULT_PML_DB,
@@ -81,7 +80,7 @@ def main(argv=None):
     parser.add_argument(
         "--dft-tolerance",
         type=float,
-        help=f"Relative complex DFT change (default {DEFAULT_DFT_TOLERANCE})",
+        help="Also require relative complex DFT convergence (e.g. 0.01 for 1%, off by default)",
     )
     args = parser.parse_args(argv)
     if args.modes_only and args.refinements:
@@ -91,7 +90,7 @@ def main(argv=None):
     time_options = dict(
         duration=None if args.duration_ns is None else args.duration_ns * 1e-9,
         energy_db=DEFAULT_ENERGY_DB if args.energy_db is None else args.energy_db,
-        dft_tolerance=DEFAULT_DFT_TOLERANCE if args.dft_tolerance is None else args.dft_tolerance,
+        dft_tolerance=args.dft_tolerance,
     )
     if args.no_convergence:
         time_options["energy_db"] = None

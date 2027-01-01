@@ -64,7 +64,7 @@ def sync_for_check(updates, start, stop):
                 device = getattr(owner, component + "_dev")
                 target[...] = read(view(device, target.shape))
         sync_plane_waves(grid, metal)
-    if getattr(grid, "ntff_monitors", ()):
+    if grid.convergence.spec.dft_tolerance is not None and getattr(grid, "ntff_monitors", ()):
         if (cuda or metal) and updates.convergence_reduction.surfaces is not None:
             grid.convergence.ports.device_norms = updates.convergence_reduction.surfaces()
         else:
@@ -90,6 +90,8 @@ def sync_for_check(updates, start, stop):
                 terminal.states.real = real[section]
                 terminal.states.imag = imag[section]
                 offset += terminal.states.size
+    if grid.convergence.spec.dft_tolerance is None:
+        return
     split_outputs = getattr(updates, "_split_outputs", None)
     if split_outputs is not None:
         split_outputs.download_receivers(start, stop)

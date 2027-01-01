@@ -20,7 +20,7 @@ from gprMax.user_objects import cmds_singleuse as single
 from . import diagnostics
 from .backends import field_precision
 from .bulk import register_axes
-from .convergence import ConvergenceMonitor, inactive, modal_envelopes, terminal_spectrum
+from .convergence import ConvergenceMonitor, inactive, modal_envelopes, modal_reference, terminal_spectrum
 from .evolution2d import Evolution2D, check_pml_mesh, pml_profile
 from .lts import dyadic_strides
 from .mesh2d import read_mesh_2d, write_mesh_2d, write_preview_2d
@@ -45,6 +45,7 @@ class _Stopping(ConvergenceMonitor):
     def __init__(self, spec, op, probes, sources, ports, waves, steps):
         self.spec, self.dt = spec, probes.dt
         self.probes, self.ports, self.waves = probes, ports, waves
+        self.modal_reference = modal_reference(ports) if spec.dft_tolerance is not None else None
         self.surfaces = []
         self.energy = op.energy
         self.frequencies = np.unique(np.r_[spec.frequencies, ports.frequencies, waves.frequencies])
@@ -57,11 +58,11 @@ class _Stopping(ConvergenceMonitor):
         ] + [
             recorded.get(i, (None, True))[1] for i, _ in getattr(probes, "current_rows", ())
         ], dtype=bool)
-        if spec.frequencies and not (self.receiver_mask.any() or ports.terminals):
+        if spec.dft_tolerance is not None and spec.frequencies and not (self.receiver_mask.any() or ports.terminals):
             raise ValueError("Explicit DGTD convergence frequencies require a receiver or voltage terminal")
-        if not self.frequencies.size:
+        if spec.dft_tolerance is not None and not self.frequencies.size:
             raise ValueError("DGTD convergence needs receiver frequencies, a port or NTFF")
-        if self.frequencies.max() >= 0.5 / self.dt:
+        if self.frequencies.size and self.frequencies.max() >= 0.5 / self.dt:
             raise ValueError("DGTD convergence frequencies must be below Nyquist")
         positive = self.frequencies[self.frequencies > 0]
         if not positive.size and spec.interval is None:
@@ -76,7 +77,7 @@ class _Stopping(ConvergenceMonitor):
         self.terminal_dft = {}
         self.dft = 0
         self.offset = 0
-        threshold = 0.1 * min(spec.dft_tolerance, np.sqrt(spec.energy_tolerance))
+        threshold = spec.drive_tolerance
 
         def last(values, delay=0, dt=self.dt):
             amplitude = np.abs(values)
@@ -132,8 +133,8 @@ class _Stopping(ConvergenceMonitor):
     def spectra(self, index):
         count = index + 1
         for i, spectrum in enumerate(self.ports.spectra(count)):
-            # A strong incident mode must never hide a changing weak reflection.
-            yield ("port", i), spectrum.reshape(len(spectrum), -1, 1)
+            yield ("port", i, "a"), spectrum[:, 0, :, None]
+            yield ("port", i, "b"), spectrum[:, 1, :, None]
         for i, spectrum in enumerate(self.waves.spectra(count)):
             yield ("surface", i), spectrum.reshape(len(spectrum), 1, -1)
         for i, port in enumerate(self.ports.terminals.bound):

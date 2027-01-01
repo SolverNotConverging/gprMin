@@ -23,7 +23,8 @@ Switching solvers and stopping transients
   Runs warn when numerical controls are inactive or selected automatically.
   Pass ``strict=True`` to reject inactive settings.
 * Standalone FDTD and DGTD accept ``scene.add(g.Convergence(...))``.
-  Both solvers now default to ``dft_tolerance=1e-2`` and ``energy_db=-30``.
+  Both solvers and the CST toolbox use ``energy_db=-30`` for early stopping.
+  DFT checking is optional. Set ``dft_tolerance=0.01`` to require a 1% limit.
   Replace the former ``energy_tolerance`` ratio with its value in dB.
   For example, ``energy_tolerance=1e-6`` becomes ``energy_db=-60``.
   The requested ``TimeWindow`` remains the upper bound.

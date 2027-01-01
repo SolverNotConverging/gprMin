@@ -124,7 +124,7 @@ CST solver settings for these quantities have no effect.
      - −30 dB, or 0.001 of peak sampled energy.
    * - ``--dft-tolerance``
      - ``dft_tolerance``
-     - ``0.01`` maximum relative change in the complex DFT.
+     - Off (``None``). Set ``0.01`` to check for a maximum 1% change.
    * - ``--no-convergence``
      - ``energy_db=None``
      - Early stopping is enabled. This option runs the full time window.
@@ -162,10 +162,17 @@ For a 2 to 3 GHz band the pulse limit is 74.424 ns. If one round trip
 takes 1.6 ns, the pulse limit applies. If it takes 15 ns, the time limit
 rises to 150 ns. An explicit duration overrides both estimates.
 
-After the excitation decays, DGTD checks energy and the discrete Fourier
-transform (DFT) every half period at the lower band edge, rounded up to
-a whole number of steps. Both thresholds must hold for three consecutive
-checks. The progress bar shows energy, DFT change and the pass count.
+DGTD checks field energy every half period at the lower band edge,
+rounded up to a whole number of steps. After the excitation decays,
+the run stops when energy stays at least 30 dB below its sampled peak
+for three consecutive checks. The progress bar shows energy and the pass
+count. DGTD still computes the requested S-parameters and far fields.
+
+Add ``--dft-tolerance 0.01`` to require and display a 1% limit on the
+change in the complex spectra. For a single driven waveguide mode, the
+reference amplitude for weak waves has a floor of −60 dB relative to the
+incident wave at each frequency. This affects only the stopping test.
+
 ``ETA`` estimates wall time to convergence. ``window`` gives the time
 remaining to the limit when an earlier stop is uncertain.
 

@@ -118,6 +118,7 @@ def test_modal_convergence_preserves_scattering_and_clips_receiver(tmp_path, mat
     )
     with solve("full") as full, solve("early", policy) as early:
         report = early["convergence"]
+        assert report.attrs["modal_floor_db"] == -60
         assert report.attrs["reason"] == "converged"
         assert report.attrs["eligible_after_s"] > 0
         count = early.attrs["Iterations"]

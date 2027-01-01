@@ -12,23 +12,24 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DFT_TOLERANCE = 1e-2
+DEFAULT_DFT_TOLERANCE = None
 DEFAULT_ENERGY_DB = -30
+MODAL_FLOOR_DB = -60
 
 
 @dataclass(frozen=True)
 class Convergence:
-    """Stop a standalone FDTD or DGTD transient once energy and complex spectra settle.
+    """Stop a standalone FDTD or DGTD transient after field energy decays.
 
     Add Convergence to a Scene for either method. Supplying the same policy
     through DGTDSolver remains available for a DG-only configuration.
     TimeWindow is always the upper bound. Frequencies are in Hz, interval
-    and min_time in seconds. Both tolerances must hold for consecutive checks.
-    dft_tolerance is a fractional change in the complex DFT (default 1%).
+    and min_time in seconds. All enabled tests must pass at consecutive checks.
+    Set dft_tolerance to a fraction to also check the complex DFT.
     energy_db is the energy level relative to the sampled peak (default −30 dB).
     """
 
-    dft_tolerance: float = DEFAULT_DFT_TOLERANCE
+    dft_tolerance: float | None = DEFAULT_DFT_TOLERANCE
     energy_db: float = DEFAULT_ENERGY_DB
     interval: float | None = None
     consecutive: int = 3
@@ -40,8 +41,13 @@ class Convergence:
         """Linear energy ratio used by the CPU and GPU stopping checks."""
         return 10.0 ** (self.energy_db / 10.0)
 
+    @property
+    def drive_tolerance(self):
+        amplitude = math.sqrt(self.energy_tolerance)
+        return 0.1 * min(self.dft_tolerance or amplitude, amplitude)
+
     def __post_init__(self):
-        if not 0 < self.dft_tolerance < 1:
+        if self.dft_tolerance is not None and not 0 < self.dft_tolerance < 1:
             raise ValueError("dft_tolerance must be a fraction between zero and one")
         if not math.isfinite(self.energy_db) or self.energy_db >= 0:
             raise ValueError("energy_db must be a finite negative value in dB")
@@ -63,11 +69,11 @@ class Convergence:
         object.__setattr__(self, "frequencies", tuple(np.unique(f).tolist()))
 
 
-def _relative_change(norm, previous_norm, difference):
+def _relative_change(norm, previous_norm, difference, minimum=0.0):
     # Each channel has its own floor at spectral nulls.
     scale = np.maximum(norm, previous_norm)
     floor = np.maximum(1e-12 * scale.max(axis=0), np.finfo(float).tiny)
-    return float(np.max(difference / np.maximum(scale, floor)))
+    return float(np.max(difference / np.maximum(scale, np.maximum(floor, minimum))))
 
 
 class TransientMonitor:
@@ -77,17 +83,17 @@ class TransientMonitor:
     frequency, channel, component and must remain valid for the next check.
     """
 
+    # (incident spectrum key, driven column) for one isolated modal drive.
+    modal_reference = None
+
     def device_norms(self):
         """Optional accelerator reductions of current, previous and delta norms."""
         return ()
 
-    def check(self, i, fields):
-        energy = self.energy(fields)
-        if not np.isfinite(energy):
-            raise FloatingPointError("Nonfinite field energy during convergence check")
-        self.peak_energy = max(self.peak_energy, energy)
-        residual = energy / self.peak_energy if self.peak_energy else 1.0
+    def _spectral_change(self, i):
         change, excited = 0.0, False
+        modal_changes = []
+        modal_floor = 0.0
         for key, current in self.spectra(i):
             if not np.isfinite(current).all():
                 raise FloatingPointError("Nonfinite spectrum during convergence check")
@@ -98,21 +104,42 @@ class TransientMonitor:
                 change = np.inf
             else:
                 delta = np.linalg.norm(current - old, axis=-1)
-                change = max(change, _relative_change(norm, np.linalg.norm(old, axis=-1), delta))
+                previous = np.linalg.norm(old, axis=-1)
+                if self.modal_reference is not None and isinstance(key, tuple) and key[0] == "port":
+                    # The source may follow the receiving ports. Keep only
+                    # the reduced arrays until we have its per-bin amplitude.
+                    modal_changes.append((norm, previous, delta))
+                    source, column = self.modal_reference
+                    if key == source:
+                        incident = np.maximum(norm[:, column], previous[:, column])
+                        modal_floor = incident[:, None] * 10 ** (MODAL_FLOOR_DB / 20)
+                else:
+                    change = max(change, _relative_change(norm, previous, delta))
             self.previous[key] = current
+        for norms in modal_changes:
+            change = max(change, _relative_change(*norms, minimum=modal_floor))
         for norm, old_norm, delta, first in self.device_norms():
             excited |= bool(norm.any())
             if first:
                 change = np.inf
             else:
                 change = max(change, _relative_change(norm, old_norm, delta))
+        return change if excited else np.inf
 
+    def check(self, i, fields):
+        energy = self.energy(fields)
+        if not np.isfinite(energy):
+            raise FloatingPointError("Nonfinite field energy during convergence check")
+        self.peak_energy = max(self.peak_energy, energy)
+        residual = energy / self.peak_energy if self.peak_energy else 1.0
+        change = None
+        if self.spec.dft_tolerance is not None:
+            change = self._spectral_change(i)
         passed = (
             self.start * self.dt >= self.eligible
-            and excited
             and self.peak_energy > 0
             and residual <= self.spec.energy_tolerance
-            and change <= self.spec.dft_tolerance
+            and (change is None or change <= self.spec.dft_tolerance)
         )
         self.streak = self.streak + 1 if passed else 0
         self.history.append((i * self.dt, energy, residual, change, self.streak))
@@ -129,11 +156,16 @@ class TransientMonitor:
             consecutive=self.spec.consecutive,
             energy_db=self.spec.energy_db,
             energy_tolerance=self.spec.energy_tolerance,
-            dft_tolerance=self.spec.dft_tolerance,
         )
+        if self.spec.dft_tolerance is not None:
+            group.attrs["dft_tolerance"] = self.spec.dft_tolerance
+            if self.modal_reference is not None:
+                group.attrs["modal_floor_db"] = MODAL_FLOOR_DB
         group["frequencies_Hz"] = self.frequencies
         names = ("time_s", "field_energy_J", "relative_energy", "relative_dft_change", "consecutive_passes")
         for j, name in enumerate(names):
+            if name == "relative_dft_change" and self.spec.dft_tolerance is None:
+                continue
             group[name] = np.asarray([row[j] for row in self.history])
 
 
@@ -145,11 +177,14 @@ def energy_level_db(relative_energy):
 def _checkpoint_text(row, required, *, compact=False):
     """Show the same relative quantities as the HDF5 convergence history."""
     _, _, residual, change, streak = row
-    dft = "pending" if not math.isfinite(change) else f"{change:.2e}"
+    prefix = ""
+    if change is not None:
+        dft = "pending" if not math.isfinite(change) else f"{change:.2e}"
+        prefix = f"DFT {dft}" + (" " if compact else ", ")
     db = f"{energy_level_db(residual):.1f}"
     if compact:
-        return f"DFT {dft} E {db} dB {streak}/{required}"
-    return f"DFT {dft}, energy {db} dB, passes {streak}/{required}"
+        return f"{prefix}E {db} dB {streak}/{required}"
+    return f"{prefix}energy {db} dB, passes {streak}/{required}"
 
 
 def _checks_remaining(rows, spec, eligible):
@@ -162,7 +197,7 @@ def _checks_remaining(rows, spec, eligible):
 
     first_pass = 0
     for column, tolerance in ((2, spec.energy_tolerance), (3, spec.dft_tolerance)):
-        if rows[-1][column] <= tolerance:
+        if tolerance is None or rows[-1][column] <= tolerance:
             continue
         # A median of pairwise log slopes resists isolated spectral nulls.
         # Keep the original check indices when omitting zero or undefined values.
@@ -183,7 +218,7 @@ def _checks_remaining(rows, spec, eligible):
         if not math.isfinite(crossing):
             return None
         first_pass = max(first_pass, 1, math.ceil(crossing - 1e-12))
-    # With both ratios below tolerance but no pass, another guard is active.
+    # With all enabled tests below tolerance but no pass, another guard is active.
     return first_pass + spec.consecutive - 1 if first_pass else None
 
 

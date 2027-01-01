@@ -60,14 +60,35 @@ def _drive_end(source, grid, tolerance):
     return max(last(samples(0)), last(samples(source._magnetic_modal_time_offset(grid))))
 
 
+def _modal_reference(grid):
+    """Match the single-drive normalization used for a Yee scattering column."""
+    from .dgtd.radiation_sources import has_yee_drive
+    from .eigenmode_ports import excitation_modes
+
+    sources = [
+        (port, mode) for port in grid.eigenmodeports if getattr(port, "is_source", False)
+        for mode in excitation_modes(port)
+    ]
+    if len(sources) != 1:
+        return None
+    port, mode = sources[0]
+    waveforms = {wave.ID: wave for wave in grid.waveforms}
+    if has_yee_drive(grid, waveforms, include_modal=False):
+        return None
+    if not all(np.array_equal(p.frequency, port.frequency) for p in grid.eigenmodeports):
+        return None
+    return ("port", port.port_index, "a"), port.mode_indices.index(mode)
+
+
 class EigenmodeConvergence:
     """Monitor incident and outgoing coefficients of every prepared Yee port."""
 
     def __init__(self, grid, spec):
         self.grid = grid
         self.ports = grid.eigenmodeports
+        self.modal_reference = _modal_reference(grid) if spec.dft_tolerance is not None else None
         self.frequencies = np.unique(np.concatenate([port.frequency for port in self.ports]))
-        tolerance = 0.1 * min(spec.dft_tolerance, np.sqrt(spec.energy_tolerance))
+        tolerance = spec.drive_tolerance
         # Matched apertures move all active drives to their auxiliary grids.
         grids = [grid, *(guide.aux_grid for guide in grid.virtual_waveguides)]
         self.eligible = max(

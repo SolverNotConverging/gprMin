@@ -82,12 +82,13 @@ the run exhausted its time budget. Compare ``requested_samples`` with
 equals the root ``Iterations`` attribute.
 
 The ``frequencies_Hz`` dataset lists the monitored frequencies.
-Each row of ``time_s``, ``relative_energy``, ``relative_dft_change`` and
+Each row of ``time_s``, ``relative_energy`` and
 ``consecutive_passes`` describes one check. The field energy dataset is
 ``field_energy_J`` in 3D or ``field_energy_J_per_m`` in 2D. The group also
 records the tolerances, check interval and earliest eligible time.
-The terminal displays ``relative_dft_change`` as a fraction and
-``relative_energy`` as :math:`10\log_{10}(E/E_\mathrm{peak})` in dB.
+When you set ``dft_tolerance``, the solver also stores
+``relative_dft_change`` and displays it as a fraction. The terminal
+reports ``relative_energy`` as :math:`10\log_{10}(E/E_\mathrm{peak})` in dB.
 The HDF5 file retains the linear energy ratio at every check.
 
 For a Yee run with :math:`N` completed steps, the last check follows

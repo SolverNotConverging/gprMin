@@ -327,7 +327,8 @@ class CUDAConvergence:
             INDEX="size_t" if regions["size"].max() > np.iinfo(np.uint32).max else "unsigned",
             BYTES=_REGION.itemsize,
         )
-        if grid.ntff_monitors:
+        check_surfaces = grid.ntff_monitors and monitor.spec.dft_tolerance is not None
+        if check_surfaces:
             source += _SURFACE_KERNEL
         module = updates.source_module(source, options=config.sim_config.devices["nvcc_opts"])
         integrate, finish = (module.get_function(name) for name in ("integrate", "finish"))
@@ -347,7 +348,7 @@ class CUDAConvergence:
             self.peaks.gpudata, self.result.gpudata,
         )
         self.surfaces = None
-        if grid.ntff_monitors:
+        if check_surfaces:
             # Select the path before the first snapshot and keep it for the
             # entire solve. The CPU fallback needs every previous spectrum.
             try:

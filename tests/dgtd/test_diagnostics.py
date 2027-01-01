@@ -95,7 +95,7 @@ def test_progress_and_logging_controls(options, bar, info, tmp_path, capsys):
 def test_early_stop_counts_last_sample_and_logs_original_budget(domain, backend, tmp_path, capsys, request):
     if domain is g.DGTDDomain:
         pytest.importorskip("gmsh")
-    policy = g.Convergence(interval=1e-10, consecutive=2)
+    policy = g.Convergence(dft_tolerance=0.01, interval=1e-10, consecutive=2)
     scene = lossy_scene("TM", policy, domain=domain)
     options = {"gpu": [request.getfixturevalue("gpu_device")]} if backend == "cuda" else {}
     with patch("gprMax.model.get_terminal_width", return_value=80), patch.object(
@@ -218,7 +218,7 @@ def test_live_checkpoint_log_matches_history(domain, backend, tmp_path, capsys, 
     if domain is g.DGTDDomain:
         pytest.importorskip("gmsh")
     options = {"gpu": [request.getfixturevalue("gpu_device")]} if backend == "cuda" else {}
-    scene = lossy_scene("TM", g.Convergence(interval=1e-10, consecutive=2), domain=domain)
+    scene = lossy_scene("TM", g.Convergence(dft_tolerance=0.01, interval=1e-10, consecutive=2), domain=domain)
     g.run(scenes=[scene], outputfile=tmp_path / "live", log_level=20, hide_progress_bars=True, **options)
     solver = "DGTD" if domain is g.DGTDDomain else "FDTD"
     records = [line for line in capsys.readouterr().out.splitlines() if f"{solver} convergence at" in line]
@@ -287,7 +287,7 @@ def test_eta_uses_slower_decay_and_remaining_passes():
     [.1, .2, .1, .2], [.1, .1, .1, .1],
 ])
 def test_eta_falls_back_to_window_for_unresolved_trends(values):
-    policy = g.Convergence()
+    policy = g.Convergence(dft_tolerance=0.01)
     rows = [(i + 1, 1., 1e-8, value, 0) for i, value in enumerate(values)]
     assert _checks_remaining(rows, policy, 0) is None
     monitor = SimpleNamespace(spec=policy, dt=1., stride=1, eligible=0.)

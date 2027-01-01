@@ -483,8 +483,9 @@ def _shared_convergence(scene, report, *, yee_axis=None, study=None):
     has_traces = any(isinstance(o, trace_types) for o in objects)
     has_spectrum = any(isinstance(o, (multi.EigenmodePort, output.KSIRFrequencyTransform))
                        for o in objects)
+    spectral = spec.dft_tolerance is not None
     if (
-        yee_axis is not None
+        spectral and yee_axis is not None
         and not has_traces
         and (spec.frequencies or not has_spectrum)
         and _find(objects, multi.VoltageSource) is not None
@@ -493,11 +494,11 @@ def _shared_convergence(scene, report, *, yee_axis=None, study=None):
             "2D FDTD VoltageSource has no automatic terminal monitor. Add an Rx for Convergence "
             "or omit explicit frequencies and use an eigenmode port or frequency transform."
         )
-    if not has_traces and not has_spectrum:
+    if spectral and not has_traces and not has_spectrum:
         raise ValueError("Convergence requires a receiver, recorded terminal or frequency monitor")
-    if spec.frequencies and not has_traces:
+    if spectral and spec.frequencies and not has_traces:
         raise ValueError("Explicit Convergence frequencies require a receiver or recorded terminal")
-    if not spec.frequencies and not has_spectrum:
+    if not spec.frequencies and not has_spectrum and (spectral or spec.interval is None):
         drives = {getattr(o, "kwargs", {}).get("waveform_id") for o in objects}
         available = {
             o.kwargs.get("id"): float(o.kwargs["freq"])

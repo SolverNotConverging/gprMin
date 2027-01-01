@@ -272,6 +272,8 @@ class FDTDConvergenceMonitor(TransientMonitor):
 
             ports = EigenmodeConvergence(grid, spec)
         self.ports = ports
+        self.modal_reference = getattr(ports, "modal_reference", None)
+        spectral = spec.dft_tolerance is not None
         self.traces = [
             (rx, name) for rx in grid.rxs if getattr(rx, "study_record", None) is not False
             for name in rx.outputs
@@ -287,21 +289,21 @@ class FDTDConvergenceMonitor(TransientMonitor):
             (t, np.zeros(t.states.size + int(bool(t.model.capacitance))))
             for t in terminals if t.states.size or t.model.capacitance
         ]
-        if not (self.traces or self.networks or ports is not None):
+        if spectral and not (self.traces or self.networks or ports is not None):
             raise ValueError("FDTD convergence needs a recorded receiver, terminal, eigenmode port or NTFF transform")
-        if spec.frequencies and not (self.traces or self.networks):
+        if spectral and spec.frequencies and not (self.traces or self.networks):
             raise ValueError("Explicit convergence frequencies require a receiver or a recorded terminal")
 
-        tolerance = 0.1 * min(spec.dft_tolerance, np.sqrt(spec.energy_tolerance))
+        tolerance = spec.drive_tolerance
         end, carriers, self.lines = _drives(grid, steps, tolerance)
         bands = np.asarray(ports.frequencies if ports is not None else (), dtype=float)
         self.trace_frequencies = np.asarray(
             spec.frequencies or (bands if bands.size else carriers), dtype=float
         )
         self.frequencies = np.unique(np.concatenate((bands, self.trace_frequencies)))
-        if not self.frequencies.size:
+        if not self.frequencies.size and (spectral or spec.interval is None):
             raise ValueError("Specify convergence frequencies in Hz when no active waveform carrier is available")
-        if self.frequencies.max() >= 0.5 / self.dt:
+        if self.frequencies.size and self.frequencies.max() >= 0.5 / self.dt:
             raise ValueError("FDTD convergence frequencies must be below Nyquist")
         positive = self.frequencies[self.frequencies > 0]
         if spec.interval is None and not positive.size:
@@ -319,6 +321,13 @@ class FDTDConvergenceMonitor(TransientMonitor):
             self.integrals.append(_YeeEnergy(guide.aux_grid, self.plane))
         self.device_checkpoint = None
 
+        self.peak_energy = 0.0
+        self.previous, self.history = {}, []
+        self.start = self.streak = 0
+        self.converged = False
+        if not spectral:
+            return
+
         offsets = [_receiver_time_offset(name, self.dt) for _, name in self.traces]
         offsets.extend(_receiver_time_offset(name, self.dt) for _, name in self.extra_traces)
         # The network output pairs average terminal V with I at n + 1/2.
@@ -326,10 +335,6 @@ class FDTDConvergenceMonitor(TransientMonitor):
         self.omega = -2j * np.pi * self.trace_frequencies[:, None]
         self.shift = self.dt * np.exp(self.omega * offsets)
         self.dft = np.zeros_like(self.shift)
-        self.peak_energy = 0.0
-        self.previous, self.history = {}, []
-        self.start = self.streak = 0
-        self.converged = False
 
     def energy(self, grid):
         if self.device_checkpoint is None:

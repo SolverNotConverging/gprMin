@@ -181,7 +181,7 @@ class MetalConvergence:
         self.upload = partial(upload, self.updates)
         self._bind(updates)
         self.reduce = _Reduction(updates, lib, self.starts, len(self.calls) - self.wall_start)
-        if updates.grid.ntff_monitors:
+        if updates.grid.ntff_monitors and updates.grid.convergence.spec.dft_tolerance is not None:
             try:
                 self.surfaces = _SurfaceNorms(updates, lib)
             except MemoryError:

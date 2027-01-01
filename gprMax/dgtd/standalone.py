@@ -343,10 +343,11 @@ def _advance(backend, op, medium, children, pml, h5):
             medium.convergence, op, backend, ports, incident, ntff, monitors, dt, steps, dipoles,
             ab_startup=stepper.startup_ticks if plan else None,
         )
-        stopping.bind_histories([
-            *([wall_storage[0]] if op.history_size else []),
-            *getattr(bulk, "polarizations", ()),
-        ])
+        stopping.bind_histories(
+            getattr(bulk, "polarizations", ()),
+            wall=wall_storage[0] if op.history_size else None,
+            op=op,
+        )
     # Keep small command buffers in flight. Snapshot and convergence reads
     # synchronise only when they need the shared device arrays.
     submit = getattr(backend, "submit", None)

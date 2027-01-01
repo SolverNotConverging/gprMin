@@ -109,7 +109,7 @@ def test_both_criteria_and_complex_phase_must_hold_for_successive_checks():
     )
     ports = SimpleNamespace(modal=[], lumped=[], hard=[], networks=[])
     probes = SimpleNamespace(projection=object(), snapshots={})
-    spec = g.Convergence(frequencies=(1.0,), interval=0.1, consecutive=2)
+    spec = g.Convergence(dft_tolerance=0.01, frequencies=(1.0,), interval=0.1, consecutive=2)
     monitor = ConvergenceMonitor(
         spec, op, None, ports, [], SimpleNamespace(monitors={}), probes, 0.1, 30
     )
@@ -359,7 +359,7 @@ def _planar_monitor(*, amp=0.0):
     dt = 1e-11
     load = (None, None, None, ns(amp=amp), 1e-9, 8e-9, None, None)
     return _Stopping(
-        g.Convergence(frequencies=(1e9,), consecutive=2),
+        g.Convergence(dft_tolerance=0.01, frequencies=(1e9,), consecutive=2),
         ns(energy=float, spec=ns(time_integrator="rk4"), components=("Ez", "Hx", "Hy")),
         ns(dt=dt, receivers=[(None, None, ["Ez"]), (None, None, ["Hx"])],
            snapshots=[], study_receivers={1: ("off", False)}, projection=None,
@@ -417,3 +417,21 @@ def test_planar_hard_terminal_uses_completed_voltage_and_current_samples():
     phase = np.exp(-2j * np.pi * monitor.frequencies[:, None] * monitor.dt * np.arange(2))
     expected = monitor.dt * (phase @ np.column_stack((voltage[:2], current[:2])))
     np.testing.assert_allclose(value[..., 0], expected, atol=1e-25)
+
+
+def test_wall_guard_ignores_rk_input_but_tracks_every_pole():
+    monitor = _planar_monitor()
+    monitor.ports.spectra = lambda _: [np.ones((1, 2, 1))]
+    # Two nodes with two poles each, then a single node with one pole.
+    op = SimpleNamespace(wall=np.array([[1, 1, 18], [0, 0, 0], [1, 2, 0]]), history_size=24)
+    wall = np.ones(op.history_size)
+    monitor.bind_histories([], wall=wall, op=op)
+    np.testing.assert_array_equal(np.flatnonzero(~monitor.wall_mask), [0, 1, 2, 9, 10, 11, 18, 19, 20])
+    assert not monitor.check(1, 1.0)
+    wall[monitor.wall_mask] = 0
+    wall[-1] = 1
+    assert not monitor.check(2, 0.0)
+    assert not monitor.check(3, 0.0)
+    wall[-1] = 0
+    assert not monitor.check(4, 0.0)
+    assert monitor.check(5, 0.0)

@@ -224,7 +224,7 @@ End With
     assert round(duration * 1e9, 3) == 74.424  # Pulse limit for a compact 2 to 3 GHz model.
     assert automatic.interval == 0.5 / model.band[0]
     assert automatic.energy_tolerance == 1e-3
-    assert automatic.dft_tolerance == 1e-2 and automatic.consecutive == 3
+    assert automatic.dft_tolerance is None and automatic.consecutive == 3
     assert transient_settings(model, duration=20e-9, energy_db=None) == (20e-9, None)
     limit, policy = transient_settings(model, energy_db=-50, dft_tolerance=0.01, consecutive=4)
     assert limit > 8e-9
@@ -418,7 +418,8 @@ def test_cli_rejects_removed_options(option, capsys):
     assert "unrecognized arguments" in capsys.readouterr().err
 
 
-def test_refinement_report_and_time_limit(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("spectral", [False, True])
+def test_refinement_report_and_time_limit(tmp_path, monkeypatch, capsys, spectral):
     from gprMax.toolboxes.cst import __main__ as cli
     from gprMax.toolboxes.cst import runner
 
@@ -448,14 +449,15 @@ def test_refinement_report_and_time_limit(tmp_path, monkeypatch, capsys):
             g.attrs.update(
                 reason="converged" if level else "time_window",
                 energy_db=-40,
-                dft_tolerance=1e-3,
                 consecutive=3,
                 eligible_after_s=1e-11,
                 requested_samples=201 if level else 101,
             )
             g["time_s"] = [1e-10]
             g["relative_energy"] = [1e-6]
-            g["relative_dft_change"] = [1e-4 if level else np.inf]
+            if spectral:
+                g.attrs["dft_tolerance"] = 1e-3
+                g["relative_dft_change"] = [1e-4 if level else np.inf]
             g["consecutive_passes"] = [3 if level else 0]
         outputfile.with_name("simulation_sparameters.csv").write_text(
             "frequency_hz,source_port,source_mode,destination_port,destination_mode,"
@@ -480,6 +482,8 @@ def test_refinement_report_and_time_limit(tmp_path, monkeypatch, capsys):
     assert json.loads((directory / "materials.json").read_text()) == read_project(source).materials
     report = json.loads((directory / "convergence.json").read_text())
     assert report["reason"] == "converged"
+    assert report["dft_tolerance"] == (1e-3 if spectral else None)
+    assert report["last_check"]["relative_dft_change"] == (1e-4 if spectral else None)
     assert not (directory / "mesh_comparison.json").exists()
     assert report["refinement"][0]["work_ratio"] == 1.5
     output = capsys.readouterr().out

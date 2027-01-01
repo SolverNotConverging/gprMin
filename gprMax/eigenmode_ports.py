@@ -1246,7 +1246,15 @@ def _complex_csv_fields(value):
     )
 
 
-def _write_active_sparameters(grid, sources, excitation_modes):
+def excitation_modes(port):
+    modes = getattr(port, "excitation_mode_indices", None)
+    if modes is not None:
+        return tuple(modes)
+    mode = getattr(port, "excitation_mode_index", None)
+    return () if mode is None else (mode,)
+
+
+def _write_active_sparameters(grid, sources):
     """Form state-dependent active reflection coefficients for driven channels."""
 
     reference_frequency = np.asarray(grid.eigenmodeports[0].result.frequency)
@@ -1364,13 +1372,6 @@ def finalise_eigenmode_ports(grid, *, additional_drive=False):
             port.response_type = "passive"
         return None
 
-    def excitation_modes(port):
-        modes = getattr(port, "excitation_mode_indices", None)
-        if modes is not None:
-            return tuple(modes)
-        mode = getattr(port, "excitation_mode_index", None)
-        return () if mode is None else (mode,)
-
     drive_count = sum(len(excitation_modes(port)) for port in sources)
     # A simultaneous driven state is not an S-matrix column. Report the active
     # reflection coefficient b_i/a_i only for each deliberately driven modal
@@ -1378,7 +1379,7 @@ def finalise_eigenmode_ports(grid, *, additional_drive=False):
     if drive_count != 1 or additional_drive:
         for port in grid.eigenmodeports:
             port.response_type = "driven"
-        return _write_active_sparameters(grid, sources, excitation_modes)
+        return _write_active_sparameters(grid, sources)
 
     source = sources[0]
     for port in grid.eigenmodeports:

@@ -183,8 +183,9 @@ def transient_settings(
 
     The automatic limit is the larger of 20 reference pulse widths and
     ten round trips along the physical domain diagonal.
-    An explicit duration overrides both estimates. Set energy_db=None to
-    disable early stopping and use the full window.
+    An explicit duration overrides both estimates. Energy decay controls
+    early stopping by default. Set dft_tolerance to add a spectral check
+    or energy_db=None to use the full window.
     """
     limit, policy, _ = _resolve_transient(
         project,

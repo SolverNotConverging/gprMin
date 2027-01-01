@@ -178,8 +178,9 @@ Convergence stopping
 .. autoclass:: gprMax.Convergence
 
 Add ``scene.add(gprMax.Convergence())`` to a supported standalone transient
-with recorded outputs. The progress bar shows relative DFT change, energy
-in dB and consecutive passes. Use ``hide_progress_bars=True, log_level=20``
+to stop after three checks at or below −30 dB relative to peak field energy.
+The progress bar shows energy in dB and consecutive passes. Set
+``dft_tolerance=0.01`` to also check and display relative DFT change. Use ``hide_progress_bars=True, log_level=20``
 to log each check instead. See :ref:`shared-convergence` for frequency selection,
 examples, tolerances, device costs and output metadata.
 

@@ -29,6 +29,7 @@ class SurfaceConvergence:
     def __init__(self, grid, spec):
         self.monitors = grid.ntff_monitors
         self.ports = EigenmodeConvergence(grid, spec) if grid.eigenmodeports else None
+        self.modal_reference = self.ports.modal_reference if self.ports else None
         self.eligible = self.ports.eligible if self.ports else 0.0
         self.device_norms = None
         self.weights = {}
@@ -46,6 +47,8 @@ class SurfaceConvergence:
                 raise ValueError("FDTD Convergence requires rectangular frequency transform windows")
             if monitor.incident_surface_file is not None:
                 raise ValueError("FDTD Convergence cannot trim a pre-recorded incident surface")
+            if spec.dft_tolerance is None:
+                continue
             for acc in monitor._accumulators.values():
                 weight = np.sqrt(acc.surface.area_weights)
                 self.weights[acc] = 0.5 * weight

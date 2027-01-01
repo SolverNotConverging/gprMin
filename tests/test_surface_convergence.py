@@ -34,7 +34,7 @@ def _surface(*, window="rectangular", iterations=None):
 
 def _solve(scene, path, options, *, stop=False):
     if stop:
-        scene.add(g.Convergence(consecutive=2))
+        scene.add(g.Convergence(dft_tolerance=0.01, consecutive=2))
     g.run(
         scenes=[scene], outputfile=path, hide_progress_bars=True, log_level=40,
         **options,

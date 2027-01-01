@@ -32,7 +32,7 @@ def _grid(mode="3D"):
 
 
 def _monitor(grid, mode="3D", **options):
-    policy = dict(frequencies=(1.0,), interval=grid.dt, consecutive=2)
+    policy = dict(dft_tolerance=0.01, frequencies=(1.0,), interval=grid.dt, consecutive=2)
     policy.update(options)
     return FDTDConvergenceMonitor(g.Convergence(**policy), grid, mode, 24)
 
@@ -336,7 +336,7 @@ def test_frequency_validation_and_inference():
         spectra=lambda completed: [("port", np.ones((1, 1, 1), dtype=complex))],
     )
     with pytest.raises(ValueError, match="Explicit"):
-        FDTDConvergenceMonitor(g.Convergence(frequencies=(1.0,)), grid, "3D", 24, ports=ports)
+        FDTDConvergenceMonitor(g.Convergence(dft_tolerance=0.01, frequencies=(1.0,)), grid, "3D", 24, ports=ports)
     monitor = FDTDConvergenceMonitor(g.Convergence(consecutive=1), grid, "3D", 24, ports=ports)
     assert monitor.stride == 4
     grid.Ez.fill(1)

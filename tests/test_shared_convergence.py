@@ -57,7 +57,7 @@ def _solve(scene, stem, **kwargs):
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_stopped_receiver_matches_long_reference(tmp_path, mode, backend, request):
     options = backend_options(request, backend, "single")
-    policy = g.Convergence(frequencies=(3e9, 4e9), interval=8e-11, consecutive=2)
+    policy = g.Convergence(dft_tolerance=0.01, frequencies=(3e9, 4e9), interval=8e-11, consecutive=2)
     with _solve(_scene(mode), tmp_path / "full", **options) as full, _solve(
         _scene(mode, policy), tmp_path / "early", **options
     ) as early:
@@ -88,7 +88,7 @@ def test_stopped_receiver_matches_long_reference(tmp_path, mode, backend, reques
 def test_domain_switch_infers_same_frequencies(tmp_path, domain):
     if domain is g.DGTDDomain and find_spec("gmsh") is None:
         pytest.skip("requires Gmsh")
-    policy = g.Convergence(interval=1e-10, consecutive=2)
+    policy = g.Convergence(dft_tolerance=0.01, interval=1e-10, consecutive=2)
     scene = _scene("TM", policy, domain=domain)
     scene.add(g.Waveform(wave_type="ricker", amp=1, freq=5e9, id="unused"))
     preview = scene.validate(strict=True)
@@ -120,7 +120,7 @@ def test_delayed_injection_prevents_early_stop(tmp_path):
 
 
 def test_explicit_spectrum_needs_a_receiver():
-    scene = _scene("TM", g.Convergence(frequencies=(4e9,)))
+    scene = _scene("TM", g.Convergence(dft_tolerance=0.01, frequencies=(4e9,)))
     scene.grid_objects = [o for o in scene.grid_objects if not isinstance(o, g.Rx)]
     with pytest.raises(ValueError, match="requires a receiver"):
         scene.validate()
@@ -134,3 +134,65 @@ def test_incompatible_convergence_inputs_are_rejected_before_running():
     scene.add(g.NetworkTerminal((0.008,) * 3, "z", "active", "terminal"))
     with pytest.raises(ValueError, match="passive network"):
         scene.validate()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("domain", [g.Domain, g.DGTDDomain])
+def test_energy_only_default_needs_no_spectral_output(tmp_path, domain, monkeypatch):
+    from gprMax.convergence import TransientMonitor
+
+    if domain is g.DGTDDomain:
+        pytest.importorskip("gmsh")
+    policy = g.Convergence()
+    assert policy.dft_tolerance is None
+    assert policy.energy_db == -30
+    scene = _scene("TM", policy, domain=domain)
+    scene.grid_objects = [o for o in scene.grid_objects if not isinstance(o, g.Rx)]
+    monkeypatch.setattr(TransientMonitor, "_spectral_change", lambda *args: pytest.fail("unexpected DFT"))
+    with _solve(scene, tmp_path / "energy") as result:
+        group = result["dgtd/convergence" if domain is g.DGTDDomain else "convergence"]
+        assert group.attrs["reason"] == "converged"
+        assert "dft_tolerance" not in group.attrs
+        assert "relative_dft_change" not in group
+        assert group["consecutive_passes"][-1] == 3
+        assert np.all(group["relative_energy"][-3:] <= 1e-3)
+
+
+def test_modal_floor_is_local_to_frequency_and_does_not_hide_trace_changes():
+    from gprMax.convergence import TransientMonitor
+
+    monitor = TransientMonitor()
+    monitor.previous = {}
+    monitor.modal_reference = (("port", 2, "a"), 1)
+    source = np.array([[0, 1], [0, 0.01]], dtype=complex)
+    dark = np.zeros((2, 1), dtype=complex)
+    trace = np.full_like(dark, 1e-8)
+    monitor.spectra = lambda i: [
+        (("port", 1, "b"), dark.copy()[..., None]),
+        (("port", 2, "a"), source.copy()[..., None]),
+        (("trace", 0), trace.copy()[..., None]),
+    ]
+    assert monitor._spectral_change(0) == np.inf
+    dark[:, 0] = [1e-6, 2e-8]
+    assert monitor._spectral_change(1) == pytest.approx(0.002)
+    dark[1, 0] += 2e-7j
+    assert monitor._spectral_change(2) == pytest.approx(0.02)
+    trace *= 2
+    assert monitor._spectral_change(3) == pytest.approx(0.5)
+    monitor.modal_reference = None
+    dark *= 2
+    assert monitor._spectral_change(4) == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_energy_stop_preserves_receiver_samples(tmp_path, request, backend):
+    options = backend_options(request, backend, "single")
+    policy = g.Convergence(interval=8e-11)
+    with _solve(_scene("TM"), tmp_path / "full", **options) as full, _solve(
+        _scene("TM", policy), tmp_path / "early", **options
+    ) as early:
+        group = early["convergence"]
+        assert group.attrs["reason"] == "converged"
+        n = int(early.attrs["Iterations"])
+        assert 0 < n < full.attrs["Iterations"]
+        np.testing.assert_array_equal(early["rxs/rx1/Ez"][:], full["rxs/rx1/Ez"][:n])

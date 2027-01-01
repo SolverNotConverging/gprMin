@@ -199,6 +199,30 @@ def _device_current_norms(surface):
     )
 
 
+def modal_reference(ports):
+    """Use the same isolated incident channel as the scattering column."""
+    if getattr(ports, "additional_drive", True):
+        return None
+    sources = [(i, p, drive) for i, p in enumerate(ports.modal) for drive in p.drives]
+    if len(sources) != 1:
+        return None
+    i, port, drive = sources[0]
+    return ("port", i, "a"), port.indices.index(drive.mode)
+
+
+def wall_pole_mask(op):
+    """Select the dynamic states in each packed 3D impedance-wall record."""
+    walls = op.wall.reshape(-1, 3)
+    walls = walls[walls[:, 1] > 0]
+    walls = walls[np.argsort(walls[:, 2])]
+    mask = np.ones(op.history_size, dtype=bool)
+    for (_, order, start), end in zip(walls, [*walls[1:, 2], op.history_size]):
+        # Each node stores a three-component RK input followed by the
+        # pole states. AB stepping leaves that startup input unchanged.
+        mask[start:end].reshape(-1, order + 1, 3)[:, 0, :] = False
+    return mask
+
+
 class ConvergenceMonitor(TransientMonitor):
 
     def __init__(
@@ -207,6 +231,7 @@ class ConvergenceMonitor(TransientMonitor):
         self.spec, self.dt = spec, dt
         self.surfaces = list(ntff.monitors.values())
         self.modal = ports.modal
+        self.modal_reference = modal_reference(ports) if spec.dft_tolerance is not None else None
         self.lumped = ports.lumped
         self.network_peaks = []
         for port in ports.networks:
@@ -229,12 +254,12 @@ class ConvergenceMonitor(TransientMonitor):
         inferred = np.unique(np.concatenate(bands)) if bands else ()
         self.trace_frequencies = np.asarray(spec.frequencies or inferred, dtype=float)
         has_traces = bool(self.traces or self.lumped)
-        if not (bands or (has_traces and self.trace_frequencies.size)):
+        if spec.dft_tolerance is not None and not (bands or (has_traces and self.trace_frequencies.size)):
             raise ValueError("DGTD convergence needs an NTFF transform, eigenmode port, or a receiver/terminal with frequencies")
-        if spec.frequencies and not has_traces:
+        if spec.dft_tolerance is not None and spec.frequencies and not has_traces:
             raise ValueError("Explicit convergence frequencies require a receiver or a recorded terminal")
         monitored = np.unique(np.concatenate([*bands, self.trace_frequencies]))
-        if monitored.max() >= 0.5 / dt:
+        if monitored.size and monitored.max() >= 0.5 / dt:
             raise ValueError("DGTD convergence frequencies must be below Nyquist")
         positive = monitored[monitored > 0]
         if spec.interval is None and not positive.size:
@@ -242,7 +267,7 @@ class ConvergenceMonitor(TransientMonitor):
         interval = spec.interval or 1 / positive.min()
         self.stride = max(1, int(np.ceil(interval / dt)))
         times = np.arange(steps) * dt
-        tolerance = 0.1 * min(spec.dft_tolerance, np.sqrt(spec.energy_tolerance))
+        tolerance = spec.drive_tolerance
         # Direct retarded-time outputs need a full history across the box.
         minimum = max(
             (observer.minimum_samples for observer in getattr(ntff, "time_monitors", ())),
@@ -295,14 +320,20 @@ class ConvergenceMonitor(TransientMonitor):
         self.history = []
         self.frequencies = monitored
 
-    def bind_histories(self, histories):
+    def bind_histories(self, histories, *, wall=None, op=None):
         """Track each passive wall or dispersive block independently of field energy."""
         self.histories = tuple(histories)
+        self.wall_mask = None
+        if wall is not None:
+            self.wall_mask = wall_pole_mask(op)
+            self.histories = (wall, *self.histories)
         self.history_peaks = np.zeros(len(self.histories))
 
     def check(self, i, fields):
         for j, state in enumerate(getattr(self, "histories", ())):
             values = state.get() if hasattr(state, "get") else state
+            if j == 0 and self.wall_mask is not None:
+                values = values[self.wall_mask]
             norm = np.linalg.norm(np.asarray(values, dtype=float).ravel())
             if not np.isfinite(norm):
                 raise FloatingPointError("Nonfinite DGTD material or wall state during convergence check")

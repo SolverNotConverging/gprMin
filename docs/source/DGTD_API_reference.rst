@@ -245,8 +245,8 @@ Convergence
      - Default
      - Expected input
    * - ``dft_tolerance``
-     - ``1e-2`` (1%)
-     - Maximum fractional change of a complex spectral amplitude between checkpoints. In 3D, NTFF uses the area-weighted norm of each surface-current distribution. KSIR checks each field component and its normal derivative separately.
+     - ``None`` (off)
+     - Set a fraction such as ``0.01`` for a 1% limit. The solver checks the maximum fractional change of a complex spectral amplitude between checkpoints. In 3D, NTFF uses the area-weighted norm of each surface-current distribution. KSIR checks each field component and its normal derivative separately.
    * - ``energy_db``
      - ``-30`` dB
      - Maximum field energy level in dB relative to its sampled peak. Supply a finite negative value. More negative values require greater decay. The integral includes physical and auxiliary guide elements and uses the instantaneous permittivity and permeability. The solver reports joules in 3D and joules per metre in 2D. Material, wall and circuit auxiliary-state energies are separate from this diagnostic.
@@ -258,7 +258,7 @@ Convergence
      - Earliest time in seconds at which a qualifying interval may start. Set this to cover the propagation delay or ring-down of interest.
    * - ``frequencies``
      - Inferred
-     - Frequencies in Hz for receiver and terminal traces. The solver uses eigenmode or transform bins when available, then active analytical source frequencies. Supply a list for sampled or impulse sources without a frequency monitor. An explicit list requires a receiver or recorded terminal.
+     - Frequencies in Hz for receiver and terminal traces. The solver uses eigenmode or transform bins when available, then active analytical source frequencies. For sampled or impulse sources without a frequency monitor, supply a list or use ``interval`` for energy alone. With the DFT test enabled, an explicit list requires a receiver or recorded terminal.
 
 Mesh, field order and CAD imports
 ---------------------------------
