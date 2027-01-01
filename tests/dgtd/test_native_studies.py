@@ -358,7 +358,7 @@ def test_convergence_uses_scheduled_carriers_and_only_recorded_receivers(tmp_pat
     rx = g.Rx((0.026, 0.021, np.inf), outputs=["Ez"])
     scene.add(src)
     scene.add(rx)
-    scene.add(g.Convergence(interval=1.2e-11))
+    scene.add(g.Convergence(dft_tolerance=0.01, interval=1.2e-11))
     study = g.GPRStudy([
         g.StudyCase(name, [g.ObjectState(src, waveform_id=name)]) for name in ("first", "second")
     ])

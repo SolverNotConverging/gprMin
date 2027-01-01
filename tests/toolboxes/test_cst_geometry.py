@@ -1147,3 +1147,79 @@ def test_explicit_edge_can_define_a_workplane(mode, lo, hi):
     code = 'Pick.AddEdge "1","2","3","1","6","3"\n' + f'WCS.AlignWCSWithSelected "{mode}"\n'
     part = model(code + box("marker", hi=(1, 2, 3))).solids["part:marker"]
     np.testing.assert_allclose(np.asarray([part.lo, part.hi]) * 1000, [lo, hi], atol=1e-10)
+
+
+def test_component_copy_keeps_child_names_and_renamed_material():
+    from tests.toolboxes._cst_models import dielectric
+
+    code = dielectric("core", 3) + box(material="core") + box("pin", lo=(3, 0, 0), hi=(4, 1, 1))
+    code += 'Material.Rename "core", "substrate"\n'
+    code += transform(
+        '.Vector "5","0","0"\n.MultipleObjects "True"\n.AutoDestination "True"\n.Repetitions "1.75"',
+        "Translate", name="part",
+    )
+    project = model(code)
+    assert set(project.solids) == {f"part{s}:{name}" for s in ("", "_1", "_2") for name in ("body", "pin")}
+    assert project.solids["part_2:body"].material == "substrate"
+    assert project.solids["part_2:pin"].lo[0] == pytest.approx(0.013)
+
+
+@pytest.mark.parametrize(
+    "command,volume",
+    [('Solid.ChamferEdge "2","45","False","1"', 40), ('Solid.BlendEdge "2"', 48 - 4 * (4 - np.pi))],
+)
+def test_edge_treatment_consumes_whole_face(command, volume):
+    code = box() + 'Pick.PickEdgeFromId "part:body", "1", "1"\n' + command
+    assert model(code).solids["part:body"].volume * 1e9 == pytest.approx(volume)
+
+
+def test_perforated_sheet_batch_keeps_holes():
+    from gprMax.toolboxes.cst.project import parse_project
+
+    base = box("sheet", hi=(66, 3, 0))
+    tools = "".join(box(f"slot{i}", lo=(2*i+1, 1, 0), hi=(2*i+2, 2, 0)) for i in range(32))
+    entries = [dict(type="vba", code=(base + tools).splitlines())]
+    entries.extend(dict(type="vba", code=[f'Solid.Subtract "part:sheet", "part:slot{i}"']) for i in range(32))
+    project = parse_project({}, dict(general=dict(length="mm"), history=entries), geometry_only=True)
+    assert list(project.solids) == ["part:sheet"]
+    assert project.operations["solid.subtract"] == 32
+    assert project.solids["part:sheet"].cad().area * 1e6 == pytest.approx(66 * 3 - 32)
+
+
+def test_mixed_selection_transforms_solids_and_ignores_solver_elements():
+    mixed = transform(
+        '.AddName "solid$part:body"\n.Vector "1","0","0"', "Translate", "lumpeditem$loads:R", "Mixed"
+    )
+    project = model(box() + box("temp").replace('.Component "part"', '.Component ""')
+                    + 'Component.Delete "default"\n' + mixed)
+    assert list(project.solids) == ["part:body"]
+    assert project.solids["part:body"].lo == pytest.approx((0.001, 0, 0))
+
+
+def test_saved_bounds_recover_only_a_unique_extruded_face():
+    from gprMax.toolboxes.cst.project import parse_project
+
+    code = box() + 'Pick.PickFaceFromId "part:body", "77"\n'
+    code += body("Extrude", '.Mode "Picks"\n.Height "1"\n.KeepMaterials "False"', "cap")
+    history = dict(general=dict(length="mm"), history=[dict(type="vba", code=code.splitlines())])
+    saved = {"part:cap": ((0, 0, 6), (2, 4, 7))}
+    project = parse_project({}, history, geometry_only=True, saved_bodies=saved)
+    assert project.solids["part:cap"].volume * 1e9 == pytest.approx(8)
+    with pytest.raises(ValueError, match="Unresolved CST face"):
+        parse_project({}, history, geometry_only=True, saved_bodies={"part:cap": ((0, 0, 6), (2, 4, 8))})
+
+
+def test_shelled_body_keeps_picks_on_the_original_rim():
+    # IDs refer to the unchanged lower opening, not the new outer corners.
+    code = box() + """
+Pick.PickFaceFromId "part:body", "1"
+Pick.PickFaceFromId "part:body", "2"
+Solid.ShellAdvanced "part:body", "Outside", "0.1", "True"
+Pick.PickEdgeFromId "part:body", "8", "8"
+Pick.PickEndpointFromId "part:body", "8"
+WCS.ActivateWCS "local"
+WCS.AlignWCSWithSelected "Point"
+"""
+    project = model(code + box("check", hi=(0.1, 0.1, 0.1)))
+    from gprMax.toolboxes.cst.coordinates import BRICK_VERTICES
+    np.testing.assert_allclose(project.solids["part:check"].lo, BRICK_VERTICES[7] * np.array([2,4,6]) * .001)

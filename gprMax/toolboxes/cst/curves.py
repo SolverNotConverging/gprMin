@@ -45,8 +45,8 @@ def read_scattering(files, *, active=False):
                 if not all(map(math.isfinite, values)) or values[0] <= 0:
                     raise ValueError("Invalid frequency or complex coefficient marked valid")
                 series[key].append(values)
-    if not series:
-        raise ValueError("No valid scattering coefficients to export")
+    if not series and not omitted:
+        raise ValueError("No scattering samples in the supplied files")
     for key, rows in series.items():
         rows.sort()
         if any(a[0] >= b[0] for a, b in zip(rows, rows[1:])):
@@ -59,17 +59,15 @@ def _text(value):
     return struct.pack("<IQ", 5, len(data)) + data
 
 
-def _metadata(title, *, area=False, impedance=False, power=False):
-    # A generic complex curve. Do not imply 50 ohm renormalization.
+def _metadata(title, unit="1", *, efficiency=False):
+    power = unit in ("W", "m^2") or efficiency
     fields = {
-        "Data/CoDom/LogFactor": struct.pack("<Id", 2, 10.0 if area or power else 20.0),
-        "Data/CoDom/Unit": _text("&U:Ohm^1" if impedance else ("&U:m^2" if area else "&U:1^1")),
+        "Data/CoDom/LogFactor": struct.pack("<Id", 2, 10.0 if power else 20.0),
+        "Data/CoDom/Unit": _text("&U:" + unit + ("" if "^" in unit else "^1")),
         "Data/Dom/Label": _text("Frequency"),
         "Data/Dom/Unit": _text("&UG:Hz^1"),
         "Data/Title": _text(title),
     }
-    if power:
-        fields["Data/CoDom/Unit"] = _text("&U:W^1")
     return struct.pack("<Q", len(fields)) + b"".join(_text(k) + v for k, v in fields.items())
 
 
@@ -138,7 +136,7 @@ def write_curves(
                 label = f"S{out_port}({out_mode}),{in_port}({in_mode})"
                 if single_mode:
                     label = f"S{out_port},{in_port}"
-            metadata = _metadata(label, area=area, impedance=impedance)
+            metadata = _metadata(label, "Ohm" if impedance else "m^2" if area else "1")
             entries.extend(_insert(db, i, name, folder, label, rows, metadata))
     return entries
 
@@ -161,6 +159,31 @@ def _insert(db, i, name, folder, label, rows, metadata):
     ]
 
 
+def write_signals(result, signals):
+    """Append diagnostics to the same database as the S-parameters and power curves."""
+    if not signals:
+        return []
+    path = result / "Storage.sdb"
+    create = not path.exists()
+    blocks = []
+    with closing(sqlite3.connect(path)) as db, db:
+        if create:
+            _initialize(db)
+        i = db.execute("SELECT COALESCE(MAX(sig_id), 0) FROM SigHeader").fetchone()[0]
+        for folder, label, freq, values, unit in signals:
+            rows = [
+                (f, v.real, v.imag)
+                for f, v in zip(freq, values, strict=True)
+                if math.isfinite(v.real) and math.isfinite(v.imag)
+            ]
+            if not rows:
+                continue
+            i += 1
+            metadata = _metadata(label, unit, efficiency=folder == "Efficiencies")
+            blocks.append(_insert(db, i, f"dgtd_{i}.sig", folder, label, rows, metadata))
+    return blocks
+
+
 def write_powers(result, excitation, frequencies, powers):
     """FarfieldPlot looks up these signal names for the selected .ffm excitation."""
     path = result / "Storage.sdb"
@@ -176,7 +199,7 @@ def write_powers(result, excitation, frequencies, powers):
             folder = rf"Power\Excitation [{excitation}]"
             label = f"Power {kind}"
             rows = [(hz / 1e9, value, 0.0) for hz, value in zip(frequencies, values)]
-            entries.extend(_insert(db, i, name, folder, label, rows, _metadata(label, power=True)))
+            entries.extend(_insert(db, i, name, folder, label, rows, _metadata(label, "W")))
     return entries
 
 

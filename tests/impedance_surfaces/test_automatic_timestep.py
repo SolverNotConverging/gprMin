@@ -4,6 +4,8 @@ import h5py
 import numpy as np
 import pytest
 
+from tests.dgtd.gmsh_support import require_gmsh
+
 import gprMax
 from gprMax.model import Model
 
@@ -172,7 +174,7 @@ def test_declaration_applies_cap_before_geometry_usage_is_known(run_model):
     ("sheet", None, 0.99), ("sheet", 0.8, 0.8), ("rough", None, 0.99),
 ])
 def test_patch_impedance_used_on_host_caps_preview_and_run(run_model, host, requested, effective):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     model = gprMax.Scene()
     patch = gprMax.SubGridDGTD((0.060, 0.060, 0), (0.140, 0.140, np.inf))
     for obj in (

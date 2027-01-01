@@ -1,6 +1,8 @@
 """Power-conserving exchange between a triangular DG mesh and a planar Yee grid."""
 
 import numpy as np
+
+from gprMax.grid.coordinates import domain_origin
 from numpy.polynomial import Polynomial
 from numpy.polynomial.legendre import leggauss
 from scipy.optimize import brentq
@@ -68,7 +70,8 @@ class YeeCoupling2D(YeeCoupling):
 
         axes = list(self.active_axes)
         dl = np.asarray(grid.dl)[axes]
-        corners = op.xyz[: op.physical_count] / dl
+        self.origin = domain_origin(grid)[axes]
+        corners = (op.xyz[: op.physical_count] - self.origin) / dl
         bounds = np.array([corners.min((0, 1)), corners.max((0, 1))])
         if not np.allclose(bounds, np.rint(bounds), atol=1e-8, rtol=0):
             raise ValueError("DGTD outer rectangle must lie on Yee grid lines")
@@ -153,7 +156,7 @@ class YeeCoupling2D(YeeCoupling):
             side = int((self.hi if normal > 0 else self.lo)[axis])
             ids = np.flatnonzero(geometry.powers[:, face] == 0)
             ids = ids[np.argsort(geometry.powers[ids, b])]
-            coords = op.geometry_nodes[k, ids] / dl
+            coords = (op.geometry_nodes[k, ids] - self.origin) / dl
             if np.any(abs(coords[:, d] - side) > 1e-8) or normal == 0:
                 raise ValueError("Each 'yee' edge must face outwards on a rectangle side")
             low, high = sorted((start[t], end[t]))
@@ -235,7 +238,7 @@ class YeeCoupling2D(YeeCoupling):
             coords = np.full((len(uv), 3), op.mode.live_index, dtype=int)
             coords[:, axes] = uv
             keys.extend((component, *cell) for cell in coords)
-            points.extend((uv + offset) * np.asarray(grid.dl)[axes])
+            points.extend(self.origin + (uv + offset) * np.asarray(grid.dl)[axes])
             channels.extend([channel] * len(uv))
         ids = _field_indices(keys, grid.Ex.shape)
         matrix = _Triplets()

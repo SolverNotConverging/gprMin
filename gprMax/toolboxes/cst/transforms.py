@@ -72,7 +72,8 @@ def set_wcs(model, method, args):
             frame.orient(np.cross(b - a, c - a), b - a)
         elif mode == "face":
             name, index = history.faces[-1]
-            align_face(frame, model.selected_faces()[-1], model.body(name).align_u.get(index))
+            body = model.body(name)
+            align_face(frame, body.profile(index), body.align_u.get(index))
         elif mode in ("edge", "edgecenter", "rotationedge", "edgeandface"):
             a, b = history.edges[-1].points
             if mode in ("edgecenter", "edgeandface"):
@@ -443,7 +444,7 @@ def transform(model, p):
     group, op = _operation(p)
     copy = p.flag("multipleobjects")
     unite = copy and p.flag("groupobjects")
-    count = p.integer("repetitions", 1)
+    count = int(np.floor(p.scalar("repetitions", 1) + 0.5))
     if not 1 <= count <= 10000:
         raise ValueError("Invalid CST transformation repetition count")
     history = model.history
@@ -459,6 +460,27 @@ def transform(model, p):
         if group != "shape" or op not in ("translate", "rotate") or count != 1:
             raise ValueError("CST touch needs a single shape translation or rotation")
         travel = _touch(model, p, op, [n for _, n, _ in selected], centres, common)
+    # Automatic copies of a component keep the child names and duplicate
+    # the folder once per repetition, including its nested components.
+    copies = {}
+    if copy and not unite and p.flag("autodestination") and group in ("shape", "mixed"):
+        folders = {key.rsplit(":", 1)[0] for key in history.solids}
+        for path in tuple(folders):
+            folders.update(path[:i] for i, ch in enumerate(path) if ch == "/")
+        for key, args in p.calls:
+            if key not in ("name", "addname"):
+                continue
+            label = args[0].split("$", 1)[-1]
+            if label not in folders:
+                continue
+            destinations = []
+            for _ in range(count):
+                dest = free_name(label, folders)
+                folders.add(dest)
+                destinations.append(dest)
+            for kind, name, _ in selected:
+                if kind == "shape" and name.startswith((label + ":", label + "/")):
+                    copies[name] = (label, destinations)
     for (kind, name, items), pivot in zip(selected, centres):
         matrix, offset = (
             (np.eye(3), np.zeros(3))
@@ -477,7 +499,11 @@ def transform(model, p):
                 original = replace(original, frame=original.frame.transformed(matrix, offset))
             if not copy and i + 1 < count:
                 continue
-            result = free_name(base, items) if copy and base in items else base
+            if kind == "shape" and name in copies:
+                label, destinations = copies[name]
+                result = destinations[i] + name[len(label):]
+            else:
+                result = free_name(base, items) if copy and base in items else base
             if kind == "wire":
                 items[result] = replace(body, material=p.text("material") or body.material) if copy else body
             elif kind in ("curve", "face", "anchorpoint"):

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
-from OCP.BRepTools import BRepTools_WireExplorer
+from gprMax.cad.topology import wire_edges as _edges
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Elips
 from scipy.spatial import cKDTree
 
@@ -33,13 +33,6 @@ def point_list(options, size=2):
     if len(points) < 2:
         raise ValueError("CST profile needs at least two points")
     return np.array(points)
-
-
-def _edges(wire):
-    explorer = BRepTools_WireExplorer(occ.cast(wire, "Wire"))
-    while explorer.More():
-        yield explorer.Current()
-        explorer.Next()
 
 
 def _reverse(edges):
@@ -369,7 +362,15 @@ class Curves:
     def take(self, key, *, exclude=()):
         """Join matching endpoints in either direction, confined to the same folder."""
         if key not in self.items:
-            raise ValueError(f"Missing CST curve {key!r}")
+            # Older histories select a complete curve folder by name.
+            folder = key + ":"
+            members = [name for name in self.items if name.startswith(folder)]
+            if not members:
+                raise ValueError(f"Missing CST curve {key!r}")
+            result = self.take(members[0], exclude=exclude)
+            if any(name in self.items for name in members):
+                raise ValueError(f"CST curve folder {key!r} has disconnected profiles")
+            return result
         chain = self.items[key]
         if not chain.edited and np.linalg.norm(np.subtract(*chain.ends())) <= occ.TOL:
             return self.items.pop(key)

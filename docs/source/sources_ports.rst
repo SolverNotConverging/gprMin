@@ -119,12 +119,10 @@ including subgrids. It reads stored results rather than recomputing S11.
 Modal results use the plots/readers in :doc:`eigenmode_port`; full matrices
 use the study examples in :doc:`studies`.
 
-Respect each quantity's validity mask. An S11 zero and an impedance pole
-need different handling. The normal wavelength limit, weak incident
-spectrum, undeveloped/undecayed pulse and finite record length can all limit
-interpretation. ``spectrum_limit='nyquist'`` retains research data;
-it is not a mesh-convergence certificate. Extending a frequency grid does
-not replace a longer record or a finer mesh.
+Use each quantity's validity mask. A weak incident signal can make a
+reflection coefficient unreliable. A current zero can make impedance
+undefined. Check spatial resolution separately with ``mesh_valid`` and
+compare the results on a finer mesh if the port warning appears.
 
 For a voltage-port result, Python uses ``s11``, ``zin``,
 ``yin``, ``valid_s11``, etc.; HDF5 uses ``S11``, ``Zin``,
@@ -323,15 +321,16 @@ before any artificial source resistance is added. The appropriate discrete
 admittance is used in each source mode so the correction is consistent with
 the trapezoidal Yee update and the mode's voltage/current sampling times.
 
-By default, output stops at the first native FFT bin that does not have at
-least 10 cells per shortest wavelength in the model. For nonmagnetic,
-lossless, nondispersive media this is the material with the largest :math:`\epsilon_r`.
-A numeric ``spectrum_limit`` changes this sampling requirement; values below 10 produce
-a warning and values below 3 are rejected. ``nyquist`` deliberately retains
-the full spectrum but does not claim it is accurate: the lambda/10 limit and
-per-bin mesh/source validity masks are still written to HDF5. The actual
-stored range, native frequency resolution, Nyquist bound, and limiting
-material are reported when the model is built.
+The port stores every non-negative FFT bin. With the default
+``spectrum_limit=10``, gprMax warns if the shortest material wavelength
+spans fewer than ten Yee cells at a frequency with sufficient incident
+signal. The ``mesh_valid`` mask records the check at each bin.
+``MeshFrequencyLimit`` gives the upper edge of the contiguous band
+that meets the criterion.
+
+A numeric ``spectrum_limit`` changes the warning threshold. The minimum
+setting is 3. Use ``spectrum_limit="nyquist"`` to silence the warning and
+keep the ten-cell diagnostic in the terminal spectrum.
 
 .. note::
 

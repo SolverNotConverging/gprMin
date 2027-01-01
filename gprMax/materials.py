@@ -21,6 +21,7 @@ import numbers
 import numpy as np
 
 import gprMax.config as config
+from gprMax.material_database import validate_user_material_id as validate_user_material_id
 
 logger = logging.getLogger(__name__)
 
@@ -80,21 +81,6 @@ def validate_drude_pole(frequency_hz: float, collision_per_s: float, dt: float |
     if dt is not None and collision_per_s >= 1.0 / dt:
         raise ValueError("Drude collision frequency must be below 1 / dt")
 
-
-def validate_user_material_id(material_id: str) -> None:
-    """Reserve '+' for generated material IDs at user-definition boundaries.
-
-    Do not apply this to the internal Material constructor or geometry-file
-    restoration: averaged and source-modified materials legitimately contain
-    '+', and their names must survive export/import unchanged apart from the
-    import namespace.
-    """
-
-    if "+" in material_id:
-        raise ValueError(
-            f"Material ID {material_id!r}: '+' is reserved for automatically averaged material "
-            "IDs and other generated materials. Use '_' instead in user-defined material IDs."
-        )
 
 def _validate_evaluation_frequency(freq, material_id) -> None:
     """Reject non-finite, complex, and empty frequencies; any finite real sign is allowed."""

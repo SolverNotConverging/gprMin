@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from gprMax.grid.coordinates import domain_origin
+
 from gprMax.materials import Material
 
 from .bulk import pole_matrices
@@ -67,14 +69,14 @@ class LayerBoundary:
                 if getattr(m, "poles", 0) and not hasattr(m, "tau"):
                     raise ValueError("Missing pole data on a nondispersive layer material")
             layer = cls(axis, indices, media)
-            layer._check_traces(op, axes.index(axis), grid.dl[axis])
+            layer._check_traces(op, axes.index(axis), grid.dl[axis], domain_origin(grid)[axis])
             return layer
         return None
 
-    def _check_traces(self, op, axis, spacing):
+    def _check_traces(self, op, axis, spacing, origin):
         """Require every coupling facet to lie entirely within a matched slab."""
         cells, opposite = np.asarray(op.yee).T
-        vertices = op.xyz[cells, :, axis] / spacing
+        vertices = (op.xyz[cells, :, axis] - origin) / spacing
         mask = np.arange(vertices.shape[1]) != opposite[:, None]
         positions = vertices[mask].reshape(len(cells), -1)
         slab = np.searchsorted(self.indices, positions.min(axis=1) + 1e-8)

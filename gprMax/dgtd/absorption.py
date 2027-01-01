@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from gprMax.grid.coordinates import domain_origin, world_position
+
 from gprMax.ntff.conventions import FORWARD_TRANSFORM_KERNEL, PHASOR_TIME_DEPENDENCE
 from gprMax.ntff.frequency_domain import _window
 from gprMax.ntff.interface import validate_identifier
@@ -79,7 +81,7 @@ class ElementAbsorption(AbsorptionReference):
         if self.averaging_masses and host is not None:
             # The subgrid boundary is internal. Only the selected DG tissue
             # contributes, but a cube can extend into untagged host space.
-            self.cube_domain = (np.zeros(3), np.asarray(host.size) * host.dl)
+            self.cube_domain = (domain_origin(host), world_position(host, host.size))
         self._bind_reference(objects, waveforms, waves, integration_dt, host, ab_startup)
         self.dft = SelectedDFT(self.indices, self.frequencies, self.grid_dt)
         self.result = None

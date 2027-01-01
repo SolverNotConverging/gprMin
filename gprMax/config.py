@@ -19,14 +19,14 @@ import logging
 import sys
 import warnings
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import TYPE_CHECKING, List, Optional, Union
 
 import cython
 import numpy as np
 from colorama import Fore, Style, init
 
-from gprMax.scene import Scene
-from gprMax.subgrids import mpi_preflight
+if TYPE_CHECKING:
+    from gprMax.scene import Scene
 
 init()
 from scipy.constants import c
@@ -341,6 +341,9 @@ class SimulationConfig:
         self._set_model_start_end()
         self._set_scenes()
 
+        from gprMax.scene import Scene
+        from gprMax.subgrids import mpi_preflight
+
         # Validate declarations before hardware discovery or any model build.
         # A false flag must never silently select a main-grid-only solve for
         # a Scene that also contains fine-grid sources, geometry or outputs.
@@ -529,7 +532,7 @@ class SimulationConfig:
         """
         scenes = getattr(self.args, "scenes", None)
         count = self.args.n
-        self.scenes: List[Optional[Scene]]
+        self.scenes: List[Optional["Scene"]]
         if scenes is None:
             self.scenes = [None] * count
             return
@@ -559,6 +562,8 @@ class SimulationConfig:
 
         if count <= 1 or getattr(self.args, "study", None) is not None:
             return
+        from gprMax.scene import Scene
+
         first = scenes[0]
         if not isinstance(first, Scene) or (
             not fixed and any(scene is not first for scene in self.scenes[:count])
@@ -763,7 +768,7 @@ class SimulationConfig:
         """
         self.current_model = model_num
 
-    def get_scene(self, model_num: Optional[int] = None) -> Optional[Scene]:
+    def get_scene(self, model_num: Optional[int] = None) -> Optional["Scene"]:
         """Return Scene instance for specific model.
 
         Args:
@@ -777,7 +782,7 @@ class SimulationConfig:
 
         return self.scenes[self._list_index(model_num)]
 
-    def set_scene(self, scene: Scene, model_num: Optional[int] = None) -> None:
+    def set_scene(self, scene: "Scene", model_num: Optional[int] = None) -> None:
         """Set Scene instace for specific model.
 
         Args:

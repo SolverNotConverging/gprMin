@@ -8,6 +8,8 @@ import h5py
 import numpy as np
 import pytest
 
+from tests.dgtd.gmsh_support import run_in_gmsh
+
 import gprMax as g
 from gprMax.dgtd.backends import OpenMP
 from gprMax.dgtd.field_monitors import FieldLocator, FieldMonitors, FieldSnapshot, array_points
@@ -64,9 +66,14 @@ def test_box_rejects_empty_extents_before_meshing(lo, hi, reason):
 
 @pytest.mark.parametrize("planar", [False, True])
 def test_cad_rejects_empty_intersection_and_clips_partial_sheet(planar):
+    run_in_gmsh(_check_sheet_intersection, planar)
+
+
+def _check_sheet_intersection(planar):
+    import gmsh
+
     from gprMax.dgtd import planar_cad, solid_cad
 
-    gmsh = pytest.importorskip("gmsh")
     bounds = ((0, 0, 0), (1, 1, np.inf if planar else 1))
 
     def build(x):

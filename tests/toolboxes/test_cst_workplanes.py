@@ -224,3 +224,18 @@ def test_restore_copied_anchor_preserves_units_and_orientation():
         model('Anchorpoint.Define "p","False",1,2,3,1,2,3,0,0,1')
     with pytest.raises(ValueError, match="Unknown CST anchor point"):
         model('Anchorpoint.Restore "missing"')
+
+
+@pytest.mark.parametrize("length", [4, 12])
+def test_union_preserves_edge_frame_for_local_mirror(length):
+    code = box("tool", lo=(-2, 0, 0), hi=(2, length, 2))
+    code += 'Pick.PickFaceFromId "part:tool", "3"\nWCS.AlignWCSWithSelected "Face"\n'
+    code += box(lo=(-2, -1, 0), hi=(2, 1, 3))
+    code += 'Solid.Add "part:body","part:tool"\n'
+    # The long top face now has a higher ID than the end face. The
+    # original edge still belongs to the end face for EdgeCenter.
+    np.testing.assert_allclose(sample(code, "EdgeCenter", 2), [(0, length, 2), (1, 0, 0), (0, 1, 0)], atol=1e-9)
+    code += 'Pick.PickEdgeFromId "part:body","2","2"\nWCS.AlignWCSWithSelected "EdgeCenter"\n'
+    code += transform('.Origin "Free"\n.Center "0","0","0"\n.PlaneNormal "0","0","1"\n.MultipleObjects "True"', "Mirror")
+    copy = model(code).solids["part:body_1"]
+    np.testing.assert_allclose(np.array([copy.lo, copy.hi]) * 1000, [(-2, length, 0), (2, 2 * length + 3, 2)], atol=1e-9)

@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import warnings
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -69,7 +70,11 @@ def measure(path, elapsed):
         dg, port = h["dgtd"], h["ports/input"]
         cutoff = port["polynomial_intervals_per_wavelength"][1] * port["frequency"][1] / 10
         if cutoff < FREQUENCIES[-1]:
-            raise ValueError(f"Mesh only resolves {cutoff / 1e9:.3f} GHz")
+            warnings.warn(
+                f"Coarse mesh above {cutoff / 1e9:.3f} GHz. Check S11 on a finer mesh.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         np.testing.assert_allclose(port["time"][-1], 4e-9, atol=1e-17, rtol=1e-5)
         np.testing.assert_allclose(port.attrs["GapLength"], 0.0016)
         np.testing.assert_allclose(port.attrs["ReferenceImpedance"], 50.0)

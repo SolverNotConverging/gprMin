@@ -1,16 +1,12 @@
 """CST local modifications, shelling, slicing and picked-edge operations."""
 
-import math
-
 import numpy as np
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
-from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
-from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid
-from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.gp import gp_Dir, gp_Pln
 from scipy.constants import c
 
 from gprMax.cad import occ
+from gprMax.cad.operations import features
 
 from .topology import Body, box, centre, thickened_rectangle
 from .transforms import free_name
@@ -134,23 +130,18 @@ def rounded(body, indices, distance, *, fillet=True, angle=45.0, reference=None,
     """Apply an entire set of picked edges in one kernel operation."""
     from .edge_picks import assign
 
-    builder = (BRepFilletAPI_MakeFillet if fillet else BRepFilletAPI_MakeChamfer)(body.shape)
-    for index in indices:
-        edge = occ.cast(body.find("Edge", index), "Edge")
-        if fillet:
-            builder.Add(distance, edge)
-        elif angle == 45:
-            builder.Add(distance, edge)
-        else:
-            face = body.find("Face", reference)
-            adjacent = [f for f in occ.parts(body.shape, "Face") if any(e.IsSame(edge) for e in occ.parts(f, "Edge"))]
-            if len(adjacent) != 2 or not any(face.IsSame(f) for f in adjacent):
-                raise ValueError("A CST chamfer needs an adjacent reference face")
-            if switch:
-                face = next(f for f in adjacent if not f.IsSame(face))
-            builder.AddDA(distance, math.radians(angle), edge, occ.cast(face, "Face"))
-    builder.Build()
-    occ.built(builder, "blend" if fillet else "chamfer")
+    try:
+        builder = features.rounded(
+            body.shape,
+            [body.find("Edge", i) for i in indices],
+            distance,
+            fillet=fillet,
+            angle=angle,
+            reference=body.find("Face", reference) if not fillet and angle != 45 else None,
+            switch=switch,
+        )
+    except ValueError as exc:
+        raise ValueError(f"{exc} (CST edge IDs {indices})") from exc
     result = body.modified(builder)
     assign(result, body, indices, distance, fillet)
     return result
@@ -171,6 +162,10 @@ def edge_operation(model, method, args):
         raise ValueError("An angled CST chamfer needs a reference face")
     for key in dict(picks):
         indices = [i for name, i in picks if name == key]
+        # An angled chamfer records its reference face on the edit step,
+        # separately from the preceding edge selection.
+        if not fillet and angle != 45:
+            model.recover(key, "Face", int(args[3]))
         result = rounded(
             model.body(key),
             indices,
@@ -182,19 +177,6 @@ def edge_operation(model, method, args):
         )
         model.update(key, result)
     model.history.clear()
-
-
-def _shell(shape, faces, thickness):
-    builder = BRepOffsetAPI_MakeThickSolid()
-    builder.MakeThickSolidByJoin(shape, occ.shape_list(faces), thickness, occ.TOL, Join=GeomAbs_Intersection)
-    offset = occ.built(builder, "shell")
-    if faces:
-        return offset
-    # With no open faces OCC returns the offset solid only.
-    if occ.properties(offset)[0] < 0:
-        offset = offset.Reversed()
-    outer, inner = (shape, offset) if thickness < 0 else (offset, shape)
-    return occ.boolean("subtract", outer, [inner]).Shape()
 
 
 def thicken(model, method, args):
@@ -224,12 +206,15 @@ def thicken(model, method, args):
         elif blend:
             result = blend.wall(thickness, mode)
         elif mode == "centered":
-            halves = [_shell(shape, faces, sign * thickness / 2) for sign in (-1, 1)]
+            halves = [features.shell(shape, faces, sign * thickness / 2) for sign in (-1, 1)]
             result = occ.boolean("add", halves[0], halves[1:]).Shape()
         else:
-            result = _shell(shape, faces, -thickness if mode == "inside" else thickness)
+            result = features.shell(shape, faces, -thickness if mode == "inside" else thickness)
     if method.startswith("thickensheet") and body.sheet:
         updated = thickened_rectangle(body, result, mode)
+    elif method.startswith("shell") and mode != "centered":
+        updated = body.shelled(result)
+        updated.blended_sheet = retained
     else:
         updated = Body(result, blended_sheet=retained)
     model.update(key, updated)
@@ -239,7 +224,6 @@ def thicken(model, method, args):
 
 def remove_faces(model):
     """Remove features such as a bore by extending adjacent surfaces."""
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
 
     if not model.history.faces:
         raise ValueError("No CST face selected")
@@ -247,17 +231,6 @@ def remove_faces(model):
         body = model.body(key)
         if occ.dimension(body.shape) != 3 or model.history.solids[key].hybrid:
             raise ValueError("CST face removal requires a solid")
-        builder = BRepAlgoAPI_Defeaturing()
-        builder.SetShape(body.shape)
-        builder.SetToFillHistory(True)
-        faces = model.selected_faces(key)
-        for face in faces:
-            builder.AddFaceToRemove(face)
-        builder.Build()
-        # OCCT can finish with a warning and leave an unhealable face in
-        # the model. Require every selected face to have been removed.
-        if not builder.IsDone() or not all(builder.IsDeleted(face) for face in faces):
-            raise ValueError(f"Cannot close {key!r} after removing selected faces")
-        occ.check(builder.Shape(), "RemoveSelectedFaces", dimensions=(3,))
+        builder = features.remove_faces(body.shape, model.selected_faces(key))
         model.update(key, body.modified(builder))
     model.history.clear()

@@ -284,14 +284,12 @@ class DispersiveAveraging(ModelUserObject):
 
 
 class Domain(ModelUserObject):
-    """Size of the model.
+    """Bounds of the FDTD model in metres.
 
-    Args:
-        p1 (tuple of three floats): Domain size (x, y, z) of the model, in metres.
-            One axis may be ``inf`` to build a 2D model (see DomainMode). Required.
-
-    Attributes:
-        domain_size (tuple of three floats): Extent of the model domain (x, y, z).
+    With one argument, ``p1`` is the size from zero. With two, ``p1``
+    and ``p2`` are the lower and upper corners in the same coordinates
+    as geometry, sources and receivers. One upper coordinate may be
+    ``inf`` for a 2D model.
     """
 
     @property
@@ -302,16 +300,22 @@ class Domain(ModelUserObject):
     def hash(self):
         return "#domain"
 
-    def __init__(self, p1: Tuple[float, float, float]):
-        """Create a Domain user object.
-
-        Args:
-            p1: Model extent in the x, y, and z dimensions.
-        """
-        if isinstance(p1, Iterator):
-            p1 = tuple(p1)
-        super().__init__(p1=p1)
-        self.domain_size = p1
+    def __init__(self, p1: Tuple[float, float, float], p2: Optional[Tuple[float, float, float]] = None):
+        if p2 is None:
+            if isinstance(p1, Iterator):
+                p1 = tuple(p1)
+            super().__init__(p1=p1)
+            self.p1, self.p2 = (0.0, 0.0, 0.0), p1
+            self.domain_size = p1
+        else:
+            self.p1 = _validate_real_triple("Domain", p1, "lower coordinates")
+            self.p2 = _validate_real_triple("Domain", p2, "upper coordinates")
+            if not all(math.isfinite(v) for v in self.p1) or not all(
+                lo < hi for lo, hi in zip(self.p1, self.p2)
+            ):
+                raise ValueError("Domain requires a finite lower corner and a larger upper corner on each axis")
+            super().__init__(p1=self.p1, p2=self.p2)
+            self.domain_size = tuple(hi - lo for lo, hi in zip(self.p1, self.p2))
 
     _AXIS_NAMES = ("x", "y", "z")
     _CELLS_FOR_MODE = {"TM": 1, "TE": 2}
@@ -387,7 +391,8 @@ class Domain(ModelUserObject):
 
         uip = self._create_uip(model.G)
 
-        discretised_domain_size = uip.discretise_static_point(domain_size)
+        model.G.domain_origin = np.asarray(self.p1, dtype=np.float64)
+        discretised_domain_size = uip.discretise_vector(domain_size)
 
         model.set_size(discretised_domain_size)
 
@@ -1039,7 +1044,7 @@ class SrcSteps(ModelUserObject):
                 f"mode ('{mode}') - only run 1 (step 0) is at the interior reference layer; "
                 "any later run would move sources onto the forced-dead outer wall."
             )
-        model.srcsteps = uip.discretise_static_point(step_size)
+        model.srcsteps = uip.discretise_vector(step_size)
 
         logger.info(
             f"Simple sources will step {model.srcsteps[0] * model.dx:g}m, "
@@ -1091,7 +1096,7 @@ class RxSteps(ModelUserObject):
                 f"mode ('{mode}') - only run 1 (step 0) is at the interior reference layer; "
                 "any later run would move receivers onto the forced-dead outer wall."
             )
-        model.rxsteps = uip.discretise_static_point(step_size)
+        model.rxsteps = uip.discretise_vector(step_size)
 
         logger.info(
             f"All receivers will step {model.rxsteps[0] * model.dx:g}m, "

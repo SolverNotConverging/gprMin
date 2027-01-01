@@ -7,7 +7,7 @@ with the same name. STEP does not encode CST's electrical material definitions.
 
 import json
 import os
-from collections import defaultdict
+import re
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,50 +20,100 @@ from .coordinates import SolidFrame
 from .geometry import Solid
 
 
-def _shapes(path):
+_UNASSIGNED = "__unassigned_step__"
+
+
+def _embedded_assembly(records, p):
+    """Only open a numbered record from the archive, never a path in VBA."""
+    from gprMax.cad import read_step as read_cad
+
+    p.reject("scaletounit", "healing", "updatematerialpropertiesfrommateriallibrary")
+    if "read" not in p.fields or not p.flag("importattributes", True):
+        raise ValueError("CST STEP.Read needs named STEP attributes")
+    source = p.text("filename")
+    match = re.fullmatch(r"\*([^/\\:*?<>|]*)(\.stp|\.step)", source, re.I)
+    identifier = p.text("id")
+    if not match or not re.fullmatch(r"[0-9]+", identifier):
+        raise ValueError("Expected an embedded CST STEP filename and numeric ID")
+    key = f"{match[1]}_{identifier}{match[2]}".encode().lower()
+    if key not in records:
+        raise ValueError(f"Missing embedded STEP record for {source!r}, ID {identifier}")
+    data = records[key].read()
+    # XCAF can open files referenced by a multi-file assembly. Archive
+    # imports must be self-contained, including their product definitions.
+    if re.search(rb"\b(?:DOCUMENT_FILE|EXTERNAL_SOURCE|EXTERNALLY_DEFINED_ITEM|REFERENCE)\s*[(;]", data, re.I):
+        raise ValueError("An embedded CST STEP assembly must be self-contained")
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "geometry.step"
+        path.write_bytes(data)
+        return read_cad(path)
+
+
+def _import_name(info):
+    """Preserve explicit CST names, or the hierarchy of a named product."""
+    from gprMax.cad.io.step_metadata import is_generated_name
+
+    raw = info["raw_name"]
+    if not raw or info["confidence"] not in ("exact", "high") or ":" in raw:
+        raise ValueError(f"No reliable part name in embedded CST STEP for {raw!r}")
+    if "|" in raw:
+        component, name = raw.rsplit("|", 1)
+        if not component or not name:
+            raise ValueError(f"Incomplete CST STEP name {raw!r}")
+        return f"{component}:{name}"
+    if info["source"] == "xcaf_definition":
+        parents = [v for v in info["occurrence_path"] if v and not is_generated_name(v)]
+        if parents:
+            return f"{'/'.join([*parents, raw])}:{raw}"
+    return f"default:{raw}"
+
+
+def import_embedded(history, p):
+    """Replay STEP.Read in the active frame, retaining subsequent CAD edits."""
     from gprMax.cad import occ
+    from .topology import Body
+    from .transforms import free_name
 
-    # Check the optional dependency before accessing its STEP classes.
-    # isort: split
-    from OCP.IFSelect import IFSelect_RetDone
-    from OCP.STEPControl import STEPControl_Reader
-    from OCP.StepShape import (
-        StepShape_ManifoldSolidBrep,
-        StepShape_ShellBasedSurfaceModel,
-    )
+    assembly = _embedded_assembly(history.step_files, p)
+    model = history.cad
+    for key, geometry in assembly.parts.items():
+        info = assembly.metadata[key]
+        name = _import_name(info)
+        if name in history.solids:
+            name = free_name(name, history.solids)
+        # Only CST exports with component|solid names identify material
+        # by presentation layer. Other layers may just be drawing numbers.
+        layers = info["layers"]
+        material = layers[0] if "|" in info["raw_name"] and len(layers) == 1 else _UNASSIGNED
+        shape = geometry.shape()
+        if model.local and p.flag("importtoactivecoordinatesystem", True):
+            shape = occ.transform(shape, model.frame.axes, model.frame.origin)
+        body = Body(shape)
+        if geometry.dimension == 2:
+            faces = list(occ.parts(shape, "Face"))
+            if len(faces) == 1:
+                body.faces[1] = faces[0]
+        model.put(name, material, body)
 
-    reader = STEPControl_Reader()
-    if reader.ReadFile(str(path)) != IFSelect_RetDone:
-        raise ValueError(f"Cannot read STEP file {path}")
-    model = reader.StepModel()
-    groups = defaultdict(list)
-    items = (StepShape_ManifoldSolidBrep, StepShape_ShellBasedSurfaceModel)
-    if reader.TransferRoots() != 1:
-        raise ValueError("Expected a flat global CST STEP export. Use STEPGeometry for assemblies.")
-    root = reader.OneShape()
-    for i in range(1, model.NbEntities() + 1):
-        entity = model.Value(i)
-        if not isinstance(entity, items):
-            continue
-        raw = entity.Name().ToCString()
+
+def check_embedded_materials(project, geometry_only):
+    """Allow geometry inspection while requiring assignments for simulation."""
+    missing = [s.name for s in project.solids.values() if s.active and s.material == _UNASSIGNED]
+    if missing:
+        message = f"Assign CST materials to imported STEP bodies {missing}"
+        if not geometry_only:
+            raise ValueError(message)
+        project.material_issues[_UNASSIGNED] = message
+
+
+def _shapes(path):
+    from gprMax.cad.io.step import read_named_entities
+
+    for raw, shape in read_named_entities(path):
         component, sep, part = raw.rpartition("|")
         if not sep or not component or not part:
             raise ValueError(f"Missing CST component and solid name on STEP entity {raw!r}")
-        name = component.replace("|", "/") + ":" + part
-        if not reader.TransferOne(i):
-            raise ValueError(f"Could not import STEP shape {name!r}")
-        groups[name].append(reader.Shape(reader.NbShapes()))
-    if not groups:
-        raise ValueError("No named bodies found. Enable CST STEP attributes on export.")
-    # Reject assemblies, missing surfaces and unexpected placements instead
-    # of guessing by file order, colour, nearest centroid or bounding box.
-    combined = occ.compound(s for group in groups.values() for s in group)
-    if not np.allclose(occ.bounds(root), occ.bounds(combined), atol=1e-6, rtol=1e-10) or any(
-        sum(1 for _ in occ.parts(root, kind)) != sum(1 for _ in occ.parts(combined, kind)) for kind in ("Solid", "Face")
-    ):
-        raise ValueError("Expected a complete STEP export in CST global coordinates")
-    for name, parts in groups.items():
-        yield name, occ.compound(parts)
+        yield component.replace("|", "/") + ":" + part, shape
 
 
 def _measurements(name, entry, geom):
@@ -176,50 +226,15 @@ def read_step_selection(path, materials):
 
 
 def _write_bodies(path, objects):
-    """Label the STEP entities via OCCT's transfer map, independent of shape order."""
-    from OCP.IFSelect import IFSelect_RetDone
-    from OCP.STEPConstruct import STEPConstruct
-    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
-    from OCP.StepShape import StepShape_ShellBasedSurfaceModel
-    from OCP.TCollection import TCollection_HAsciiString
+    from gprMax.cad.io.step import write_named_entities
 
-    from gprMax.cad import occ
-
-    pieces = []
+    labels = {}
     for name, shape in objects.items():
         component, _, local = name.rpartition(":")
         if not component or not local or "|" in name:
             raise ValueError(f"Cannot export ambiguous CST body name {name!r}")
-        label = component.replace("/", "|") + "|" + local
-        for item in (*occ.parts(shape, "Solid"), *occ.free_faces(shape)):
-            pieces.append((item, label))
-    writer = STEPControl_Writer()
-    if writer.Transfer(occ.compound(s for s, _ in pieces), STEPControl_AsIs) != IFSelect_RetDone:
-        raise ValueError("Failed to transfer CST objects to STEP")
-    process = writer.WS().TransferWriter().FinderProcess()
-    for shape, label in pieces:
-        item = STEPConstruct.FindEntity_s(process, shape)
-        if item is None:
-            raise ValueError(f"Cannot label STEP geometry for {label}")
-        item.SetName(TCollection_HAsciiString(label))
-
-    # Standalone faces are wrapped in a shell-based surface model. CST
-    # stores the name on the enclosing model, so label that entity too.
-    model = writer.Model()
-    for i in range(1, model.NbEntities() + 1):
-        entity = model.Value(i)
-        if not isinstance(entity, StepShape_ShellBasedSurfaceModel):
-            continue
-        labels = set()
-        for j in range(1, entity.NbSbsmBoundary() + 1):
-            boundary = entity.SbsmBoundaryValue(j)
-            shell = boundary.OpenShell() or boundary.ClosedShell()
-            labels.update(shell.CfsFacesValue(k).Name().ToCString() for k in range(1, shell.NbCfsFaces() + 1))
-        if len(labels) != 1 or "" in labels:
-            raise ValueError("Cannot identify the owner of a STEP sheet")
-        entity.SetName(TCollection_HAsciiString(labels.pop()))
-    if writer.Write(str(path)) != IFSelect_RetDone:
-        raise OSError(f"Could not write {path}")
+        labels[component.replace("/", "|") + "|" + local] = shape
+    write_named_entities(path, labels)
 
 
 def write_step(project, path, *, resolved=False):

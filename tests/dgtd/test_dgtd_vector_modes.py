@@ -71,6 +71,36 @@ def rectangle(
     )
 
 
+@pytest.mark.parametrize("wall", [None, "pmc", 0.37], ids=["pec", "pmc", "impedance"])
+def test_sheet_between_two_guides_has_independent_traces(wall):
+    """A dividing wall must reproduce the two independently meshed half-guides."""
+    # Each square is split into two triangles. Its interior wall has a
+    # midpoint, so both nodal and edge continuity across the wall are tested.
+    points = np.array([(x, y) for x in range(3) for y in range(3)]) * 0.01
+    left = np.array([[0, 3, 1], [1, 3, 4], [1, 4, 2], [2, 4, 5]])
+    both = np.vstack((left, left + 3))
+    medium = np.tile([1 / epsilon_0, 1 / mu_0, 0, 0, np.sqrt(mu_0 / epsilon_0)], (8, 1))
+    bary = Simplex(2, 2).nodes
+    walls = {(3, 4): wall, (4, 5): wall}
+    fem = ApertureFEM(points, both, medium, bary, order=2, wall_impedances=walls)
+    coupled = fem._pencil(12e9)[:2]
+    groups = []
+    for part, offset in [(slice(0, 4), 0), (slice(4, 8), 3)]:
+        laws = {(a - offset, b - offset): law for (a, b), law in walls.items()}
+        half = ApertureFEM(
+            points[offset:offset + 6], left, medium[part], bary, order=2, wall_impedances=laws
+        )
+        indices = np.empty(half.ndof, int)
+        indices[half.et] = fem.et[part]
+        indices[half.ne + half.ez] = fem.ne + fem.ez[part]
+        group = np.searchsorted(fem.free, indices[half.free])
+        np.testing.assert_array_equal(fem.free[group], indices[half.free])
+        groups.append(group)
+        for whole, reference in zip(coupled, half._pencil(12e9)[:2]):
+            np.testing.assert_allclose(whole[group][:, group].toarray(), reference.toarray(), atol=1e-11)
+    np.testing.assert_array_equal(np.sort(np.concatenate(groups)), np.arange(len(fem.free)))
+
+
 def test_magnetic_rim_is_half_of_a_double_width_guide():
     # At 5 GHz the full-width TE10 propagates. Replacing the plane of
     # magnetic symmetry by a conductor puts the mode below cutoff.
@@ -258,7 +288,7 @@ def test_quadrature_launch_keeps_signed_complex_phase():
     np.testing.assert_allclose(signals, (profiles.T * envelope * carrier).real, atol=1e-10)
 
 
-def _second_mode_guide(virtual, *, square=False, conductivity=0.08):
+def _second_mode_guide(virtual, *, square=False, conductivity=0.08, strip=False):
     from gprMax.dgtd.virtual_guide import attach_virtual_guides
 
     a, b = 0.02286, 0.02286 if square else 0.01016
@@ -277,6 +307,11 @@ def _second_mode_guide(virtual, *, square=False, conductivity=0.08):
         return_counts=True,
     )
     exterior = faces[counts == 1]
+    if strip:
+        # A zero-thickness, isolated PEC strip along z in a closed, air-filled guide.
+        xyz = points.reshape(-1, 3)[faces]
+        on_strip = (xyz[:, :, 1] == b / 2) & (xyz[:, :, 0] >= a / 4) & (xyz[:, :, 0] <= 3 * a / 4)
+        exterior = np.vstack((exterior, faces[on_strip.all(axis=1)]))
     mesh = dict(
         vertices=points.reshape(-1, 3),
         tet=tets,
@@ -300,6 +335,34 @@ def _second_mode_guide(virtual, *, square=False, conductivity=0.08):
     attach_virtual_guides(mesh, spec, objects)
     op = DGOperator(mesh, spec, [fill], {}, epsilon_0, mu_0)
     return op, objects, fill, a, b
+
+
+@pytest.mark.parametrize(("virtual", "verification"), [(False, "fast"), (True, "fast"), (True, "full")])
+def test_isolated_sheet_carries_tem_below_empty_guide_cutoff(virtual, verification, tmp_path):
+    """An air stripline has beta = omega/c, independently of the strip width."""
+    op, objects, _, a, b = _second_mode_guide(virtual, conductivity=0, strip=True)
+    if virtual:
+        # Four strip edges, each swept into two wall triangles per layer.
+        guide = op.virtual_guides[1]
+        cells, faces = np.nonzero(op.plus[guide.elements, :, 0] == -1)
+        vertices = np.array([np.delete(np.arange(4), i) for i in range(4)])
+        xyz = op.vertices[op.tets[guide.elements[cells, None], vertices[faces]]]
+        assert np.sum(np.all(xyz[:, :, 1] == b / 2, axis=1)) == 2 * 2 * 4 * guide.length
+    freq = 3e9
+    assert freq < c / (2 * a)
+    band = g.EigenmodeBand(id="test", fmin=freq, fmax=freq, points=1)
+    port = g.EigenmodePort(**dict(objects[0].kwargs, modes=(1,), verification=verification))
+    export_port_fields([band, port, g.EigenmodeFieldOutput("strip", (1,))], op, 1 / (16 * freq), tmp_path / "run.h5")
+    with h5py.File(tmp_path / "strip.modes.h5") as h:
+        fields = h["ports/1"]
+        if verification == "full":
+            # The refined mesh resolves the edge singularity differently, but
+            # its propagation constant must remain exactly that of air.
+            assert fields["verification/mesh_beta_drift"][0, 0] < 1e-8
+        else:
+            assert fields["power_wave_valid"][0, 0]
+        np.testing.assert_allclose(fields["neff"][0, 0], 1, rtol=1e-8)
+        assert np.max(np.abs(fields["fields/Ez/values"][:])) < 1e-7 * np.max(abs(fields["fields/Ey/values"][:]))
 
 
 def test_export_polarization_uses_physical_aperture_and_verified_fields(tmp_path):

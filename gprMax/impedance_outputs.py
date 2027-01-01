@@ -11,6 +11,8 @@ from itertools import product
 
 import numpy as np
 
+from gprMax.grid.coordinates import grid_origin
+
 from . import config
 from .snapshots import YEE_OFFSETS, _snapshot_axis_strides
 
@@ -224,6 +226,7 @@ def _output_group(file, grid):
     parent = file.require_group("impedance_fields")
     parent.attrs["SchemaVersion"] = 1
     parent.attrs["NativeSpacing"] = grid.dl
+    parent.attrs["NativeOrigin"] = grid_origin(grid)
     parent.attrs["ElectricRegionBits"] = "--,+-,++,-+ along cyclic transverse axes"
     parent.attrs["MagneticRegionBits"] = "lower,upper along component axis"
     return parent

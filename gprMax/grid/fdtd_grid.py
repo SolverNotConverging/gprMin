@@ -99,6 +99,7 @@ class FDTDGrid:
         self.name = "main_grid"
         self.mem_use = 0
 
+        self.domain_origin = np.zeros(3, dtype=np.float64)
         self.size = np.zeros(3, dtype=np.int64)
         self.dl = np.ones(3, dtype=np.float64)
         self.dt = 0.0

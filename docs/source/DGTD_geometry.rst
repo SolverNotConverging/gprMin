@@ -55,8 +55,8 @@ fitted surfaces and staircased Yee cells.
      - Construct a sheet or volume from contours, transformations and Booleans. Add the result to a bounded 3D region. See :ref:`dgtd-cad`.
    * - ``GmshGeometry``
      - An external ``.geo`` model or a labelled ``.msh`` mesh. Physical volumes select materials. Physical surfaces select wall or interface laws. ``length_scale=1e-3`` converts a model drawn in millimetres to metres.
-   * - ``STEPGeometry``
-     - A placed ``.step`` or ``.stp`` assembly with material assignments. Mesh the solid model or cut a planar section. See :ref:`dgtd-step`.
+   * - ``cad.Assembly``
+     - A named group of solids or sheets built in Python or imported with ``cad.read_step``. Mesh the solid model or cut a planar section. See :ref:`dgtd-step`.
 
 Keep the ordered solids together on the DG region, or together at scene
 level in a standalone run. Choose one external geometry source per region.
@@ -130,262 +130,54 @@ For a coupled model the bounding faces have to lie on the host lattice.
 See :ref:`dgtd-subgrid-box` for the interface tags and clearance and
 :ref:`dgtd-args-gmsh` for the argument definitions.
 
-.. _dgtd-cad:
-
-Building a CAD solid in Python
-------------------------------
-
-Install the Open CASCADE Python binding with
-``python -m pip install "gprMax[cad]"`` or, from a source checkout,
-``python -m pip install -e ".[cad]"``. Either the ``step`` or the ``cst``
-extra already provides this binding. CAD construction runs independently
-of Gmsh, which meshes the finished bodies. The ``CADGeometry`` methods
-return immutable objects that can be reused on different
-regions. Coordinates, radii and displacements are in metres. This
-example cuts a circular hole through a 0.6 mm thick PEC pentagon.
-
-.. code-block:: python
-
-   import gprMax as g
-
-   panel = g.CADGeometry.polygon([(0.002, 0.002, 0.005), (0.016, 0.002, 0.005),
-                      (0.018, 0.010, 0.005), (0.016, 0.018, 0.005),
-                      (0.002, 0.018, 0.005)], material_id="pec")
-   blank = panel.extrude(0.0006)
-   cutter = g.CADGeometry.cylinder((0.010, 0.010, 0.004),
-                                   (0.010, 0.010, 0.007), 0.001)
-   part = blank.subtract(cutter)
-
-   region = g.DGTDDomain(p1=(0, 0, 0), p2=(0.020, 0.020, 0.010))
-   region.add(g.DGTDMesh(max_frequency=5e9))
-   region.add(part)
-
-Only the finished part is added. The cutter can be reused and needs no
-material. For a filled hole, add the cutter to the region separately
-with its own material. This gives the result of a CST ``Insert`` operation.
-To mark the footprint on the plate while keeping its volume, use
-``blank.imprint(cutter)``. The result inherits
-the first body's material in both cases.
-
-To place another copy, these operations first reflect the part across
-the plane x = 0.010 m and then move it up by 2 mm.
-
-.. code-block:: python
-
-   copy = part.mirrored((1, 0, 0), origin=(0.010, 0, 0))
-   region.add(copy.translated((0, 0, 0.002)))
-
-To build a wall following a curved surface, pick the side of a cylinder
-and thicken it. This example gives a tube with a 3 mm inner radius and
-a 0.25 mm wall. The point lies between the two caps.
-
-.. code-block:: python
-
-   rod = g.CADGeometry.cylinder((0, 0, 0), (0, 0, 0.006), 0.003)
-   surface = rod.face_at((0, 0.003, 0.002))
-   tube = surface.thicken(0.00025, side="outside", material_id="pec")
-
-The outside follows the face normal. The inside points in the opposite
-direction. A centered wall extends half the thickness to each side.
-The result must be a valid solid without collapsed fillets or
-self-intersections.
-
-For the same geometry with a different material,
-use ``part.assigned(material_id="core")`` and declare that material on
-the region. Sheet assignments require a perfect conductor or impedance
-boundary. Use a separate region for 2D sections of a STEP assembly.
-
-Inspect ``part.volume`` in m³, ``part.area`` in m², and ``part.bounds`` or
-``part.centroid`` in metres. To keep a CAD copy, use
-``part.write_step("panel.step")`` with an unused filename. The mesher
-receives the placed boundary representation directly. Display triangles
-from ``part.tessellate()`` are independent of the simulation mesh.
-See :ref:`dgtd-args-cad` for other profile constructors and
-:doc:`inc_CST` for importing a saved CST construction history.
-
-.. _dgtd-sketch:
-
-Sketching curved profiles
--------------------------
-
-Use ``CADGeometry.Sketch`` for a sequence of lines, circular arcs and
-splines. A pair of coordinates lies on the local uv plane. Three
-coordinates specify a position in space. All lengths are in metres.
-Each call returns a new sketch, so two profiles can share a starting path.
-
-The following pad uses the long arc of a 5 mm circle. The chord lies
-1 mm to the right of the centre. Passing through the leftmost point
-selects the longer of the two arcs. Closing the outline adds the chord.
-
-.. code-block:: python
-
-   import math
-   import gprMax as g
-
-   cad = g.CADGeometry
-   plane = cad.WCS((0.002, -0.003, 0)).rotated("w", 30)
-   y = math.sqrt(0.005**2 - 0.001**2)
-   arc = cad.Sketch((0.001, y)).arc_to((-0.005, 0), (0.001, -y))
-   profile = arc.close(wcs=plane, material_id="A")
-   blank = profile.extrude(0.0012, wcs=plane)
-   pin = cad.cylinder((-0.002, 0, -0.001), (-0.002, 0, 0.002),
-                      0.001, wcs=plane, material_id="pec")
-   pad = blank.subtract(pin)
-
-Declare the dielectric ``A`` in the region and add both ``pad`` and
-``pin``. The pad retains material ``A`` and the pin fills its hole.
-
-* Use ``line_to(end)`` for a straight segment and ``arc_to(via, end)``
-  for a circular arc through a specified intermediate point.
-* ``spline_to(points)`` uses the current point, one or more control points
-  and an endpoint. As in CST, consecutive quadratic spans meet halfway
-  between adjacent interior control points. Use
-  ``spline_to(points, interpolate=True)`` to pass through every point.
-* ``close(holes=(), wcs=None)`` makes a planar sheet. Give each hole as
-  another sketch or a loop of vertices in the same coordinates. For a
-  circular annulus, use ``cad.disk(centre, radius, inner_radius=...)``.
-* A smooth, open sketch can instead serve as the path in
-  ``profile.sweep(path, wcs=plane)``. The profile is already placed.
-  The working frame locates only the path.
-
-.. _dgtd-wcs:
-
-Building in local coordinates
------------------------------
-
-Use ``g.CADGeometry.WCS`` to work in a tilted plane. The frame's origin
-is in global metres. Its normal defines w. The projected u direction
-sets the first in-plane axis and v completes a right-handed basis.
-Rotations act about the current local axes in the given order.
-
-.. code-block:: python
-
-   import gprMax as g
-
-   cad = g.CADGeometry
-   plane = cad.WCS(origin=(0.010, 0.010, 0.005))
-   plane = plane.rotated("u", 20).rotated("w", -12)
-   outline = [(-0.008, -0.003), (0.006, -0.003), (0.008, 0),
-              (0.006, 0.003), (-0.008, 0.003)]
-   sketch = cad.polygon(outline, wcs=plane, material_id="pec")
-   blank = sketch.extrude(0.0004, wcs=plane)
-   slot = cad.box((-0.005, -0.001, -0.001), (-0.002, 0.001, 0.001), wcs=plane)
-   opposite = slot.mirrored((1, 0, 0), wcs=plane)
-   plate = blank.subtract(slot).subtract(opposite)
-
-Here the extrusion runs along w. The mirror plane passes through the
-working origin with its normal along u. The ``wcs`` argument applies to
-one call. Omitting it uses global coordinates. You can also build a
-complete part around the global origin and call ``plane.place(part)`` once.
-Each placement returns a new body. Declared Cartesian material axes stay
-global.
-
-To reuse a CST anchor point, read the project with ``read_geometry`` and
-call ``cad.WCS.from_frame(project.anchor_points["fixture"])``. A solid's
-attached frame also works when its basis is right-handed and orthonormal.
-
-Picking a face for a second extrusion
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Choose a point inside one face, away from its edges. A pick in a hole
-or on a shared edge raises an error. The returned sheet keeps any holes
-and carries the original material. For example, the following extrusion
-uses the bottom face of a dielectric and grows a PEC layer downwards.
-
-.. code-block:: python
-
-   core = cad.box((-0.012, -0.009, -0.0016), (0.012, 0.009, 0), material_id="core")
-   bottom = core.face_at((0, 0, -0.0016))
-   plane = bottom.workplane()
-   ground = bottom.extrude(0.0004, wcs=plane, material_id="pec")
-
-The origin of ``plane`` is the face's area centroid. Its w axis points
-out of the solid. Use ``bottom.workplane(u=direction)`` to specify an
-in-plane direction. You can also construct a frame from three points
-with ``cad.WCS.from_points(origin, along_u, in_plane)``. The first two
-points define positive u. The third fixes the positive v side.
-
 .. _dgtd-step:
 
-Meshing a STEP assembly in DGTD
--------------------------------
+Meshing a CAD assembly
+----------------------
 
-Use ``g.STEPGeometry`` inside a ``DGTDDomain`` or ``SubGridDGTD`` with explicit
-bounding corners. The STEP reader resolves instance names, locations and
-material assignments using the STEPtoVoxel toolbox. It passes placed CAD
-shapes directly to OpenCASCADE in Gmsh. No tessellation, voxel grid or
-intermediate STL is required. The output is a conforming tetrahedral mesh
-in 3D or a triangular mesh of a section in TM and TE.
-
-Install the STEP reader with ``python -m pip install "gprMax[step]"``.
-In a source checkout use ``python -m pip install -e ".[step]"``.
-The STEP reader and Gmsh run in
-separate processes so that their OpenCASCADE libraries can coexist.
-
-Placement, material priorities and boundaries
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-To discover the names in an unfamiliar file, run
+For a STEP drawing, use :doc:`CAD_exchange` to inspect the component
+names and assign materials. The example below reads the probe-fed patch
+included with gprMax. The drawing and the bounded DGTD region use the
+same global coordinates in metres.
 
 .. code-block:: python
 
-   for part in g.STEPGeometry.inspect("assembly.step"):
-       print(part["name"], part["bounds_m"], part["marker"])
+   from pathlib import Path
+   import gprMax as g
+   from gprMax import cad
 
-Inspection reads only the STEP assembly. Each record includes approximate
-bounds in the original CAD frame, the occurrence path, its 3 by 4 placement
-matrix (translation in millimetres), the source of the name and its
-confidence. Check the assignments against the CAD model before meshing.
+   folder = Path("examples/cad/patch_antenna")
+   antenna = cad.read_step(folder / "PROBE_FED.stp",
+                           materials=folder / "materials.csv")
+   region = g.DGTDDomain((-0.030, -0.030, -0.020), (0.030, 0.030, 0.020))
+   region.add(antenna, cache_dir="mesh_cache")
+   region.add(g.DGTDMesh(max_frequency=10e9))
 
-* Call ``region.add(g.STEPGeometry(...))`` once for each assembly or
-  placement. Each instance can use a different file, placement and
-  assignment table. Keep one cache directory and, in 2D, one global
-  section coordinate for the mesh. The assembled solids are fragmented
-  together so their shared faces conform. Repeated placements have
-  separate entries in the STEP preview report.
-* The reader normalises STEP file units to millimetres. Set
-  ``rotate_deg=(rx, ry, rz)`` for rotations around the CAD origin in
-  ``rotate_order="xyz"`` order. Any permutation of these axes is valid.
-  Set ``rotate_about="bbox"`` for the global assembly bounding-box centre.
-  Apply the final translation with ``origin`` in global metres. All
-  included shapes must fit inside the DG region.
-* Use the STEPtoVoxel assignment CSV, including excluded rows, or a dictionary
-  mapping **every** unique component name to a material ID or ``None``.
-  Names use the toolbox's identifier normalisation. Parts identified only
-  through a file-order guess are rejected. The highest CSV priority wins
-  at a volume overlap. Dictionary entries are applied in insertion order.
-  STEP parts overlay native DG solids, which can supply a background layer.
-* Complete scalar material entries in the CSV supply missing material
-  definitions. Explicit definitions in the model take precedence. For a
-  dictionary, declare the material or surface law yourself unless the name
-  is built in. Free space fills unassigned regions.
-* ``pec``, ``pmc`` and declared opaque impedance walls exclude the metal
-  interior. The default preserves thickness. To collapse a plate onto one
-  planar extremal face, pass for example
-  ``sheet_faces={"PATCH": "z-", "GROUND": "z+"}``. The face is selected
-  after rotation. Check that the intended electrical contact remains.
-  A sheet can still produce very short edges near a feed. Compare the
-  reported time steps as well as element counts.
-* Keep port, source and receiver markers excluded in the assignments.
-  Their bounds, bounding-box centres and identifiable normal axes are
-  available in the report. Add the drive, termination and measurements
-  explicitly.
+The reader transfers placed boundary representations to a separate
+Gmsh process. Gmsh fits the material interfaces together. For the
+two-dimensional section of an assembly, see :doc:`CAD_solvers`.
 
-Sections and repeated runs
-^^^^^^^^^^^^^^^^^^^^^^^^^^
+* Keep all included components inside the domain. Native solids on
+  the region can supply background layers. The assemblies overlay them
+  in the order added. For overlaps within an assembly, see
+  :doc:`CAD_exchange`.
+* A PEC, PMC or opaque impedance wall excludes the metal interior.
+  The default preserves the metal thickness. To replace a thin layer
+  with one planar face, supply ``sheet_faces={"PATCH": "z-", "GROUND": "z+"}``
+  to ``cad.read_step``. Check the contacts and local time step near the feed.
+* The excluded ``port1`` reference locates the feed. Add the electrical
+  excitation and measurements separately. The ``.dgtd.step.json`` report
+  records the placed component bounds, marker centres and any identifiable
+  normal axes.
+* For several placements, call ``region.add(assembly)`` for each one.
+  Use one global section coordinate in 2D and one cache directory.
+  The cache key includes placed shapes, assignments, mesh controls,
+  refinement targets, meshing code and mesher versions. The operators
+  and time step are recomputed after a cache hit. Omit ``cache_dir``
+  to disable mesh caching.
 
-For a planar model, set one upper extent to infinity. Set ``section`` to
-the global cut coordinate in metres along that axis. The solver extrudes
-the resulting cross section uniformly along the invariant axis. Avoid
-tangential cuts and coincident part boundaries. Omit ``section`` in 3D.
-
-Use ``cache_dir`` to share identical meshes among jobs. The cache key
-includes the STEP bytes, resolved assignments, placement, mesh controls,
-refinement targets, meshing code and installed CAD package versions.
-The solver recomputes its operators and time step after a cache hit.
-Each archive contains numeric and string arrays plus the Gmsh file.
-Leave ``cache_dir`` unset to disable the cache. Keep the STEP declaration
-when changing mesh sizing or using adaptive refinement.
+To construct parts directly in Python, see :doc:`CAD_modelling`.
+:doc:`CAD_placement` describes rotations, translations and local frames.
 
 Soil and surface geometry
 =========================

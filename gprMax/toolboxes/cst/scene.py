@@ -364,7 +364,7 @@ def build_scene(
         inner = clip(lo - margin / 2), tuple(hi + margin / 2)
         # DGTD fits the Huygens faces. Keep both adjacent cells clear of the PML.
         guard = 0.9 * margin
-        domain.add(g.Box(p1=clip(lo - guard), p2=tuple(hi + guard), material_id="free_space"))
+        domain.add(g.CADGeometry.box(p1=clip(lo - guard), p2=tuple(hi + guard), material_id="free_space"))
     wall_band = project.band
     if project.ports and any("conductivity" in m for m in project.materials.values()):
         # The tracked bank includes the pulse shoulders. Allow a guard for
@@ -372,33 +372,17 @@ def build_scene(
         pulse = _reference_pulse(*project.band, duration)
         wall_band = (0.95 * pulse.lower_stop, 1.05 * pulse.upper_stop)
     assignments = add_materials(domain, project, wall_band=wall_band)
-    for box in project.ordered_solids():
-        lower = clip(box.lo)
-        if any(box.hi[i] <= plane and box.lo[i] < plane for i, plane in planes.items()):
+    for solid in project.ordered_solids():
+        if any(solid.hi[i] <= plane and solid.lo[i] < plane for i, plane in planes.items()):
             continue
-        name = {"vacuum": "free_space", "pec": "pec", "pmc": "pmc"}.get(box.material.lower(), box.material)
+        name = {"vacuum": "free_space", "pec": "pec", "pmc": "pmc"}.get(solid.material.lower(), solid.material)
         if name in ("free_space", "pec", "pmc"):
             material = dict(material_id=name)
         elif name in assignments:
             material = assignments[name]
         else:
-            raise ValueError(f"Unresolved material {name} on {box.name}")
-        if box.kind == "brick":
-            domain.add(g.Box(p1=lower, p2=box.hi, **material))
-        elif box.geometry or lower != box.lo or (box.inner_radius and len(project.solids) > 1):
-            # A vacuum cylinder used to clear a bore would also erase any
-            # other material threaded through the opening.
-            domain.add(box.cad().assigned(**material))
-        elif box.kind == "sphere":
-            domain.add(g.Sphere(p1=box.centre, r=box.radius, **material))
-        else:
-            a, b = list(box.centre), list(box.centre)
-            a[box.axis], b[box.axis] = box.lo[box.axis], box.hi[box.axis]
-            domain.add(g.Cylinder(p1=tuple(a), p2=tuple(b), r=box.radius, **material))
-            if box.inner_radius:
-                # The native CAD partition assigns the last material at an
-                # overlap. Restore the vacuum bore before adding later solids.
-                domain.add(g.Cylinder(p1=tuple(a), p2=tuple(b), r=box.inner_radius, material_id="free_space"))
+            raise ValueError(f"Unresolved material {name} on {solid.name}")
+        domain.add(solid.cad().assigned(**material))
 
     low, high = project.band
     if points < 2 or any(not low <= f <= high for f in near + far + [project.mode_frequency]):

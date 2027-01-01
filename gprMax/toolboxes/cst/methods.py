@@ -93,7 +93,7 @@ SHAPES = frozenset(_SHAPES)
 BLOCKS = (
     CURVES
     | SHAPES
-    | {"transform", "align", "localmodification", "localmodifications", "trimcurves", "bending", "projection", "face"}
+    | {"step", "transform", "align", "localmodification", "localmodifications", "trimcurves", "bending", "projection", "face"}
 )
 NAMESPACES = {"solid", "component", "curve", "wcs", "pick", "anchorpoint"}
 BOOLEANS = {"subtract", "add", "insert", "imprint", "intersect"}
@@ -103,12 +103,25 @@ def validate(name, options):
     """Report unimplemented geometry-changing settings at the originating history step."""
     if name in _SHAPES:
         allowed = _OBJECT | _SHAPES[name]
+        if name == "loft" and options.flag("minimizetwist", True):
+            allowed = allowed | {"minimizetwist"}
+        if name == "extrudecurve" and options.flag("deleteprofile", True):
+            allowed = allowed | {"deleteprofile"}
+        if name == "extrude" and not options.flag("keepmaterials"):
+            allowed = allowed | {"keepmaterials"}
     elif name in _CURVES:
         allowed = {"curve"} | _CURVES[name]
     elif name == "transform":
         allowed = _OBJECT | _TRANSFORM
+        if not options.flag("autodestination") or not options.text("destination"):
+            allowed = allowed | {"autodestination"}
     elif name == "face":
         allowed = {"type", "curve", "offset", "thickness", "twistangle", "taperangle"}
+    elif name == "step":
+        allowed = set(
+            "scaletounit filename id importtoactivecoordinatesystem curves importattributes "
+            "importcurveattributes updatematerialpropertiesfrommateriallibrary rundiagnostic healing read".split()
+        )
     elif name == "trimcurves":
         allowed = {"curve", "curveitem1", "curveitem2", "deleteedges1", "deleteedges2", "trim"}
     elif name == "projection":

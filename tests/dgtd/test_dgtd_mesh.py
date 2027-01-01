@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.dgtd.gmsh_support import run_in_gmsh
+
 import gprMax.config as config
 from gprMax.dgtd import _MeshSizing, _RegionSpec
 from gprMax.dgtd.operator import _sizing_options, read_mesh
@@ -102,11 +104,8 @@ def test_invalid_mesh_sizing(setting):
         _MeshSizing(**{"max_frequency": 10e9, **setting})
 
 
-def test_signed_physical_groups_preserve_wall_names_and_sizes(monkeypatch, tmp_path, media):
+def test_signed_physical_groups_preserve_wall_names_and_sizes(tmp_path, media):
     """Reproduce the reversed surface tags returned by Gmsh 4.11 on a box."""
-    gmsh = pytest.importorskip("gmsh")
-    from gprMax.dgtd.gmsh_reader import extract
-
     geo = tmp_path / "oriented.geo"
     geo.write_text(
         'SetFactory("OpenCASCADE"); Box(1)={0,0,0,10,10,10};\n'
@@ -116,17 +115,26 @@ def test_signed_physical_groups_preserve_wall_names_and_sizes(monkeypatch, tmp_p
     spec = _RegionSpec(
         geo, length_scale=1e-3, boundaries={"wall": "pec"}, mesh_sizing=_MeshSizing(4e9)
     )
+    mesh = run_in_gmsh(_extract_signed_groups, geo, _sizing_options(spec, media))
+    assert json.loads(str(mesh["mesh_sizing"]))["wall_surfaces"] == 6
+    np.testing.assert_array_equal(mesh["tri_names"], ["wall"])
+    assert len(mesh["tri"]) >= 12
+
+
+def _extract_signed_groups(geo, sizing):
+    import gmsh
+
+    from gprMax.dgtd.gmsh_reader import extract
+
     lookup = gmsh.model.getPhysicalGroupsForEntity
 
     def signed_groups(dim, tag):
         groups = lookup(dim, tag)
         return -np.abs(groups) if dim == 2 and tag % 2 else groups
 
-    monkeypatch.setattr(gmsh.model, "getPhysicalGroupsForEntity", signed_groups)
-    mesh = extract(geo, sizing=_sizing_options(spec, media))
-    assert json.loads(str(mesh["mesh_sizing"]))["wall_surfaces"] == 6
-    np.testing.assert_array_equal(mesh["tri_names"], ["wall"])
-    assert len(mesh["tri"]) >= 12
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(gmsh.model, "getPhysicalGroupsForEntity", signed_groups)
+        return extract(geo, sizing=sizing)
 
 
 TWO_BOXES = """

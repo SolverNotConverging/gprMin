@@ -16,6 +16,7 @@ from .native import (
     write_slim,
     write_xml,
 )
+from .signals import mode_signals
 
 
 def _mode_index(files, kind=1):
@@ -198,12 +199,14 @@ def _write_mode(directory, project, port, number, mode, j, indices, grid):
     files = [[], []]
     details = [[], []]
     frames = []
+    impedances = np.empty(len(freq), complex)
     for frame, i in enumerate(indices):
         hz = freq[i]
         f = hz / project.frequency_scale
         suffix = f"(#{frame:04d})"
         e, h = (np.stack([components[a][i, j] for a in axes], axis=-1) for components in fields)
         impedance = _wave_impedance(e[..., :2], h[..., :2], mass)
+        impedances[i] = impedance
         if port.attrs.get("direction", "+") == "-":
             e[..., 2] *= -1
             h[..., :2] *= -1
@@ -277,10 +280,10 @@ def _write_mode(directory, project, port, number, mode, j, indices, grid):
                 name + "_pmm.rex",
             )
         )
-    return entries
+    return entries, impedances
 
 
-def mode_entries(directory, project, h5):
+def mode_entries(directory, project, h5, signals=None):
     """Show every tracked frequency in one mode item, starting nearest the CST reference."""
     entries = []
     for number, aperture in project.ports.items():
@@ -293,5 +296,10 @@ def mode_entries(directory, project, h5):
         if len(modes) != aperture.modes:
             raise ValueError("Mismatched number of CST port modes")
         for j, mode in enumerate(modes):
-            entries.extend(_write_mode(directory, project, port, number, mode, j, indices, grid))
+            views, z = _write_mode(directory, project, port, number, mode, j, indices, grid)
+            entries.extend(views)
+            if signals is not None:
+                keep = (freq >= project.band[0]) & (freq <= project.band[1])
+                beta = port["beta_rad_per_m"][:, j]
+                signals.extend(mode_signals(number, mode, freq[keep], beta[keep], z[keep]))
     return entries

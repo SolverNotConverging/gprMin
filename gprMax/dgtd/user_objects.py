@@ -6,7 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ..cad import CADGeometry
+from ..cad import Assembly, CADGeometry
+from ..cad_materials import assembly_materials
 from ..convergence import Convergence
 from . import (
     MAX_FIELD_ORDER,
@@ -22,7 +23,7 @@ from . import (
     _validate_receiver_trace,
 )
 
-from .step_geometry import STEPGeometry, scale_to_mm
+from .assembly import AssemblyPlacement, scale_to_mm
 
 # (elements per material wavelength, interface/bulk ratio, growth, points/circle).
 # Preset resolution is calibrated for P2 and is held fixed for polynomial-order studies.
@@ -542,22 +543,26 @@ def _ordered_solids(objects, sheets):
         if kind != "Plate" or tag is None:
             solids.append((kind, params))
             continue
-        if not isinstance(tag, str) or not tag.strip() or "\0" in tag:
-            raise ValueError("Use a nonempty sheet gap tag")
-        if tag in sheets:
-            raise ValueError(f"Duplicate sheet gap {tag!r}")
-        ends = np.asarray([params.get("p1"), params.get("p2")], dtype=float)
-        if (
-            ends.shape != (2, 3)
-            or not np.isfinite(ends).all()
-            or np.count_nonzero(ends[1] != ends[0]) != 2
-        ):
-            raise ValueError("A DGTD sheet gap needs two finite corners of an axis-aligned rectangle")
-        sheets[tag] = (tuple(ends.min(axis=0)), tuple(ends.max(axis=0)))
+        _register_sheet_gap(sheets, tag, params.get("p1"), params.get("p2"))
     return solids
 
 
-def resolve_dg_mode(requested_mode, bounds, *, host_mode=None):
+def _register_sheet_gap(sheets, tag, p1, p2):
+    if not isinstance(tag, str) or not tag.strip() or "\0" in tag:
+        raise ValueError("Use a nonempty sheet gap tag")
+    if tag in sheets:
+        raise ValueError(f"Duplicate sheet gap {tag!r}")
+    ends = np.asarray([p1, p2], dtype=float)
+    if (
+        ends.shape != (2, 3)
+        or not np.isfinite(ends).all()
+        or np.count_nonzero(ends[1] != ends[0]) != 2
+    ):
+        raise ValueError("A DGTD sheet gap needs two finite corners of an axis-aligned rectangle")
+    sheets[tag] = (tuple(ends.min(axis=0)), tuple(ends.max(axis=0)))
+
+
+def resolve_dg_mode(requested_mode, bounds, *, host_mode=None, host_origin=(0, 0, 0)):
     """Resolve a single invariant coordinate before passing finite points to CAD."""
     from gprMax.mode2d import mode2d_geometry
 
@@ -567,8 +572,11 @@ def resolve_dg_mode(requested_mode, bounds, *, host_mode=None):
     if host_mode is not None:
         host = mode2d_geometry(host_mode)
         if host is not None:
-            if len(axes) != 1 or axes[0] != host.invariant_axis or bounds[0][axes[0]] != 0:
-                raise ValueError("A 2D SubGridDGTD must span the host invariant axis from 0 to inf")
+            axis = host.invariant_axis
+            if len(axes) != 1 or axes[0] != axis or bounds[0][axis] != host_origin[axis]:
+                raise ValueError(
+                    "A 2D SubGridDGTD must span the host invariant axis from its lower bound to inf"
+                )
             return host
         if len(axes):
             raise ValueError("A 2D SubGridDGTD requires a 2D Yee domain")
@@ -603,8 +611,9 @@ class _Region:
                 raise ValueError("DGTD bounds require ordered corners with at most one inf in p2")
             self.p1, self.p2 = (tuple(row) for row in bounds)
         self.geometry = None
-        self.step_instances = []
+        self.additional_assemblies = []
         self.solids = []
+        self._sheet_gaps = {}
         self.mesh = DGTDMesh()
         self.solver = DGTDSolver()
         self.children = []
@@ -617,19 +626,32 @@ class _Region:
                     )
                 self.add(obj)
 
-    def add(self, obj):
+    def add_sheet_gap(self, tag, p1, p2):
+        """Fit a rectangular terminal without adding a material surface."""
+        _register_sheet_gap(self._sheet_gaps, tag, p1, p2)
+
+    def add(self, obj, *, section=None, cache_dir=None):
+        """Add geometry or settings. A 2D assembly section is a global coordinate in metres."""
+        from copy import deepcopy
+
         from gprMax.user_objects.user_objects import GeometryUserObject, UserObject
 
         from .virtual_guide import reject_legacy_guide
 
         reject_legacy_guide(obj)
-        if isinstance(obj, STEPGeometry) and isinstance(self.geometry, STEPGeometry):
-            if obj == self.geometry or obj in self.step_instances:
-                raise ValueError("Duplicate STEPGeometry placement")
-            self.step_instances.append(obj)
+        if isinstance(obj, CADGeometry) and (section is not None or cache_dir is not None):
+            obj = Assembly().add(obj, name="body")
+        if isinstance(obj, Assembly):
+            obj = AssemblyPlacement(deepcopy(obj), section, cache_dir)
+        elif section is not None or cache_dir is not None:
+            raise TypeError("section and cache_dir apply to CAD geometry")
+        if isinstance(obj, AssemblyPlacement) and isinstance(self.geometry, AssemblyPlacement):
+            if obj == self.geometry or obj in self.additional_assemblies:
+                raise ValueError("Duplicate CAD assembly placement")
+            self.additional_assemblies.append(obj)
             return
         declarations = (
-            ((GmshGeometry, STEPGeometry), "geometry"),
+            ((GmshGeometry, AssemblyPlacement), "geometry"),
             (DGTDMesh, "mesh"),
             (DGTDSolver, "solver"),
         )
@@ -648,34 +670,24 @@ class _Region:
             return
         if not isinstance(obj, UserObject):
             raise TypeError(
-                "DGTD regions take GmshGeometry, STEPGeometry, DGTDMesh, DGTDSolver or a model object"
+                "DGTD regions take GmshGeometry, CAD assemblies, DGTDMesh, DGTDSolver or a model object"
             )
         self.children.append(obj)
 
-    def step_materials(self, objects, existing=()):
-        if not isinstance(self.geometry, STEPGeometry):
+    def cad_materials(self, objects, existing=()):
+        if not isinstance(self.geometry, AssemblyPlacement):
             return []
-        declared = {
-            o.kwargs.get("id") or o.kwargs.get("material")
-            for o in objects
-            if type(o).__name__ in ("Material", "MaterialFromDatabase", "SurfaceImpedance")
-        }
-        definitions = {}
-        for assembly in (self.geometry, *self.step_instances):
-            for obj in assembly.material_objects(declared.union(existing)):
-                name = obj.kwargs["id"]
-                if definitions.setdefault(name, obj).kwargs != obj.kwargs:
-                    raise ValueError(f"Conflicting STEP material definitions for {name!r}")
-        return list(definitions.values())
+        placements = (self.geometry, *self.additional_assemblies)
+        return assembly_materials((item.assembly for item in placements), objects, existing)
 
-    def make_spec(self, objects=(), *, scene_geometry=(), mode=None, host_mode=None):
+    def make_spec(self, objects=(), *, scene_geometry=(), mode=None, host_mode=None, host_origin=(0, 0, 0)):
         from gprMax.user_objects import cmds_multiuse as multi
 
         from .native_ports import validate_modal_options
         from .plane_wave import PLANE_WAVES, box_planes
 
         bounds = None if self.p1 is None else (self.p1, self.p2)
-        plane = resolve_dg_mode(mode, bounds, host_mode=host_mode)
+        plane = resolve_dg_mode(mode, bounds, host_mode=host_mode, host_origin=host_origin)
         _validate_receiver_trace(self.solver.receiver_trace)
         integrator = self._time_integrator()
         port_objects = (*objects, *self.children) if isinstance(self, DGTDDomain) else self.children
@@ -718,12 +730,12 @@ class _Region:
                 ):
                     raise ValueError("A line aperture has no 2D irrep for mode_polarizations")
             virtual = line_guides(port_objects, plane)
-        step = self.geometry if isinstance(self.geometry, STEPGeometry) else None
+        step = self.geometry if isinstance(self.geometry, AssemblyPlacement) else None
         if step is not None and bounds is None:
-            raise ValueError("STEPGeometry needs DGTD bounding corners p1 and p2")
+            raise ValueError("CAD assembly needs DGTD bounding corners p1 and p2")
         geo = None if step is not None else self.geometry
         cad = None
-        sheets = {}
+        sheets = self._sheet_gaps.copy()
         solids = _ordered_solids(self.solids, sheets)
         scene_solids = _ordered_solids(map(_solid_definition, scene_geometry), sheets)
         if solids and scene_solids:
@@ -879,10 +891,22 @@ class _Region:
                         o for o in (*objects, *self.children)
                         if isinstance(o, (multi.Waveform, multi.EigenmodeBand))
                     )
-                    terminal_columns = columns(cad, automatic, feed_frequency, sheets.values())
+                    # Use the placed contact faces before the Gmsh unit conversion.
+                    # Include assembly conductors in the clearance query only. They
+                    # are still meshed once, in assembly priority order.
+                    contacts = cad
+                    if step is not None:
+                        bodies = [
+                            ("CADGeometry", body.kwargs)
+                            for item in (step, *self.additional_assemblies)
+                            for _, body in item.assembly.ordered_parts()
+                            if body.material_id in ("pec", *laws)
+                        ]
+                        contacts = dict(cad, solids=[*solids, *bodies])
+                    terminal_columns = columns(contacts, automatic, feed_frequency, sheets.values())
         embed_slabs(port_objects, cad, plane)
         if step is not None:
-            step.configure(cad, plane, self.step_instances)
+            step.configure(cad, plane, self.additional_assemblies)
         elif has_brep:
             scale_to_mm(cad)
         if geo is None and cad is None:
@@ -970,12 +994,12 @@ class _Region:
         definitions = _host_types() + _bulk_types()
         return [obj for obj in self.children if not isinstance(obj, definitions)]
 
-    def attach(self, grid, backend, objects, *, host_mode=None):
+    def attach(self, grid, backend, objects, *, host_mode=None, host_origin=(0, 0, 0)):
         requested = self.solver._device
         if requested not in ("auto", backend):
             raise ValueError(f"DGTD region {self.id!r} requests {requested} on a {backend} host")
         grid.dgtd_region = self
-        grid.dgtd = self.make_spec(objects, host_mode=host_mode)
+        grid.dgtd = self.make_spec(objects, host_mode=host_mode, host_origin=host_origin)
 
 
 def _host_types():
@@ -1109,7 +1133,7 @@ class SubGridDGTD(_Region):
     Add each DGTD subgrid to the same Scene. Omitted IDs are assigned in
     declaration order starting at "dgtd", then "dgtd2", skipping explicit names.
 
-    For TM and TE, span the invariant axis from zero to inf. On a square
+    For TM and TE, span the invariant axis from the host lower bound to inf. On a square
     in-plane Yee grid at full Courant, a P2 Verlet subgrid has separate
     "compact" (three rows) and "broadband" (four rows) profiles for each
     polarization. They support vacuum and nonmagnetic, nondispersive

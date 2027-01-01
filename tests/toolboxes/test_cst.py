@@ -849,7 +849,10 @@ def test_publish_mode_grid_and_complex_signal(tmp_path):
     assert source.read_bytes() == target.read_bytes() == initial
     result = tmp_path / "copy" / "Result"
     tree = (result / "Model.res").read_text()
-    assert "size=i:3" in tree
+    assert f"size=i:{tree.count('type=s:XYSIGNAL') + 2}\n" in tree
+    assert r"Port Information\Gamma\1(1)" in tree
+    assert r"Port Information\Effective Dielectric Constant\1(1)" in tree
+    assert r"Balance\Balance [1]" in tree
     assert r"1D Results\S-Parameters\S1,1" in tree
     assert r"2D/3D Results\Port Modes\Port1\e1" in tree
     assert r"2D/3D Results\Port Modes\Port1\h1" in tree
@@ -885,7 +888,8 @@ def test_publish_mode_grid_and_complex_signal(tmp_path):
     _modes(stored)
     assert publish(target, overwrite=True, modes=stored) == target
     assert stored.is_file() and (result / "Model.res").is_file()
-    assert not (result / "Storage.sdb").exists()
+    assert "Port Information" in (result / "Model.res").read_text()
+    assert "S-Parameters" not in (result / "Model.res").read_text()
 
 
 @pytest.mark.parametrize("active", [False, True])
@@ -913,6 +917,24 @@ def test_lossy_modal_coefficients_are_not_labelled_power_waves(tmp_path, active)
     with sqlite3.connect(result / "Storage.sdb") as db:
         blob = db.execute("SELECT bData FROM SigData1").fetchone()[0]
     assert struct.unpack("<3Q6d", blob) == (2, 8, 16, 2, 3, 0.1, -0.3, 0.5, 0.25)
+
+
+def test_invalid_scattering_preserves_mode_results(tmp_path):
+    source = _project(tmp_path)
+    modes, csv = tmp_path / "modes.h5", tmp_path / "curve.csv"
+    _modes(modes)
+    csv.write_text(
+        "frequency_hz,source_port,source_mode,destination_port,destination_mode,"
+        "S_real,S_imag,power_wave_valid,coefficient_valid\n"
+        "2e9,1,1,1,1,nan,nan,0,0\n"
+    )
+    with pytest.warns(UserWarning, match="without S-parameters"):
+        publish(source, modes=modes, scattering=[csv])
+    result = source.with_suffix("") / "Result"
+    tree = (result / "Model.res").read_text()
+    assert "S-Parameters" not in tree and tree.count("type=s:MODEMAP") == 2
+    assert "Port Information" in (result / "Model.res").read_text()
+    assert "S-Parameters" not in (result / "Model.res").read_text()
 
 
 def test_conservative_huygens_scatter():
@@ -1292,7 +1314,7 @@ def test_discrete_power_wave_normalization(tmp_path, reversed_sheet):
     with h5py.File(tmp_path / "simulation.h5", "w") as f:
         for i, port in enumerate((2, 7), 1):
             line = f.create_group(f"tls/tl{i}")
-            line.attrs["MeshFrequencyLimit"] = 1.6e9
+            line.attrs.update(MeshFrequencyLimit=1.6e9, NyquistFrequency=5e10)
             if port == reversed_sheet:
                 line.attrs["GapSheetGroup"] = f"cst_gap_{port}"
             line["time"] = np.arange(32) * 1e-11
@@ -1304,16 +1326,36 @@ def test_discrete_power_wave_normalization(tmp_path, reversed_sheet):
     terminal_column(tmp_path, project, [2], 3)
     series, omitted, modal = read_scattering([tmp_path / "simulation_sparameters.csv"])
     assert not modal
-    assert omitted == 2
+    assert omitted == 0  # The 2 GHz bin exceeds the mesh guideline.
     # Reflection is invariant. Transmission has a 30 ps delay, and
     # reversing either port adds half a cycle at every frequency.
-    freq = np.array([1., 1.5])
+    freq = np.array([1., 1.5, 2.])
     phase = np.exp(-2j * np.pi * freq * 1e9 * 3e-11)
     transmitted = (-0.75 if reversed_sheet else 0.75) * phase
-    for port, expected in [(2, np.full(2, 0.25)), (7, transmitted)]:
+    for port, expected in [(2, np.full(3, 0.25)), (7, transmitted)]:
         np.testing.assert_allclose(
             series[port, 1, 2, 1], np.column_stack((freq, expected.real, expected.imag)), atol=1e-14
         )
+
+
+def test_discrete_port_keeps_sampling_and_weak_source_checks(tmp_path):
+    from gprMax.toolboxes.cst.curves import read_scattering
+    from gprMax.toolboxes.cst.project import Project
+    from gprMax.toolboxes.cst.terminals import Terminal, terminal_column
+
+    port = Terminal((0, 0, 0), (0, 0, 1), 50)
+    project = Project({}, (1e9, 3e9), discrete={1: port})
+    with h5py.File(tmp_path / "simulation.h5", "w") as f:
+        line = f.create_group("tls/tl1")
+        line.attrs.update(MeshFrequencyLimit=0., NyquistFrequency=2e9)
+        t = np.arange(32) / 4e9
+        drive = np.cos(2 * np.pi * 1e9 * t)
+        line["time"], line["Vinc"], line["Vtotal"] = t, drive, 1.25 * drive
+    terminal_column(tmp_path, project, [1], 3)
+    series, omitted, _ = read_scattering([tmp_path / "simulation_sparameters.csv"])
+    # No incident signal at 2 GHz. The 3 GHz alias lies above Nyquist.
+    assert omitted == 2
+    np.testing.assert_allclose(series[1, 1, 1, 1], [[1, 0.25, 0]], atol=1e-14)
 
 
 def test_cst_saved_drives_and_synthetic_array(tmp_path):
@@ -1403,7 +1445,8 @@ End With
     np.testing.assert_allclose(solid.centre, [0.002, 0.001, 0.003])
     assert solid.radius == 0.001
     scene = build_scene(model, mesh="fine")
-    assert scene.dgtd_domain.solids[0][0] == kind
+    assert {k for k, _ in scene.dgtd_domain.solids} == {"CADGeometry"}
+    assert scene.dgtd_domain.solids[-1][1]["brep"] == solid.cad().brep
     assert scene.dgtd_domain.mesh.sizing(model.band[1]).curvature_points == 28
     points, triangles = _round_surface(solid)
     a, b, c = (points[triangles] - solid.centre).transpose(1, 0, 2)
@@ -1440,6 +1483,68 @@ End With
     source = next(o for o in scene.dgtd_domain.children if isinstance(o, g.VoltageSource))
     assert source.resistance == 0 and source.id == "cst_line_4"
     assert source.gap is None and source.p2 == model.discrete[4].p2
+
+
+def test_discrete_signals_use_peak_voltage_and_current_into_the_model():
+    from gprMax.toolboxes.cst.project import Project
+    from gprMax.toolboxes.cst.signals import balance_signals, discrete_signals, voltage_signals
+    from gprMax.toolboxes.cst.terminals import Terminal
+
+    terminals = {p: Terminal((p, 0, 0), (p, 0, 1), z) for p, z in ((1, 50), (2, 200))}
+    project = Project({}, (1e9, 2e9), discrete=terminals)
+    curves = {(1, 1, 1, 1): [(1, 0, 0.25)], (2, 1, 1, 1): [(1, 0.5, 0)]}
+    data = {(label, unit): y[0] for _, label, _, y, unit in discrete_signals(project, curves, False)}
+    assert data["ZRef 2(1)", "Ohm"] == 200
+    v, i = data["Port 1 [1]", "V"], data["Port 1 [1]", "A"]
+    assert v == 10 + 2.5j
+    assert i == pytest.approx(0.2 - 0.05j)
+    assert data["Zin1", "Ohm"] == pytest.approx(v / i)
+    assert data["Port 2 [1]", "V"] == 10
+    assert data["Port 2 [1]", "A"] == pytest.approx(-0.05)
+    balance, power = balance_signals(project, curves, set())
+    assert balance[3][0] ** 2 == pytest.approx(power[3][0])
+    assert power[3][0] == pytest.approx(0.3125)
+    assert not list(balance_signals(project, curves, {(2, 1, 1, 1)}))
+    active = list(discrete_signals(project, {(1, 1): [(1, 0.5, 0)]}, True))
+    assert active[0][1] == "Active Zin1" and active[0][3][0] == pytest.approx(150)
+    signals = list(voltage_signals(1, 2, 50, [(1, 100, 0)]))
+    assert signals[1][3][0] == pytest.approx(0.02)
+
+
+def test_waveguide_signals_keep_complex_dispersion_and_mode_labels():
+    from scipy.constants import c
+
+    from gprMax.toolboxes.cst.signals import mode_signals
+
+    f = np.array([1e9, 2e9])
+    beta = np.array([0 - 2j, 40 + 0j])
+    z = np.array([100j, 450])
+    items = list(mode_signals(2, 3, f, beta, z, np.array([50, 51])))
+    assert all(item[1] == "2(3)" for item in items)
+    curves = {path.split("\\")[-1]: (x, y) for path, _, x, y, _ in items}
+    np.testing.assert_array_equal(curves["Gamma"][1], [2, 40j])
+    np.testing.assert_allclose(
+        curves["Effective Dielectric Constant"][1], (c * beta / (2 * np.pi * f)) ** 2
+    )
+    np.testing.assert_allclose(curves["Distance (-40 dB)"], [[1], [np.log(100) / 2]])
+    np.testing.assert_array_equal(curves["Wave Impedance"][1], z)
+    np.testing.assert_array_equal(curves["Line Impedance"][1], [50, 51])
+
+
+def test_scattered_power_and_area_use_incident_intensity(tmp_path):
+    from gprMax.toolboxes.cst.signals import scattering_signals
+
+    with h5py.File(tmp_path / "flux.h5", "w") as f:
+        f["frequencies"] = [1e9, 2e9, 3e9]
+        f["rcs_valid"] = [False, True, True]
+        f["incident_electric"] = [[0, 0, 0], [0, 2j, 0], [1, 0, 0]]
+        f["net_surface_power"] = [1, 0.004, -1]
+        f.attrs["impedance"] = 375.
+        power, area = scattering_signals(f)
+    np.testing.assert_array_equal(power[2], [2])
+    np.testing.assert_allclose(power[3], [0.001])
+    np.testing.assert_allclose(area[3], [0.75])
+    assert area[4] == "m^2"
 
 
 def test_valid_rcs_frequencies_and_components(tmp_path):
@@ -1673,9 +1778,11 @@ End With
     model = read_project(_project(tmp_path, commands))
     tube = model.solids["guide:wall"]
     scene = build_scene(model, source=(1, 1))
-    cylinders = [p for kind, p in scene.dgtd_domain.solids if kind == "Cylinder"]
-    assert [p["material_id"] for p in cylinders] == ["Copper", "free_space"]
-    assert [p["r"] for p in cylinders] == pytest.approx([0.018, 0.012])
+    [(kind, wall)] = scene.dgtd_domain.solids
+    assert kind == "CADGeometry"
+    assert wall["material_id"] == "Copper"
+    assert wall["brep"] == tube.cad().brep
+    assert not tube.cad().contains([tube.centre]).item()
     vertices, faces = _round_surface(tube)
     triangles = vertices[faces] - tube.centre
     a, b, c = triangles.transpose(1, 0, 2)

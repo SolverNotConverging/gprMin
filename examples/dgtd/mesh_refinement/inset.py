@@ -77,18 +77,16 @@ def metrics(h):
         or port.attrs["Resistance"] != 50
     ):
         raise ValueError("Changed launch gap or reference impedance")
-    # Use the same validity checks as the port FFT. For this nondispersive
+    # Report the same mesh guideline as the port FFT. For this nondispersive
     # model, polynomial intervals per wavelength scale exactly as 1/f.
     valid_edge = port["polynomial_intervals_per_wavelength"][1] * port["frequency"][1] / 10
-    if valid_edge < freq[-1]:
-        return dict(mesh_limit_GHz=valid_edge * 1e-9, valid_band=False)
     s11 = spectrum(port, freq)
     if not np.all(np.isfinite(s11)):
         raise ValueError("Nonfinite reflection")
     i = np.argmin(abs(s11))
     return dict(
         mesh_limit_GHz=valid_edge * 1e-9,
-        valid_band=True,
+        valid_band=bool(valid_edge >= freq[-1]),
         frequency_GHz=freq[i] * 1e-9,
         min_s11_db=20 * np.log10(abs(s11[i])),
         s11_real=s11.real.tolist(),

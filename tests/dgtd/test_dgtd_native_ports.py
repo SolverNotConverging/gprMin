@@ -444,6 +444,7 @@ def test_native_dg_ports_cuda(tmp_path, gpu_device, monkeypatch):
         with_context.detach()
 
 
+@pytest.mark.filterwarnings("error:.*coarse mesh.*:RuntimeWarning")
 @pytest.mark.parametrize("limit", [10, "nyquist"])
 def test_terminal_spectrum_clock_and_limit(limit):
     """A matched load observed a half step late still gives zero reflection."""
@@ -460,7 +461,7 @@ def test_terminal_spectrum_clock_and_limit(limit):
     _, _, inc, ref, result, meta = terminal_spectrum(
         op, v, i, dt, 50, limit, current_offset=dt / 2,
     )
-    assert len(inc) == (17 if limit == "nyquist" else 3)
+    assert len(inc) == 17
     assert meta["MeshFrequencyLimit"] == 2
     assert meta["CurrentTimeSampleOffset"] == dt / 2
     np.testing.assert_allclose(inc[2], 0.5, atol=1e-14)
@@ -470,3 +471,21 @@ def test_terminal_spectrum_clock_and_limit(limit):
     np.testing.assert_allclose(result["zin"][2], 50)
     np.testing.assert_allclose(result["yin"][2], 0.02)
     assert not result["mesh_valid"][3:].any()
+
+
+def test_coarse_port_warns_and_retains_excited_bins():
+    from gprMax.dgtd.terminal_spectrum import terminal_spectrum
+
+    op = SimpleNamespace(bulk=SimpleNamespace(
+        wavelength_resolution=lambda op, f: np.where(f <= 2, 12., 5.)
+    ))
+    v = np.cos(2 * np.pi * 4 * np.arange(32) / 32)
+    with pytest.warns(RuntimeWarning, match=r"coarse mesh.*4 Hz.*10 polynomial intervals") as caught:
+        *_, result, meta = terminal_spectrum(op, v, v / 50, 1 / 32, 50, 10, port_id="feed")
+    assert len(caught) == 1
+    assert meta["MeshFrequencyLimit"] == 2
+    assert not result["mesh_valid"][4]
+    for key in ("valid_s11", "valid_zin", "valid_yin"):
+        np.testing.assert_array_equal(np.flatnonzero(result[key]), [4])
+    np.testing.assert_allclose(result["zin"][4], 50)
+    np.testing.assert_allclose(result["s11"][4], 0, atol=1e-14)

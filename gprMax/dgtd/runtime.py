@@ -35,7 +35,7 @@ def _local_materials(grid, region):
         dgtd_materials=True,
         dt=None,
     )
-    for obj in region.step_materials(
+    for obj in region.cad_materials(
         region.children, [m.ID for m in materials] + list(grid.surface_impedance_models)
     ):
         obj.build(local)

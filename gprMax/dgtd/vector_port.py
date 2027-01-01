@@ -88,7 +88,10 @@ def _rim_laws(op, faces, ids, axis, window=None, *, matched_sign=None):
     edges, counts = np.unique(
         np.sort(faces[:, pairs].reshape(-1, 2), axis=1), axis=0, return_counts=True
     )
-    rim = {tuple(edge): {} for edge in edges[counts == 1]}
+    # An embedded metal sheet cuts two adjacent aperture triangles. Its
+    # trace is not on the perimeter, but is still a boundary for the mode.
+    rim = set(map(tuple, edges[counts == 1]))
+    walls = {tuple(edge): {} for edge in edges}
     fv = np.array([np.delete(np.arange(4), j) for j in range(4)])
     # A cylindrical conductor is faceted independently above and below the cut.
     # Its facet normal can have an axial component even on a straight guide.
@@ -106,20 +109,22 @@ def _rim_laws(op, faces, ids, axis, window=None, *, matched_sign=None):
     for k, f, triangle in zip(wk[side], wf[side], triangles[side]):
         for edge in np.sort(triangle[pairs], axis=1):
             key = tuple(edge)
-            if key not in rim:
+            if key not in walls:
                 continue
             if op.plus[k, f, 0] == -2:
-                rim[key]["pmc"] = "pmc"
+                walls[key]["pmc"] = "pmc"
                 continue
             offset = op.wall[k, f, 0]
             if offset in op.dynamic_laws:
                 law = op.dynamic_laws[offset][0]
-                rim[key][law.model_hash] = law
+                walls[key][law.model_hash] = law
             else:
                 resistance = op.wall_coeff[offset] if offset >= 0 else 0.0
-                rim[key][resistance] = resistance or None
+                walls[key][resistance] = resistance or None
     result = {}
-    for edge, laws in rim.items():
+    for edge, laws in walls.items():
+        if edge not in rim and not laws:
+            continue
         if window is not None and not laws:
             # The finite mode window is an artificial PEC truncation. The
             # spatial operator has no corresponding sidewall on these edges.
@@ -132,7 +137,9 @@ def _rim_laws(op, faces, ids, axis, window=None, *, matched_sign=None):
                 "Aperture rim must continue into one PEC, PMC or impedance sidewall on both sides"
             )
         law = next(iter(laws.values()))
-        if law is not None:
+        # PEC is implicit only on the perimeter. An explicit None represents
+        # an internal PEC edge, including on a refined verification mesh.
+        if edge not in rim or law is not None:
             result[tuple(np.searchsorted(ids, edge))] = law
     return result
 

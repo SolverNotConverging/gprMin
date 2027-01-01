@@ -13,9 +13,12 @@ from tests.dgtd.test_dgtd import _nonmatching_box
 
 
 @pytest.mark.parametrize("magnetic", [False, True])
-def test_yee_sample_rows(magnetic):
+@pytest.mark.parametrize("origin", [(0, 0, 0), (-3.25, 1.5, -5.75)])
+def test_yee_sample_rows(magnetic, origin):
     """A discontinuous field distinguishes the two traces on a shared face."""
     mesh, grid, spec = _nonmatching_box(3)
+    grid.domain_origin = np.asarray(origin)
+    mesh["vertices"] += grid.domain_origin
     op = DGOperator(mesh, spec, grid.materials, {}, 1.0, 1.0)
     link = YeeCoupling(op, grid, 1.0)
     fields = np.random.default_rng(7).normal(size=(op.k, op.n, 6))
@@ -25,7 +28,7 @@ def test_yee_sample_rows(magnetic):
         ids, matrix = link._samples(op, grid, magnetic)
         components, *indices = np.unravel_index(ids, (3, *grid.Ex.shape))
         offsets = 0.5 * np.eye(3)[components]
-        points = np.array(indices).T + (0.5 - offsets if magnetic else offsets)
+        points = grid.domain_origin + np.array(indices).T + (0.5 - offsets if magnetic else offsets)
         expected = np.zeros(len(ids))
         for row, point in enumerate(points):
             bary = reference_points(op, np.arange(count), point)

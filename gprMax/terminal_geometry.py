@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from gprMax.grid.coordinates import grid_origin
+
 
 def terminal_radius(value, gap):
     """Validate the optional DGTD radius before any mesh is built."""
@@ -170,7 +172,7 @@ def terminal_placement(obj, uip):
         inside = grid.within_bounds(edges[0])
     lo, hi = cells.min(axis=0), cells.max(axis=0) + 1
     centre = cells.mean(axis=0) + 0.5
-    origin = grid.local_to_global((0, 0, 0)) if hasattr(grid, "local_to_global") else np.zeros(3)
+    origin = grid_origin(grid)
     bounds = origin + np.array([lo, hi]) * grid.dl
     centre = origin + centre * grid.dl
     area = float(len(cells) // span * np.prod(np.asarray(grid.dl)[side]))
@@ -179,7 +181,7 @@ def terminal_placement(obj, uip):
         if any(grid.within_pml(edge) or grid.within_pml(edge + offset) for edge in edges):
             raise ValueError(f"FDTD gap {obj.gap!r} cannot enter a PML")
     volume = YeeVolume(obj.gap, edges, weights, bounds, centre, area)
-    return tuple(first * grid.dl), inside, edges[0].copy(), span, volume
+    return tuple(origin + first * grid.dl), inside, edges[0].copy(), span, volume
 
 
 def attach_terminal(source, obj, span, volume):
@@ -316,7 +318,7 @@ def gap_endpoints(centre, bounds, axis):
 
 
 def write_endpoints(group, source, length):
-    """Record snapped physical endpoints relative to the global lower vertex."""
+    """Record snapped physical endpoints in world coordinates."""
     if not getattr(source, "has_endpoints", False):
         return
     volume = getattr(source, "volume", None)

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import gprMax as g
 
-ASSEMBLY = Path(g.__file__).parent / "toolboxes/STEPtoVoxel/examples/patch_antenna"
+ASSEMBLY = Path(__file__).resolve().parents[3] / "examples/cad/patch_antenna"
 
 
 def scene(mode="3D", *, coupled=False, sheets=False, cache_dir=None):
@@ -25,15 +25,15 @@ def scene(mode="3D", *, coupled=False, sheets=False, cache_dir=None):
         region = g.SubGridDGTD(lo, hi)
     else:
         region = g.DGTDDomain(lo, hi)
+    antenna = g.cad.read_step(
+        ASSEMBLY / "PROBE_FED.stp",
+        materials=ASSEMBLY / "materials.csv",
+        sheet_faces={"PATCH": "z-", "GROUND": "z+"} if sheets else {},
+    )
     region.add(
-        g.STEPGeometry(
-            path=ASSEMBLY / "PROBE_FED.stp",
-            materials=ASSEMBLY / "materials.csv",
-            origin=(0.032, 0.032, 0.024),
-            section=0.023746 if planar else None,
-            sheet_faces={"PATCH": "z-", "GROUND": "z+"} if sheets else {},
-            cache_dir=cache_dir,
-        )
+        antenna.translate((0.032, 0.032, 0.024)),
+        section=0.023746 if planar else None,
+        cache_dir=cache_dir,
     )
     region.add(
         g.DGTDMesh(

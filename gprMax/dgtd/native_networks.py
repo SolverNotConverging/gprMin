@@ -463,7 +463,8 @@ class NetworkGap:
         zref = self.output.reference_impedance
         vs, its, inc, ref, result, metadata = terminal_spectrum(
             self.op, v, -current, self.dt, zref, self.output.spectrum_limit,
-            network=True, driven=bool(np.any(generator if applied is None else applied)),
+            port_id=self.obj.ID, network=True,
+            driven=bool(np.any(generator if applied is None else applied)),
             applied_voltage=applied, applied_dt=self.h, network_drive=(generator, gains),
         )
         self.result = RationalNetworkPortResult(

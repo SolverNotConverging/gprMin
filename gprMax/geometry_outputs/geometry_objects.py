@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Generic
 
 import h5py
 import numpy as np
+
+from gprMax.grid.coordinates import world_position
 from tqdm import tqdm
 
 from gprMax import config
@@ -94,6 +96,8 @@ class GeometryObject(Generic[GridType]):
     def write_metadata(self, file_handler: h5py.File, title: str):
         file_handler.attrs["gprMax"] = __version__
         file_handler.attrs["Title"] = title
+        start = getattr(self.grid_view, "global_start", self.grid_view.start)
+        file_handler.attrs["origin_xyz"] = world_position(self.grid, start)
         file_handler.attrs["dx_dy_dz"] = (self.grid.dx, self.grid.dy, self.grid.dz)
 
     @staticmethod

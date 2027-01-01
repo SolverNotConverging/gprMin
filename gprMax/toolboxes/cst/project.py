@@ -3,7 +3,7 @@
 import csv
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import materials
 from .archive import LENGTH_UNITS, evaluate, read_history
@@ -40,6 +40,11 @@ _IGNORE = {
 # Other CST solvers often add their own With blocks to otherwise portable
 # model histories. Keep the solver path strict and never skip unknown CAD.
 _OTHER_SOLVERS = {
+    "parametersweep",
+    "solverparameter",
+    "optimizer",
+    "floquetport",
+    "dimension",
     "tdsolver",
     "eigensolver",
     "eigenmodesolver",
@@ -203,6 +208,23 @@ class Project:
 
         return regions(self)
 
+    def as_assembly(self):
+        """Return active CAD bodies in metres, with CST overlaps resolved.
+
+        The material IDs are CST names. Use Assembly.assigned to map them
+        to the material definitions of a new simulation.
+        """
+        from gprMax.cad import Assembly
+
+        assembly = Assembly()
+        for name, solid in self.resolved_solids().items():
+            assembly.add(solid.cad().assigned(material_id=solid.material), name=name)
+        return assembly
+
+    def voxelize(self, resolution, **kwargs):
+        """Sample the resolved CAD assembly without starting a simulation."""
+        return self.as_assembly().voxelize(resolution, **kwargs)
+
     def write_step(self, path, *, resolved=False):
         """Write a named STEP model and its material map to two unused paths."""
         from .step import write_step
@@ -302,6 +324,8 @@ def _args(text):
 
 
 def _action(name, method):
+    if name == "step":
+        return method == "read"
     if name == "projection":
         return method == "project"
     if name == "bending":
@@ -445,6 +469,14 @@ def _commands(lines, *, final_step=False, geometry_only=False):
             key, args = command.groups()
             key = key.lower()
             namespace, _, method = key.partition(".")
+            if geometry_only and key in (
+                "monitor.delete", "usedistributedcomputingforparameters", "setparameterdescription",
+                "solid.setsolidmeshproperties", "port.delete", "discreteport.delete",
+                "maxnumberofdistributedcomputingparameters", "usedistributedcomputingmemorysetting",
+                "mindistributedcomputingmemorylimit", "usedistributedcomputingshareddirectory",
+                "onlyconsider0d1dresultsfordc", "port.rename", "lumpedelement.rename",
+            ):
+                continue
             if namespace in ignored and method:
                 continue
             if (
@@ -461,6 +493,9 @@ def _commands(lines, *, final_step=False, geometry_only=False):
                 if namespace == "background" and method == "resetbackground":
                     method = "reset"
                 yield namespace, {method: arguments(args)}
+                continue
+            if key in ("material.rename", "material.delete", "material.deletefolder"):
+                yield key, _args(args)
                 continue
             if namespace == "material" and method and method != "setunitinmaterial":
                 materials.record(material, method, _args(args))
@@ -539,20 +574,88 @@ def _face_dimensions(props, edges, ends, axis):
     return width_axis, width
 
 
+def _terminal_picks(history):
+    """Skip standalone selections discarded by geometry-only replay."""
+    pending = []
+    for index, entry in enumerate(history, 1):
+        lines = [s.strip().lower() for s in entry.get("code", []) if s.strip() and not s.lstrip().startswith("'")]
+        if not lines:
+            continue
+        if lines == ["pick.meanlasttwopoints"] or all(re.fullmatch(r'pick\.(?:pick\w+|addedge)\s+(?:"[^"]*"|[^":])+', s) for s in lines):
+            pending.append(index)
+            continue
+        if lines[0].startswith("port.delete ") or lines[0] in (
+            "with port", "with discreteport", "with discretefaceport", "with lumpedelement",
+            "pick.clearallpicks",
+        ):
+            yield from pending
+        elif all(s.startswith("boundary.") for s in lines) or (
+            lines[0] == "with boundary" and lines[-1] == "end with"
+            and all(s.startswith(".") for s in lines[1:-1])
+        ):
+            continue
+        pending.clear()
+    # Unconsumed selections at the end do not create or modify any bodies.
+    yield from pending
+
+
+def _sheet_cuts(history):
+    """Group consecutive literal cuts after the last topology selection."""
+    cuts = {}
+    pattern = re.compile(r'\s*Solid\.Subtract\s+"([^"]+)"\s*,\s*"([^"]+)"\s*', re.I)
+    target = None
+    tools = []
+    for index in range(len(history), 0, -1):
+        entry = history[index - 1]
+        lines = entry.get("code", [])
+        match = pattern.fullmatch(lines[0]) if entry["type"] == "vba" and len(lines) == 1 else None
+        if not match or match[1] != target:
+            if len(tools) >= 32:
+                cuts[index + 1] = target, tools[::-1]
+            target, tools = None, []
+        if match:
+            target = match[1]
+            tools.append(match[2])
+        elif any("pick." in line.lower() for line in lines):
+            break
+    return cuts
+
+
 def _replay(model, history, geometry_only, *, final_activity=False, saved_picks=None):
     """Replay all shape edits before consuming the next solver declaration."""
     project = model.project
+    terminal_picks = set(_terminal_picks(history)) if geometry_only else set()
+    cuts = _sheet_cuts(history) if project.geometry_source != "step" else {}
+    consumed = 0
+    disabled = 0
     for index, entry in enumerate(history, 1):
-        model.references = saved_picks.get(index, {}) if saved_picks else {}
+        # Old Model.mod histories fold disabled blocks into the preceding
+        # entry as double-commented captions. Model.bwc counts those blocks.
+        model.references = saved_picks.get(index + disabled, {}) if saved_picks else {}
+        if saved_picks:
+            disabled += sum(line.startswith("''@ ") for line in entry.get("code", []))
         name = "statement"
         if entry["type"] != "vba":
             raise ValueError(f"Unsupported CST history entry type at step {index}")
+        if index <= consumed or index in terminal_picks:
+            continue
         lines = entry.get("code", [])
         if any("execute macro: CreateMagusBoundaryAnchorPoints" in line for line in lines):
             if any(re.match(r"\s*(With |Solid\.|Material\.|Solver\.)", line, re.I) for line in lines):
                 raise ValueError("Unexpected model operation in anchor macro")
             continue
         try:
+            if index in cuts and not model.port_edges:
+                target, tools = cuts[index]
+                keys = {target, *tools}
+                if len(keys) == len(tools) + 1 and all(
+                    k in project.solids and project.solids[k].dimension == 2 for k in keys
+                ):
+                    name = "solid.subtract"
+                    model.cad.cut_sheet(target, tools)
+                    project.operations[name] = project.operations.get(name, 0) + len(tools)
+                    consumed = index + len(tools) - 1
+                    continue
             commands = statements(lines, project.parameters, project.length_scale, project.frequency_scale)
             for name, props in _commands(
                 commands, final_step=project.geometry_source == "step", geometry_only=geometry_only
@@ -561,6 +664,18 @@ def _replay(model, history, geometry_only, *, final_activity=False, saved_picks=
                     continue
                 if project.geometry_source == "step" and geometry_only and name.startswith("pick."):
                     continue
+                if geometry_only and name == "transform":
+                    target = next((args[0].lower() for method, args in props if method == "transform" and args), "")
+                    if target == "lumpedelement":
+                        model.clear()
+                        continue
+                    if target == "mixed":
+                        props = [
+                            (method, args) for method, args in props
+                            if not (method in ("name", "addname") and args and args[0].lower().startswith("lumpeditem$"))
+                        ]
+                        if not any(method in ("name", "addname") for method, _ in props):
+                            continue
                 if project.geometry_source == "step" and name == "transform":
                     # STEP.WriteAll omits separate wires. Follow their names
                     # through copies and conversions, ignoring completed CAD.
@@ -622,6 +737,7 @@ def _apply(
     final_activity=False,
     saved_picks=None,
     saved_bodies=None,
+    step_files=None,
 ):
     def number(expression):
         return evaluate(expression, project.parameters)
@@ -632,7 +748,7 @@ def _apply(
             raise ValueError("Expected two coordinates per range")
         return tuple(zip(*(sorted(length * number(x) for x in pair) for pair in values)))
 
-    model = GeometryHistory(project, saved_bodies)
+    model = GeometryHistory(project, saved_bodies, step_files)
     edges = model.port_edges
     stimulation = None
     active = {}
@@ -746,6 +862,28 @@ def _apply(
             "solver.steadystatedurationtype",
         ):
             continue
+        elif name == "material.deletefolder":
+            (folder,) = props
+            prefix = folder + "/"
+            if any(s.material.startswith(prefix) for s in project.solids.values()):
+                raise ValueError(f"Cannot delete CST material folder {folder!r} while in use")
+            for label in list(material_blocks):
+                if label.startswith(prefix):
+                    del material_blocks[label]
+        elif name == "material.delete":
+            (label,) = props
+            if any(s.material == label for s in project.solids.values()):
+                raise ValueError(f"Cannot delete CST material {label!r} while in use")
+            material_blocks.pop(label, None)
+        elif name == "material.rename":
+            old, new = props
+            if old not in material_blocks or new in material_blocks:
+                raise ValueError(f"Cannot rename CST material {old!r} to {new!r}")
+            folder, _, label = new.rpartition("/")
+            material_blocks[new] = dict(material_blocks.pop(old), name=label, folder=folder)
+            for key, solid in project.solids.items():
+                if solid.material == old:
+                    project.solids[key] = replace(solid, material=new)
         elif name == "material":
             hf = {**props.get("all", {}), **props.get("hf", {})}
             if "changebackgroundmaterial" in hf:
@@ -868,7 +1006,7 @@ def _apply(
 
 
 def parse_project(
-    parameters, history, *, geometry_only=False, step=None, step_materials=None, saved_picks=None, saved_bodies=None
+    parameters, history, *, geometry_only=False, step=None, step_materials=None, saved_picks=None, saved_bodies=None, step_files=None
 ):
     """Resolve final project state, preserving ordering and late overrides."""
     general = history["general"]
@@ -905,6 +1043,7 @@ def parse_project(
         final_activity=final_activity,
         saved_picks=saved_picks,
         saved_bodies=saved_bodies if step is None else None,
+        step_files=step_files,
     )
     if step is not None and project.wires:
         # CST's STEP.WriteAll omits separate wires, including solid wire
@@ -914,7 +1053,7 @@ def parse_project(
         if missing:
             try:
                 source = parse_project(
-                    parameters, history, geometry_only=True, saved_picks=saved_picks, saved_bodies=saved_bodies
+                    parameters, history, geometry_only=True, saved_picks=saved_picks, saved_bodies=saved_bodies, step_files=step_files
                 )
             except ValueError as exc:
                 raise ValueError(
@@ -927,6 +1066,10 @@ def parse_project(
                 if wire["solid"]:
                     key = wire["solid_name"]
                     project.solids[key] = source.solids[key]
+    if step_files:
+        from .step import check_embedded_materials
+
+        check_embedded_materials(project, geometry_only)
     if geometry_only:
         from .priority import resolve
 
@@ -976,9 +1119,10 @@ def parse_project(
 
 
 def _read(path, step, step_materials, geometry_only):
-    picks, boxes = {}, {}
+    picks, boxes, step_files = {}, {}, {}
     return parse_project(
-        *read_history(path, picks=picks, saved_bodies=boxes),
+        *read_history(path, picks=picks, saved_bodies=boxes, step_files=step_files),
+        step_files=step_files,
         geometry_only=geometry_only,
         step=step,
         step_materials=step_materials,

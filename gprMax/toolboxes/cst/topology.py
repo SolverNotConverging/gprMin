@@ -5,20 +5,20 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from gprMax.cad import occ
+from gprMax.cad.topology import (
+    centre, distance, endpoints, half_length_parameter, midpoint, normal, principal_axis,
+)
 
 # Import the optional binding through the CAD adapter for its installation hint.
 # isort: split
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
-from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeCylinder,
     BRepPrimAPI_MakeSphere,
 )
-from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Ellipse, GeomAbs_Plane
+from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Plane
 from OCP.gp import gp_Ax2, gp_Dir
-from OCP.TopAbs import TopAbs_EDGE
-from OCP.TopExp import TopExp
 from scipy.spatial import cKDTree
 
 from . import brick_picks
@@ -27,75 +27,11 @@ from .coordinates import BRICK_EDGES, BRICK_FACES, BRICK_LOOPS, BRICK_VERTICES
 from .edge_picks import BlendedSheet, EdgeFeature
 
 
-def centre(entity):
-    if entity.ShapeType() == TopAbs_EDGE:
-        # Fixed-order line integration can miss the centre of a complete
-        # ellipse by more than the pick tolerance, depending on its seam.
-        curve = BRepAdaptor_Curve(occ.cast(entity, "Edge"))
-        if curve.IsClosed():
-            if curve.GetType() == GeomAbs_Ellipse:
-                return np.array(curve.Ellipse().Location().Coord())
-            if curve.GetType() == GeomAbs_Circle:
-                return np.array(curve.Circle().Location().Coord())
-    return occ.properties(entity)[1]
-
-
-normal = occ.plane_normal
-
-
-def principal_axis(face, plane):
-    """Match the plane's first direction to the nearest principal axis of area.
-
-    A trimmed plane retains its parameter direction. Alignment, however, also
-    sees the mass distribution of the remaining face, including any holes.
-    For a disk or regular polygon the moments coincide and only the original
-    plane direction is meaningful.
-    """
-    props = occ.GProp_GProps(occ.point(centre(face)))
-    occ.BRepGProp.SurfaceProperties_s(face, props, Eps=1e-12)
-    tensor = props.MatrixOfInertia()
-    inertia = np.array([[tensor.Value(i, j) for j in range(1, 4)] for i in range(1, 4)])
-    values, vectors = np.linalg.eigh(plane.T @ inertia @ plane)
-    if np.isclose(*values, rtol=1e-8, atol=0):
-        return plane[:, 0]
-    direction = vectors[:, np.argmax(abs(vectors[0]))]
-    return plane @ direction * np.sign(direction[0])
-
-
-def endpoints(edge):
-    edge = occ.cast(edge, "Edge")
-    return np.array([centre(method(edge, True)) for method in (TopExp.FirstVertex_s, TopExp.LastVertex_s)])
-
-
-def half_length_parameter(curve):
-    from OCP.GCPnts import GCPnts_AbscissaPoint
-
-    half = 0.5 * GCPnts_AbscissaPoint.Length_s(curve, occ.TOL * 0.1)
-    cut = GCPnts_AbscissaPoint(occ.TOL * 0.1, curve, half, curve.FirstParameter())
-    if not cut.IsDone():
-        raise ValueError("Could not locate the midpoint of the trimmed segment")
-    return cut.Parameter()
-
-
-def midpoint(edge, *, by_length=False):
-    curve = BRepAdaptor_Curve(occ.cast(edge, "Edge"))
-    t = half_length_parameter(curve) if by_length else (curve.FirstParameter() + curve.LastParameter()) / 2
-    return np.array(curve.Value(t).Coord())
-
-
 def circle(edge):
     curve = BRepAdaptor_Curve(occ.cast(edge, "Edge"))
     if curve.GetType() != GeomAbs_Circle:
         raise ValueError("CST pick requires a circular edge")
     return curve.Circle()
-
-
-def distance(entity, location):
-    vertex = BRepBuilderAPI_MakeVertex(occ.point(location)).Vertex()
-    measure = BRepExtrema_DistShapeShape(vertex, entity)
-    if not measure.IsDone():
-        raise ValueError("Could not measure distance to picked entity")
-    return measure.Value()
 
 
 def nearest(entities, point, metric=distance):
@@ -131,6 +67,17 @@ class Body:
     blended_sheet: BlendedSheet | None = None
     brick_order: tuple = ()
     mirrored_odd_edit: bool = False
+    # Boolean operations reserve the entire input ID range, even when
+    # the highest-numbered entity disappears during unification.
+    reserved: dict = field(default_factory=dict)
+    # A saved planar profile can span several faces. It may drive a sketch
+    # or workplane, but is not itself a subshape for in-place topology edits.
+    profiles: dict = field(default_factory=dict)
+
+    def profile(self, index):
+        if index in self.profiles:
+            return self.profiles[index]
+        return self.find("Face", index)
 
     @property
     def sheet_axis(self):
@@ -140,13 +87,40 @@ class Body:
         """Largest number reserved for this set of CST subshapes."""
         if self.sheet_axis is not None:
             return (6, 5, 2)[self.sheet_axis] if name == "faces" else 4
-        return max(getattr(self, name), default=0)
+        return max(self.reserved.get(name, 0), max(getattr(self, name), default=0))
 
     def contour(self, face):
         """Return the recorded starting vertex and order when known."""
         if face in self.loops:
             return np.array([centre(self.find("Vertex", i)) for i in self.loops[face]])
         return None
+
+    def shelled(self, shape):
+        """Keep unchanged ACIS references on the original skin of a shell.
+
+        A shell builder can copy the rim of an opening, losing OCCT object
+        identity. Match only unique vertices and complete unchanged edges.
+        Offset edges and new connecting edges receive no inferred IDs.
+        """
+        from .saved_picks import _edge
+
+        result = self.subset(shape)
+        for kind, source, target in (
+            ("Vertex", self.vertices, result.vertices),
+            ("Edge", self.edges, result.edges),
+        ):
+            missing = [i for i in source if i not in target]
+            matches = _at_centres(shape, kind, [centre(source[i]) for i in missing])
+            for position, candidate in matches.items():
+                index = missing[position - 1]
+                if kind == "Edge":
+                    old, new = _edge(source[index]), _edge(candidate)
+                    if not old or not any(
+                        np.allclose(old[0], row, atol=occ.TOL, rtol=0.0) for row in new
+                    ):
+                        continue
+                target[index] = candidate
+        return result
 
     def subset(self, shape, mapped=None):
         """Keep references on unchanged parts after separating or opening a body."""
@@ -184,6 +158,7 @@ class Body:
         shape, mapped = occ.transformation(self.shape, matrix, offset)
         result = Body(
             shape,
+            reserved=self.reserved.copy(),
             loops=self.loops.copy(),
             align_u={i: matrix @ u for i, u in self.align_u.items()},
             block=self.block.transformed(matrix, offset) if self.block else None,
@@ -208,6 +183,24 @@ class Body:
                         getattr(result, name)[i] = item
         return result
 
+    def _inherit_edge_faces(self, parent, edge_offset=0, face_offset=0):
+        """Preserve EdgeCenter's adjacent face when Boolean IDs are offset."""
+        # Match the ordering in edge_axes *before* the operation. A merged
+        # neighbour can acquire a higher ID from the other operand.
+        preferences = parent.edge_faces.copy()
+        indices = {hash(edge): i for i, edge in parent.edges.items()}
+        for i in sorted(parent.faces, reverse=True):
+            for edge in occ.parts(parent.faces[i], "Edge"):
+                old = indices.get(hash(edge))
+                if old is not None and edge.IsSame(parent.edges[old]):
+                    preferences.setdefault(old, i)
+        for old, i in preferences.items():
+            edge, face = old + edge_offset, i + face_offset
+            if edge in self.edges and face in self.faces and any(
+                e.IsSame(self.edges[edge]) for e in occ.parts(self.faces[face], "Edge")
+            ):
+                self.edge_faces[edge] = face
+
     def modified(self, builder, tool=None, operation=None, *, face_offset=False, shape=None):
         """Recover unambiguous descendants with their final orientation.
 
@@ -227,13 +220,15 @@ class Body:
             present = {hash(item): item for item in occ.parts(result.shape, kind)}
             source = getattr(self, name)
             tools = getattr(tool, name) if tool else {}
-            offset = tool.id_limit(name) if tool and operation == "imprint" else max(tools, default=0)
+            offset = tool.id_limit(name) if tool else 0
             if operation == "imprint" and self.sheet_axis is not None:
                 # The collapsed XY brick has extra vertex aliases for the
                 # original volume. They do not survive an imprint.
                 source = {i: item for i, item in source.items() if i <= self.id_limit(name)}
-            if tool and not tools:
+            if tool and not offset:
                 offset = sum(1 for _ in occ.parts(tool.shape, kind))
+            if tool:
+                result.reserved[name] = offset + self.id_limit(name)
 
             def descendants(entries):
                 for index, original in entries.items():
@@ -293,6 +288,9 @@ class Body:
                     del result.rims[n]
         if axial:
             axial.assign(result, self, tool)
+        if tool and operation == "add" and not axial:
+            result._inherit_edge_faces(self, tool.id_limit("edges"), tool.id_limit("faces"))
+            result._inherit_edge_faces(tool)
         if tool and operation == "imprint":
             from . import imprint_picks
 

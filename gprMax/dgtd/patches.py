@@ -3,6 +3,8 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+from gprMax.grid.coordinates import domain_origin
+
 
 def region_inputs(scene):
     """Supply the same host declarations for a settings preview and mesh assembly."""
@@ -65,7 +67,7 @@ def attach_regions(grid, scene, backend, host_mode):
     _validate_mode_filenames(scene.output_objects, grid.dgtd_regions)
     for index, (region, objects) in enumerate(inputs):
         owner = grid if index == 0 else SimpleNamespace()
-        region.attach(owner, backend, objects, host_mode=host_mode)
+        region.attach(owner, backend, objects, host_mode=host_mode, host_origin=domain_origin(grid))
         if index:
             grid.dgtd_extra.append(owner)
 

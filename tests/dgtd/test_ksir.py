@@ -4,6 +4,8 @@ import h5py
 import numpy as np
 import pytest
 
+from tests.dgtd.gmsh_support import require_gmsh
+
 import gprMax as g
 from gprMax.dgtd.native_ntff import NativeNTFF, _SurfaceTrace
 from tests.dgtd.test_curved_observables import _box
@@ -243,7 +245,7 @@ def test_planar_time_and_ksir_requests_are_explicitly_rejected(obj):
     "cpu", pytest.param("cuda", marks=pytest.mark.gpu), pytest.param("metal", marks=pytest.mark.gpu),
 ])
 def test_public_radiation_scene(method, tmp_path, request, backend):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     from tests.dgtd.test_plane_wave import _scattering_scene
 
     options = {}

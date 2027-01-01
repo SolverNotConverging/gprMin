@@ -13,6 +13,8 @@ import h5py
 import numpy as np
 import pytest
 
+from tests.dgtd.gmsh_support import require_gmsh
+
 ROOT = Path(__file__).resolve().parents[1]
 GUIDES = ROOT / "docs" / "source"
 
@@ -119,7 +121,7 @@ def _run_program(code, tmp_path, *args):
 )
 def test_first_program_is_self_contained(guide, section, outputs, tmp_path):
     if guide.lower().startswith("dgtd"):
-        pytest.importorskip("gmsh")
+        require_gmsh()
     code = _guide_block(guide, section)
     result = _run_program(code, tmp_path)
     if guide == "impedance_surfaces":
@@ -157,7 +159,7 @@ def test_first_program_is_self_contained(guide, section, outputs, tmp_path):
 @pytest.mark.integration
 @pytest.mark.slow
 def test_migration_free_space(tmp_path):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     section = "solver-shared-model"
     yee = _guide_block("DGTD_migration", section)
     dgtd = _apply_guide_diff(yee, section, 0)
@@ -174,7 +176,7 @@ def test_migration_free_space(tmp_path):
 
 @pytest.mark.integration
 def test_migration_mesh_previews(tmp_path):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     section = "solver-migration"
     yee = _guide_block("DGTD_migration", section)
     for code in (yee, _apply_guide_diff(yee, section, 0), _apply_guide_diff(yee, section, 1)):
@@ -194,7 +196,7 @@ def test_migration_mesh_previews(tmp_path):
 
 @pytest.mark.integration
 def test_migrate_yee_cylinder(tmp_path):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     section = "solver-migration"
     yee = _guide_block("DGTD_migration", section)
     dgtd = _apply_guide_diff(yee, section, 0)
@@ -288,7 +290,7 @@ def test_dgtd_lumped_gap_and_circuit_examples(tmp_path):
 
 @pytest.mark.integration
 def test_dgtd_pipe_starter(tmp_path):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     guide = (GUIDES / "DGTD.rst").read_text(encoding="utf-8")
     runner = ROOT / "examples/dgtd/buried_pipe/run.py"
     assert f":download:`run.py <../../{runner.relative_to(ROOT).as_posix()}>`" in guide

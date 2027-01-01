@@ -29,14 +29,15 @@ from gprMax.dgtd.user_objects import (
     DGTDMeshRefinement,
     DGTDSolver,
     GmshGeometry,
-    STEPGeometry,
     SubGridDGTD,
 )
+from gprMax.cad import Assembly, CADGeometry
+from gprMax.user_objects.cmds_geometry.cad import PlacedCAD, with_cad_materials
 from gprMax.geometry_tags import GeometryTagMap, GeometryTagRegistry
+from gprMax.grid.coordinates import world_position
 from gprMax.grid.fdtd_grid import FDTDGrid
 from gprMax.materials import create_built_in_materials
 from gprMax.model import Model
-from gprMax.subgrids.grid import SubGridBaseGrid
 from gprMax.subgrids.user_objects import SubGridBase as SubGridUserBase
 from gprMax.subgrids.user_objects import validate_subgrid_id
 from gprMax.user_objects.cmds_geometry.add_grass import AddGrass
@@ -139,7 +140,7 @@ class Scene:
                 self.additional_dgtd_regions.append(user_object)
         elif isinstance(user_object, DomainSetting):
             self.domain_settings.append(user_object)
-        elif isinstance(user_object, (STEPGeometry, GmshGeometry)):
+        elif isinstance(user_object, GmshGeometry):
             raise TypeError(
                 f"Add {type(user_object).__name__} directly to DGTDDomain or SubGridDGTD. "
                 "For a Yee grid use GeometryObjectsRead after voxelization."
@@ -150,6 +151,8 @@ class Scene:
             self.subgrid_objects.append(user_object)
         elif isinstance(user_object, ModelUserObject):
             self.single_use_objects.append(user_object)
+        elif isinstance(user_object, (CADGeometry, Assembly)):
+            self.geometry_objects.append(PlacedCAD(user_object))
         elif isinstance(user_object, GeometryUserObject):
             self.geometry_objects.append(user_object)
         elif isinstance(user_object, GridUserObject):
@@ -363,7 +366,8 @@ class Scene:
 
     def process_multi_use_objects(self, model: Model):
         host_children = [child for region in self.dgtd_regions for child in region.host_children]
-        deferred = self._build_before_geometry([*self.grid_objects, *host_children], model.G)
+        objects = with_cad_materials([*self.grid_objects, *host_children], self.geometry_objects)
+        deferred = self._build_before_geometry(objects, model.G)
         if not deferred:
             self.build_output_objects(self.output_objects, model, model.G)
         self.build_model_objects(self.subgrid_objects, model)
@@ -430,15 +434,9 @@ class Scene:
                 faces.append((p1, p2))
 
             for p1, p2 in faces:
-                if isinstance(grid, SubGridBaseGrid):
-                    continuous_p1 = tuple(grid.local_to_global(p1))
-                    continuous_p2 = tuple(grid.local_to_global(p2))
-                else:
-                    continuous_p1 = tuple(np.asarray(grid.dl) * p1)
-                    continuous_p2 = tuple(np.asarray(grid.dl) * p2)
                 Plate(
-                    p1=continuous_p1,
-                    p2=continuous_p2,
+                    p1=tuple(world_position(grid, p1)),
+                    p2=tuple(world_position(grid, p2)),
                     material_id="pec",
                 ).build(grid)
 
@@ -455,7 +453,8 @@ class Scene:
             # object. This reference allows the multi and geo user objects
             # to build in the correct subgrid.
             subgrid = subgrid_object.subgrid
-            deferred = self._build_before_geometry(subgrid_object.children_grid, subgrid)
+            objects = with_cad_materials(subgrid_object.children_grid, subgrid_object.children_geometry)
+            deferred = self._build_before_geometry(objects, subgrid)
             if not deferred:
                 self.build_output_objects(subgrid_object.children_output, model, subgrid)
             self.process_geometry_objects(subgrid_object.children_geometry, subgrid)

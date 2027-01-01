@@ -4,17 +4,17 @@ import math
 
 import numpy as np
 from OCP.BRepAdaptor import BRepAdaptor_Surface
-from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Intersection, GeomAbs_Plane
+from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
 from OCP.gp import gp_Dir
 
 from gprMax.cad import occ
 
 from . import edge_picks, edited_picks
-from .topology import box, centre, normal
+from .topology import Body, box, centre, normal
 
 
-def _offset_box(block, offsets):
-    """Preserve all brick IDs, including a face that crossed its opposite face."""
+def _offset_box(block, offsets, remove_inverted=False):
+    """Only the default CST mode permits a wall to cross its opposite wall."""
     from .coordinates import BRICK_FACES
 
     limits = np.array([np.zeros(3), block.size])
@@ -22,33 +22,34 @@ def _offset_box(block, offsets):
         axis, side = BRICK_FACES[index - 1]
         limits[side, axis] += delta if side else -delta
     sizes = limits[1] - limits[0]
+    if remove_inverted and np.min(sizes) <= occ.TOL:
+        raise ValueError("Removing inverted faces would leave no solid")
     if np.min(np.abs(sizes)) <= occ.TOL:
         raise ValueError("CST face movement collapsed a brick")
     basis = block.basis * np.sign(sizes)
     return box(np.zeros(3), np.abs(sizes)).transformed(basis, block.world(limits[0]))
 
 
-def _offset_body(body, offsets):
-    """Offset all selected faces at once and intersect the adjoining surfaces."""
-    from OCP.BRepOffset import BRepOffset_MakeOffset
+def _offset_body(body, offsets, remove_inverted=False):
+    """Retain CST identifiers on surviving surfaces after a CAD offset."""
+    from gprMax.cad.operations.offset import offset_faces
 
     if body.block and not body.block.edits and all(1 <= index <= 6 for index in offsets):
-        return _offset_box(body.block, offsets)
-    # The OCCT builder returns a shell for a compound containing a
-    # single solid. Booleans (including a bore) often leave that wrapper.
-    solids = list(occ.parts(body.shape, "Solid"))
-    source = solids[0] if len(solids) == 1 and not any(occ.free_faces(body.shape)) else body.shape
-    builder = BRepOffset_MakeOffset()
-    builder.Initialize(source, 0.0, occ.TOL, Join=GeomAbs_Intersection)
-    for index, amount in offsets.items():
-        builder.SetOffsetOnFace(occ.cast(body.find("Face", index), "Face"), amount)
-    builder.MakeOffsetShape()
-    if not builder.IsDone():
-        raise ValueError(f"CST face offset could not extend the adjoining surfaces ({builder.Error()})")
-    shape = occ.check(builder.Shape(), "CST face offset", dimensions=(occ.dimension(body.shape),))
-    if occ.dimension(shape) == 3 and occ.properties(shape)[0] <= 0:
-        raise ValueError("CST face offset inverted or collapsed the solid")
-    return body.modified(builder, face_offset=True)
+        return _offset_box(body.block, offsets, remove_inverted)
+    selected = [(body.find("Face", key), distance) for key, distance in offsets.items()]
+    shape, builder, survivors = offset_faces(body.shape, selected, remove_inverted=remove_inverted)
+    if builder is not None:
+        from OCP.BRepOffset import BRepOffset_MakeOffset
+
+        return body.modified(builder, face_offset=isinstance(builder, BRepOffset_MakeOffset))
+    result = Body(shape)
+    for old, new in survivors:
+        for key, original in body.faces.items():
+            if original.IsSame(old):
+                result.faces[key] = new
+                if key in body.align_u:
+                    result.align_u[key] = body.align_u[key]
+    return result
 
 
 def _offset_tangent(body, index, amount):
@@ -79,7 +80,7 @@ def _offset_tangent(body, index, amount):
     return result
 
 
-def _offset_feature(body, offsets, consider):
+def _offset_feature(body, offsets, consider, remove_inverted=False):
     """CST can either leave tangent blends fixed or refit them after an edit."""
     from .coordinates import BRICK_EDGES, BRICK_LOOPS
     from .modifications import rounded
@@ -92,15 +93,15 @@ def _offset_feature(body, offsets, consider):
             and any(BRepAdaptor_Surface(f).GetType() != GeomAbs_Plane for f in occ.parts(body.shape, "Face"))
         ):
             raise ValueError("Cannot reapply an unidentified CST blend. Supply the final STEP assembly.")
-        return _offset_body(body, offsets)
+        return _offset_body(body, offsets, remove_inverted)
     moved = {feature.original_face(body.find("Face", i)): d for i, d in offsets.items()}
     tangent = None in moved or any(
         set(BRICK_EDGES[i - 1]) <= set(BRICK_LOOPS[f - 1]) for i in feature.indices for f in moved
     )
     if not tangent:
-        return _offset_body(body, offsets)
+        return _offset_body(body, offsets, remove_inverted)
     if consider and None not in moved:
-        parent = _offset_box(feature.block, moved)
+        parent = _offset_box(feature.block, moved, remove_inverted)
         return rounded(parent, feature.indices, feature.radius)
     if len(offsets) != 1:
         raise ValueError("Moving multiple tangent faces requires a final STEP assembly")
@@ -175,7 +176,7 @@ def _move_tube(body, selected, vector):
     return capped(shape, bases[0], bases[0] + (hi - lo) * axis, body.align_u.get(3))
 
 
-def _move_body(body, selected, vector):
+def _move_body(body, selected, vector, remove_inverted=False):
     """Translate a curved support while keeping every unselected plane fixed."""
 
     moving = [body.find("Face", i) for i in selected]
@@ -194,7 +195,7 @@ def _move_body(body, selected, vector):
             index = min(0, *body.faces) - 1
             body.faces[index] = face
         offsets[index] = amount
-    adjusted = _offset_body(body, offsets) if offsets else body
+    adjusted = _offset_body(body, offsets, remove_inverted) if offsets else body
     return adjusted.transformed(np.eye(3), vector)
 
 
@@ -250,13 +251,15 @@ def move_faces(model, method, args, options=None):
             delta = _normal_offset(face, method, distance)
         if abs(delta) > occ.TOL:
             group[index] = delta
+    remove_inverted = options is not None and options.flag("enableinvertedfaceremoval")
+    consider = options is not None and options.flag("setconsiderblends")
     for key, offsets in groups.items():
         previous = model.body(key)
         selected = {i for k, i in model.history.faces if k == key}
         if key in curved:
-            result = _move_body(previous, selected, vector)
+            result = _move_body(previous, selected, vector, remove_inverted)
         elif offsets:
-            result = _offset_feature(previous, offsets, options is not None and options.flag("setconsiderblends"))
+            result = _offset_feature(previous, offsets, consider, remove_inverted)
         else:
             continue
         edited_picks.apply(result, previous, selected, options is not None)

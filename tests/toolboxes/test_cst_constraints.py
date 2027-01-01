@@ -329,3 +329,58 @@ def test_chamfer_the_top_rim_and_pick_its_reduced_face():
     code += 'Pick.PickFaceFromPoint "part:body",0,0,6\n'
     cap = model(code + body("Extrude", '.Mode "Picks"\n.Height ".5"', "cap")).solids["part:cap"]
     assert cap.volume * 1e9 == pytest.approx((5 - 1.6) * (8 - 1.6) * 0.5)
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("amount,expected", [(0.3, 280 - 4 * (0.8 - np.sqrt(2) * 0.3)**2), (1, 280)])
+def test_inverted_face_removal_on_chamfer(mirror, amount, expected):
+    from gprMax.cad import occ
+
+    code = BLOCK + 'Pick.PickEdgeFromId "part:body",1,1\nSolid.ChamferEdge ".8","45","False","1"\n'
+    if mirror:
+        code += transform('.Origin "Free"\n.Center 0,0,0\n.PlaneNormal 1,1,1', "Mirror")
+    code += local([7], f'.EnableInvertedFaceRemoval "True"\n.OffsetSelectedFaces "{amount}"')
+    solid = model(code).solids["part:body"]
+    assert solid.volume * 1e9 == pytest.approx(expected)
+    assert len(list(occ.parts(solid.cad().shape(), "Face"))) == (6 if amount == 1 else 7)
+
+
+@pytest.mark.parametrize("ids", [[1, 6], [6, 1]])
+def test_inverted_face_removal_intersects_all_moved_planes_together(ids):
+    code = BLOCK + 'Pick.PickEdgeFromId "part:body",1,1\nSolid.ChamferEdge ".8","45","False","1"\n'
+    edit = local(ids, '.EnableInvertedFaceRemoval "True"\n.OffsetSelectedFaces "-.5"')
+    for index, point in [(1, "0,0,6"), (6, "3,0,0")]:
+        edit = edit.replace(f'Pick.PickFaceFromId "part:body","{index}"', f'Pick.PickFaceFromPoint "part:body",{point}')
+    solid = model(code + edit).solids["part:body"]
+    assert solid.volume * 1e9 == pytest.approx(4.5 * 8 * 6.5)
+    assert np.array(solid.hi) * 1000 == pytest.approx([2.5, 4, 5.5])
+
+
+def test_ordinary_offset_with_inversion_removal_keeps_later_picks():
+    code = BLOCK + local([2], '.EnableInvertedFaceRemoval "True"\n.OffsetSelectedFaces "7.1"')
+    code += local([1], '.EnableInvertedFaceRemoval "True"\n.OffsetSelectedFaces "1"')
+    solid = model(code).solids["part:body"]
+    assert np.array([solid.lo[2], solid.hi[2]]) * 1000 == pytest.approx([-8.1, 7])
+
+
+@pytest.mark.parametrize("operation,z,amount", [("Add", 7, -2), ("Add", 7, -1), ("Subtract", 5, 2)])
+@pytest.mark.parametrize("annular", [False, True])
+def test_removal_stops_at_surrounding_plane(operation, z, amount, annular):
+    from gprMax.cad import occ
+
+    if annular:
+        fields = CYLINDER.replace('"3"', '"1.5"').replace('"0", "6"', f'"{min(z, 6)}", "7"')
+        code = BLOCK + body("Cylinder", fields, "step")
+    else:
+        code = BLOCK + box("step", lo=(-1, -2, min(z, 6)), hi=(1, 2, 7))
+    code += f'Solid.{operation} "part:body","part:step"\n'
+    code += f'Pick.PickFaceFromPoint "part:body",{1.2 if annular else 0},0,{z}\n'
+    code += local([], f'.EnableInvertedFaceRemoval "True"\n.OffsetSelectedFaces "{amount}"')
+    solid = model(code).solids["part:body"]
+    assert solid.volume * 1e9 == pytest.approx(280)
+    assert len(list(occ.parts(solid.cad().shape(), "Face"))) == 6
+
+
+def test_removal_rejects_an_inside_out_solid():
+    with pytest.raises(ValueError, match="leave no solid"):
+        model(BLOCK + local([1], '.EnableInvertedFaceRemoval "True"\n.OffsetSelectedFaces "-8"'))

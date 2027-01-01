@@ -73,17 +73,27 @@ The essential commands are:
 #domain:
 --------
 
-Allows you to specify the size of the model. The syntax of the command is:
+Give either three extents or the two opposite corners in metres.
 
 .. code-block:: none
 
-    #domain: f1 f2 f3
+    #domain: dx dy dz
+    #domain: xmin ymin zmin xmax ymax zmax
 
-where ``f1 f2 f3`` are the size of the model in the x, y, and z directions
-respectively. For example, to specify a 500 x 500 x 1000 mm model use
-``#domain: 0.5 0.5 1.0``.
+The three-value form starts at the origin. For example, ``#domain: 0.5 0.5 1.0``
+defines a 500 × 500 × 1000 mm box. To centre the same box on the origin,
+use the following command.
 
-For an explicitly declared 2D model, use ``inf`` for its invariant axis and
+.. code-block:: none
+
+    #domain: -0.25 -0.25 -0.5 0.25 0.25 0.5
+
+All geometry, sources and receivers use these coordinates. Specify lengths
+such as the grid spacing and movement increments as before. Each upper
+coordinate must be greater than its corresponding lower coordinate.
+
+For a 2D model, use ``inf`` for the extent or upper coordinate of the
+invariant axis and
 select the polarisation with ``#domain_mode``. gprMax resolves ``inf`` to the
 internal Yee-grid thickness required by the chosen mode; it does not create an
 infinite allocation. For example, the following specifies a model invariant in
@@ -1462,9 +1472,13 @@ database. The syntax of the command is:
 
 .. code-block:: none
 
-    #geometry_objects_read: f1 f2 f3 file1 file2 [y/n]
+    #geometry_objects_read: [f1 f2 f3] file1 file2 [y/n]
 
-* ``f1 f2 f3`` are the lower left (x,y,z) coordinates in the domain where the lower left corner of the geometry array should be placed.
+* ``f1 f2 f3`` locate the lower corner of the geometry array in metres.
+  Omit them to use the file's ``origin_xyz`` attribute. For example,
+  ``#geometry_objects_read: output/geometry.h5 materials`` keeps the
+  placement stored by the :doc:`CAD converter <CAD_voxelization>`. Supply
+  the three coordinates when the file has no origin or to relocate it.
 * ``file1`` is the path to and filename of the HDF5 file that contains an integer array which defines the geometry.
 * ``file2`` is the material database name without ``.json``. It is resolved beside ``file1``.
 * The optional ``y/n`` parameter controls dielectric interface averaging when
@@ -1491,7 +1505,10 @@ database. The syntax of the command is:
       objects without overwriting the surrounding cells.
     * The spatial resolution of the geometry objects must match the spatial resolution defined in the model.
     * The spatial resolution must be specified as a root attribute of the HDF5 file with the name ``dx_dy_dz`` equal to a tuple of floats, e.g. (0.002, 0.002, 0.002)
-    * The file may extend beyond the model domain: the part that lies outside is dropped (on every axis), the same way a file overhanging the domain's upper boundary always has been. A file that misses the domain entirely on any axis is rejected with an error. This is what makes the placement the toolboxes suggest usable: STLtoVoxel and STEPtoVoxel print the file's own origin as the suggested ``f1 f2 f3``, and that origin is negative whenever the source model has negative coordinates. Clipping a placement below the domain currently applies to serial runs only: under MPI such a placement still fails during the geometry view construction, which is separate follow-up work.
+    * The imported grid must overlap the domain on every axis. In a serial
+      run, cells outside the domain are clipped. For MPI, keep the lower
+      corner inside the domain. A negative coordinate is valid whenever
+      the coordinate lies inside the chosen domain.
     * Legacy ``.txt`` material files are not accepted by the simulator.
       First convert the original HDF5/text pair using the
       :ref:`legacy_geometry_conversion` utility, then supply the converted
@@ -1817,8 +1834,8 @@ Allows you to introduce a voltage source at an electric field location. It can b
   The segment must follow the axis given by ``c1``.
 * ``f5 f6`` are optional parameters. ``f5`` is a time delay in starting the source. ``f6`` is a time to remove the source. If the time window is longer than the source removal time then the source will stop after the source removal time. If the source removal time is longer than the time window then the source will be active for the entire time window. If ``f5 f6`` are omitted the source will start at the beginning of time window and stop at the end of the time window.
 * ``str2`` is an optional port/output identifier. ``str3`` is then required
-  and is either the minimum cells per shortest material wavelength (default
-  10) or ``nyquist`` for every native non-negative FFT bin. Because hash-command
+  and sets the warning threshold in cells per shortest material wavelength
+  (default 10). Use ``nyquist`` to silence the warning. Because hash-command
   arguments are positional, ``f5`` and ``f6`` must be supplied before these
   port options. If omitted, ``port1``, ``port2``, and so on are assigned.
 * ``f7`` is the optional positive wave-reference impedance in Ohms for a hard
@@ -1887,8 +1904,8 @@ Allows you to introduce a one-dimensional transmission line model [MAL1994]_ at 
   seconds. Supply both or omit both to drive the line for the full time
   window. The generator output is zero before ``f5`` and after ``f6``.
   The line remains connected to the grid throughout the simulation.
-* ``limit`` is the minimum number of cells per shortest wavelength (default 10).
-  Use ``nyquist`` for the full FFT with the mesh validity mask.
+* ``limit`` sets the warning threshold in cells per shortest wavelength
+  (default 10). Use ``nyquist`` to silence the warning. Both settings keep the full FFT.
 
 Time histories of incident and total voltage and current are saved to the
 output file. gprMax also calculates S11, input impedance, and input admittance
@@ -1945,8 +1962,8 @@ field deposit is applied by its owning rank. The syntax is:
   waveform starts and a time at which that waveform stops. They gate only the
   incident wave; the coaxial terminal relation remains connected for the rest
   of the simulation so that late antenna reflections are treated correctly.
-* ``str2`` is an optional spectrum limit: either a numeric minimum number of
-  cells per shortest material wavelength or ``nyquist``. It may follow the
+* ``str2`` sets the warning threshold in cells per shortest material
+  wavelength. Use ``nyquist`` to silence the warning. It may follow the
   base command directly, or follow ``f5 f6`` when start and stop times are
   supplied. The default is 10.
 

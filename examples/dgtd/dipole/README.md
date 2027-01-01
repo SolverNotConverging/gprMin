@@ -173,7 +173,7 @@ A different reference impedance changes S11. Compare complex values
 at common frequencies before converting to decibels. The script reports
 differences from COMSOL at the nine frequencies shared with the
 time-domain runs.
-The mesh frequency check can shorten a coarse spectrum at the high end.
+A coarse mesh triggers a warning. The CSV still includes the full sweep.
 
 ## Check mesh sensitivity with DGTD and Yee
 

@@ -189,7 +189,6 @@ class ApertureFEM:
             raise ValueError("The port aperture must be a bounded conformal triangle mesh")
         self.edge = ids.reshape(t.shape)
         self.sign = np.sign(directed[:, :, 1] - directed[:, :, 0])
-        self.nedge = len(edges)
         wall_impedances = wall_impedances or {}
         edge_nodes = centres = None
         if self.geometry is not None:
@@ -211,35 +210,42 @@ class ApertureFEM:
                 raise ValueError("Nonconforming curved edges on the DGTD port")
             if ref.order == 3:
                 centres = self.geometry[:, np.flatnonzero((ref.powers > 0).all(axis=1))[0]]
+        # A sheet has two material neighbours even though it is a boundary
+        # for the field. Preserve its geometry for symmetry and voltage paths.
+        boundary = counts == 1
+        if wall_impedances:
+            boundary |= np.array([tuple(edge) in wall_impedances for edge in edges])
         self.symmetry = ApertureSymmetry(
-            xy, t, edges, counts, wall_impedances, symmetry, edge_nodes, centres
+            xy, t, edges, boundary, wall_impedances, symmetry, edge_nodes, centres
         )
+        corners, traces, ends, physical_edge = self._wall_traces(edges, counts, boundary)
+        self.nedge = len(ends)
+        face = np.empty(self.nedge, int)
+        face[traces] = np.arange(len(t))[:, None]
         self.robin = []
-        # A boundary edge has exactly one adjacent material triangle.
-        face = np.empty(len(edges), int)
-        face[self.edge] = np.arange(len(t))[:, None]
         self.rim_faces = []
-        conductors = counts == 1
-        pec = conductors.copy()
+        conductors = boundary.copy()
+        pec = boundary[physical_edge]
         for i in np.flatnonzero(pec):
-            a, b = edges[i]
+            index = physical_edge[i]
+            a, b = edges[index]
             law = wall_impedances.get((a, b))
             if law == "pmc":
                 # Natural magnetic boundary. Neither an electric constraint
                 # nor a conductor contributing to the TEM voltage path.
-                pec[i] = conductors[i] = False
+                pec[i] = conductors[index] = False
             elif law is not None:
                 self.robin.append((i, np.linalg.norm(xy[b] - xy[a]), law))
                 self.rim_faces.append(face[i])
                 pec[i] = False
-        self._number_dofs(len(points), edges, pec, counts == 1)
+        self._number_dofs(corners, traces, ends, pec, boundary[physical_edge])
         self._build_shapes()
         self.mass = (2 * self.area * self.length**2)[:, None, None] * self.trace_mass
         self.port_xy = bary @ xy[t]
         if self.geometry is not None:
             self._map_shapes(jac)
             if self.robin:
-                selected = [i for i, _, _ in self.robin]
+                selected = [physical_edge[i] for i, _, _ in self.robin]
                 self._rim_mass(xy[edges[selected]], edge_nodes[selected])
         self.voltage_path = self._voltage_path(points, edges, conductors)
 
@@ -295,12 +301,43 @@ class ApertureFEM:
         self.et_mass = (et.T * (wt / speed / 2)[:, None]) @ et
         self.ez_mass = (ez.T * (wt * speed / 2)[:, None]) @ ez
 
-    def _number_dofs(self, nv, edges, pec, rim):
+    def _wall_traces(self, edges, counts, boundary):
+        """Separate field traces on opposite sides of an opaque, zero-thickness sheet.
+
+        Duplicate the edge samples. At a vertex, adjacent triangle corners
+        share one longitudinal value only if the material connects around
+        that vertex without crossing a wall. This keeps a free tip joined
+        and separates the two faces at an interior point of the strip.
+        """
+        sheets = np.flatnonzero(boundary & (counts == 2))
+        physical = np.arange(len(edges))
+        if not len(sheets):
+            return self.tri, self.edge, edges, physical
+
+        order = np.argsort(self.edge.ravel(), kind="stable")
+        first = np.cumsum(counts) - counts
+        second = order[first[sheets] + 1]
+        traces = self.edge.copy()
+        traces.flat[second] = len(edges) + np.arange(len(sheets))
+
+        # Orient each local pair by its original global vertex numbers.
+        corners = np.arange(self.tri.size).reshape(self.tri.shape)[:, self.pairs]
+        pairs = np.where(self.sign[..., None] > 0, corners, corners[..., ::-1]).reshape(-1, 2)
+        shared = first[~boundary]
+        left = pairs[order[shared]].ravel()
+        right = pairs[order[shared + 1]].ravel()
+        links = sparse.coo_matrix((np.ones(len(left)), (left, right)), shape=(self.tri.size,) * 2)
+        _, labels = connected_components(links, directed=False)
+        ends = labels[pairs[np.r_[order[first], second]]]
+        return labels.reshape(self.tri.shape), traces, ends, np.r_[physical, sheets]
+
+    def _number_dofs(self, corners, traces, edges, pec, rim):
         p, nt = self.order, len(self.tri)
+        nv = int(corners.max()) + 1
         # Globally orient edge polynomials by increasing endpoint number. A
         # reversed Whitney edge needs both the sign and the reversed controls.
         slots = np.arange(p)
-        edge = p * self.edge[..., None] + np.where(self.sign[..., None] > 0, slots, p - 1 - slots)
+        edge = p * traces[..., None] + np.where(self.sign[..., None] > 0, slots, p - 1 - slots)
         bubbles = np.arange(nt * p * (p - 1)).reshape(nt, -1)
         self.et = np.hstack((edge.reshape(nt, -1), p * self.nedge + bubbles))
         self.ne = p * self.nedge + bubbles.size
@@ -312,12 +349,12 @@ class ApertureFEM:
         for k, powers in enumerate(self.ref.powers):
             active = np.flatnonzero(powers)
             if len(active) == 1:
-                self.ez[:, k] = self.tri[:, active[0]]
+                self.ez[:, k] = corners[:, active[0]]
             elif len(active) == 2:
                 i = next(i for i, pair in enumerate(self.pairs) if set(pair) == set(active))
                 a, b = self.pairs[i]
                 slot = np.where(self.sign[:, i] > 0, powers[b], powers[a])
-                self.ez[:, k] = self.ez_line[self.edge[:, i], slot]
+                self.ez[:, k] = self.ez_line[traces[:, i], slot]
             else:
                 self.ez[:, k] = next_id + np.arange(nt)
                 next_id += nt

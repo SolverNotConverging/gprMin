@@ -20,7 +20,7 @@ from gprMax.materials import Material
 from gprMax.mode2d import mode2d_geometry
 
 
-def _patch(mode, axis, profile=None):
+def _patch(mode, axis, profile=None, origin=(0, 0, 0)):
     """Five triangles with an off-lattice cut on the lower side."""
     w = "xyz".index(axis)
     grid = FDTDGrid()
@@ -44,7 +44,9 @@ def _patch(mode, axis, profile=None):
         mode=mode2d_geometry(f"2D {mode}{axis}"),
     )
     points = np.array([[3, 3], [4.7, 3], [8, 3], [8, 7], [3, 7], [5, 5]])
-    points = (points + (2 if profile else 0)) * spacing
+    grid.domain_origin = np.asarray(origin)
+    u, v = (w + 1) % 3, (w + 2) % 3
+    points = (points + (2 if profile else 0)) * spacing + grid.domain_origin[[u, v]]
     edges = np.array([[0, 1], [1, 2], [2, 3], [3, 4], [4, 0]])
     tri = np.column_stack((edges, np.full(len(edges), 5)))
     mesh = SimpleNamespace(
@@ -59,6 +61,23 @@ def _patch(mode, axis, profile=None):
     )
     op = DGOperator2D(mesh, grid.dgtd, grid.materials, {}, 1.0, 1.0)
     return grid, op
+
+
+@pytest.mark.parametrize("mode, axis", [("TM", "x"), ("TE", "y"), ("TM", "z")])
+def test_world_translation_preserves_planar_exchange(mode, axis):
+    def build(origin):
+        grid, op = _patch(mode, axis, origin=origin)
+        return YeeCoupling2D(op, grid)
+
+    original = build((0, 0, 0))
+    shifted = build((-3.25, 1.5, -5.75))
+    for name in ("edge_ids", "h_ids", "lo", "hi"):
+        np.testing.assert_array_equal(getattr(original, name), getattr(shifted, name))
+    for name in ("sample_e", "sample_h"):
+        indices, matrix = getattr(original, name)
+        shifted_indices, shifted_matrix = getattr(shifted, name)
+        np.testing.assert_array_equal(indices, shifted_indices)
+        np.testing.assert_allclose(matrix.toarray(), shifted_matrix.toarray(), atol=2e-13)
 
 
 @pytest.mark.parametrize("axis", list("xyz"))

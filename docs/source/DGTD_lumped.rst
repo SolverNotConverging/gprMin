@@ -374,7 +374,7 @@ subgrids use ``/dgtd/<id>/``.
   and ``Itotal`` under ``tls/tl1``.
 
 Use ``valid_S11`` to select frequencies with sufficient incident signal
-and mesh resolution. For example, read the line spectrum from an open
+and a defined reflection coefficient. Read the line spectrum from an open
 standalone HDF5 file ``out``.
 
 .. code-block:: python
@@ -385,7 +385,7 @@ standalone HDF5 file ``out``.
    s11 = line["S11"][:][valid]
 
 For a subgrid, use ``out["dgtd/tls/tl1"]``. Inspect ``source_valid``
-and ``mesh_valid`` separately to see why a frequency was excluded.
+to check the drive strength and ``mesh_valid`` to assess spatial resolution.
 
 A short pulse can fall entirely between two output samples. For a gated
 drive or a solver that takes several steps per output interval, read
@@ -412,12 +412,16 @@ reference voltage. A 1 pF gap discharging by 1 V in 1 ps contributes
 A rise and fall within one interval can cancel. Use a shorter output
 interval to resolve both transitions.
 
-For lines, voltage sources and network port outputs, ``spectrum_limit=10``
-stops the reported spectrum at the mesh limit for ten polynomial intervals
-per shortest wavelength. Change this number to select a different resolution. Use
-``spectrum_limit="nyquist"`` to keep the full FFT including underresolved
-frequencies. This leaves the resolution mask in place. Filter impedance
-and admittance with ``valid_Zin`` and ``valid_Yin`` respectively.
+DGTD retains every non-negative FFT bin. By default, it warns when a
+frequency in the excited band has fewer than ten polynomial intervals
+per shortest material wavelength. The warning leaves S-parameters,
+impedance and gain available. Compare results on a finer mesh before
+drawing conclusions at these frequencies.
+
+Set ``spectrum_limit`` to change the warning threshold. Use
+``spectrum_limit="nyquist"`` to silence the warning while keeping the
+default ``mesh_valid`` diagnostic in the terminal spectrum. Select
+impedance and admittance with ``valid_Zin`` and ``valid_Yin``.
 A passive network can have a measurable impedance without a driven
 reflection coefficient.
 

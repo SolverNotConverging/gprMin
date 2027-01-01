@@ -27,10 +27,13 @@ coordinates and their generally non-diagonal power matrices.
 
 import logging
 import numbers
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
 import numpy as np
+
+from gprMax.grid.coordinates import domain_origin
 import numpy.typing as npt
 
 import gprMax.config as config
@@ -752,11 +755,7 @@ def model_port_output_registry(model: "Model") -> dict[str, PortOutputBinding]:
 
 
 def terminal_mesh_band(frequency, resolution, minimum):
-    """Return the resolution mask, last contiguous bin and limiting bin.
-
-    A numeric spectrum limit ends the band at the first unresolved positive
-    frequency. The Nyquist override retains the full axis with the same mask.
-    """
+    """Report mesh sampling and the first shortfall without truncating the FFT."""
     valid = resolution >= minimum
     invalid = np.flatnonzero((frequency > 0) & ~valid)
     if invalid.size:
@@ -764,11 +763,52 @@ def terminal_mesh_band(frequency, resolution, minimum):
     return valid, len(frequency) - 1, len(frequency) - 1
 
 
+def warn_port_mesh(port_id, frequency, mesh_valid, source_valid, minimum, units):
+    """Warn once per driven port, ignoring the unexcited high-frequency tail."""
+    affected = frequency[source_valid & ~mesh_valid]
+    if not affected.size:
+        return
+    band = f"{affected[0]:.6g} Hz"
+    if affected.size > 1:
+        band += f" to {affected[-1]:.6g} Hz"
+    name = f"Port {port_id!r}" if port_id else "Port"
+    warnings.warn(
+        f"{name} has a coarse mesh at {affected.size} excited "
+        f"{'frequency' if affected.size == 1 else 'frequencies'} ({band}). "
+        f"Sampling falls below {minimum:g} {units} per wavelength. "
+        "Results at these frequencies may be inaccurate. Check them on a finer mesh.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
+def _prepare_port_mesh(output, grid, count):
+    """Record Yee sampling diagnostics on the completed record's full FFT axis."""
+    frequency = np.fft.rfftfreq(count, d=grid.dt)
+    cells, materials = minimum_wavelength_sampling(grid, frequency)
+    mesh, last, limiting = terminal_mesh_band(frequency, cells, output.minimum_wavelength_cells)
+    output._full_mesh_valid = mesh
+    output._full_cells_per_wavelength = cells
+    output.nyquist_frequency = float(1 / (2 * grid.dt))
+    output.mesh_frequency_limit = float(frequency[last])
+    output.limiting_material = str(materials[limiting])
+    output.independent_frequency_resolution = float(1 / (count * grid.dt))
+
+
+def _port_mesh_diagnostics(output, frequency, source_valid, real_dtype):
+    mesh = output._full_mesh_valid
+    if output.spectrum_limit_mode != "nyquist":
+        warn_port_mesh(
+            output.output_id, frequency, mesh, source_valid, output.minimum_wavelength_cells, "cells"
+        )
+    return mesh, np.asarray(output._full_cells_per_wavelength, dtype=real_dtype)
+
+
 def validate_spectrum_limit(value) -> SpectrumLimit:
     """Validate the public spectrum-limit tagged value.
 
     A finite numeric value is interpreted as cells per shortest material
-    wavelength. The string ``"nyquist"`` is the explicit research override.
+    wavelength. For ports, ``"nyquist"`` suppresses the resolution warning.
     """
 
     if isinstance(value, str):
@@ -1045,7 +1085,7 @@ def _terminal_position(source, grid, *, gathered=False):
         return np.array(source.volume.centre, dtype=np.float64)
     if not gathered and hasattr(grid, "local_to_global"):
         return np.asarray(grid.local_to_global(source.coord), dtype=np.float64)
-    return np.asarray(source.coord * np.asarray((grid.dx, grid.dy, grid.dz)), dtype=np.float64)
+    return domain_origin(grid) + np.asarray(source.coord) * (grid.dx, grid.dy, grid.dz)
 
 
 class RationalNetworkPortOutput:
@@ -1135,20 +1175,7 @@ class RationalNetworkPortOutput:
     def _prepare_spectrum(self, grid: "FDTDGrid", count: int) -> None:
         """Match native FFT bins and mesh limits to the completed history."""
         self.aligned_samples = count
-        full_frequency = np.fft.rfftfreq(count, d=grid.dt)
-        cells, limiting_material = minimum_wavelength_sampling(grid, full_frequency)
-        mesh_valid_full, last_mesh_index, limiting_index = terminal_mesh_band(
-            full_frequency, cells, self.minimum_wavelength_cells
-        )
-        self._frequency_slice = (
-            slice(None) if self.spectrum_limit_mode == "nyquist" else slice(0, last_mesh_index + 1)
-        )
-        self._full_cells_per_wavelength = cells
-        self._full_mesh_valid = mesh_valid_full
-        self.nyquist_frequency = float(1 / (2 * grid.dt))
-        self.mesh_frequency_limit = float(full_frequency[last_mesh_index])
-        self.limiting_material = str(limiting_material[limiting_index])
-        self.independent_frequency_resolution = float(1 / (count * grid.dt))
+        _prepare_port_mesh(self, grid, count)
 
     def reset_run_state(self) -> None:
         """Clear derived output before a reused-geometry source-study case."""
@@ -1178,18 +1205,13 @@ class RationalNetworkPortOutput:
             dtype=real_dtype,
         )
 
-        frequency_full, total_voltage_full = engineering_rfft(
+        frequency, total_spectrum = engineering_rfft(
             total_voltage, grid.dt, time_offset=0.5 * grid.dt
         )
-        _, generator_full = engineering_rfft(generator_voltage, grid.dt, time_offset=0.5 * grid.dt)
-        _, network_current_full = engineering_rfft(
+        _, generator_spectrum = engineering_rfft(generator_voltage, grid.dt, time_offset=0.5 * grid.dt)
+        _, network_current_spectrum = engineering_rfft(
             network_current, grid.dt, time_offset=0.5 * grid.dt
         )
-        selection = self._frequency_slice
-        frequency = frequency_full[selection]
-        total_spectrum = total_voltage_full[selection]
-        generator_spectrum = generator_full[selection]
-        network_current_spectrum = network_current_full[selection]
 
         omega_discrete = (2 / grid.dt) * np.tan(np.pi * frequency * grid.dt)
         gap_admittance = np.asarray(
@@ -1229,9 +1251,8 @@ class RationalNetworkPortOutput:
             if self.terminal.excited
             else np.zeros(frequency.shape, dtype=bool)
         )
-        mesh_valid = np.asarray(self._full_mesh_valid[selection], dtype=bool)
-        cells_per_wavelength = np.asarray(
-            self._full_cells_per_wavelength[selection], dtype=real_dtype
+        mesh_valid, cells_per_wavelength = _port_mesh_diagnostics(
+            self, frequency, source_valid, real_dtype
         )
         nyquist = np.isclose(
             frequency,
@@ -1240,9 +1261,9 @@ class RationalNetworkPortOutput:
             atol=0,
         )
         gap_correction_valid = ~(nyquist & (self.gap_capacitance != 0))
-        valid_s11 = mesh_valid & gap_correction_valid & source_valid & s11_defined
-        valid_zin = mesh_valid & gap_correction_valid & zin_defined
-        valid_yin = mesh_valid & gap_correction_valid & yin_defined
+        valid_s11 = gap_correction_valid & source_valid & s11_defined
+        valid_zin = gap_correction_valid & zin_defined
+        valid_yin = gap_correction_valid & yin_defined
 
         trace_peak = float(np.max(np.abs(total_voltage), initial=0.0))
         tail_count = max(1, total_voltage.size // 20)
@@ -1626,40 +1647,7 @@ class VoltageSourcePortMonitor:
         # still pair adjacent E samples at half steps and need N-1 samples.
         nsamples = count if self.hard_source else count - 1
         self.aligned_samples = nsamples
-        full_frequency = np.fft.rfftfreq(nsamples, d=grid.dt)
-        cells, limiting_material = minimum_wavelength_sampling(grid, full_frequency)
-        mesh_valid_full, last_mesh_index, limiting_index = terminal_mesh_band(
-            full_frequency, cells, self.minimum_wavelength_cells
-        )
-
-        self.nyquist_frequency = float(1 / (2 * grid.dt))
-        self.mesh_frequency_limit = float(full_frequency[last_mesh_index])
-        self.limiting_material = str(limiting_material[limiting_index])
-        self.independent_frequency_resolution = float(1 / (nsamples * grid.dt))
-        self._full_cells_per_wavelength = cells
-        self._full_mesh_valid = mesh_valid_full
-        if self.spectrum_limit_mode == "nyquist":
-            self._frequency_slice = slice(None)
-            log = logger.warning
-            message = (
-                f"Voltage-source port {self.output_id!r}: full native spectrum 0--"
-                f"{full_frequency[-1]:g} Hz requested (Nyquist research override); "
-                f"advisory lambda/{self.minimum_wavelength_cells:g} limit "
-                f"{self.mesh_frequency_limit:g} Hz in material "
-                f"{self.limiting_material!r}."
-            )
-        else:
-            self._frequency_slice = slice(0, last_mesh_index + 1)
-            log = logger.info
-            message = (
-                f"Voltage-source port {self.output_id!r}: spectrum 0--"
-                f"{self.mesh_frequency_limit:g} Hz, lambda/"
-                f"{self.minimum_wavelength_cells:g} mesh limit in material "
-                f"{self.limiting_material!r}; native df "
-                f"{self.independent_frequency_resolution:g} Hz; Nyquist "
-                f"{self.nyquist_frequency:g} Hz."
-            )
-        log(message)
+        _prepare_port_mesh(self, grid, nsamples)
 
     def finalise(self, grid: "FDTDGrid") -> VoltageSourcePortResult:
         """Calculate voltage waves, corrected S11, Zin, and Yin."""
@@ -1706,19 +1694,15 @@ class VoltageSourcePortMonitor:
             dtype=real_dtype,
         )
 
-        frequency_full, total_spectrum_full = engineering_rfft(
+        frequency, total_spectrum = engineering_rfft(
             total_voltage, grid.dt, time_offset=0.5 * grid.dt
         )
-        generator_frequency, generator_spectrum_full = engineering_rfft(
+        generator_frequency, generator_spectrum = engineering_rfft(
             generator_voltage, grid.dt, time_offset=0.5 * grid.dt
         )
-        if not np.array_equal(frequency_full, generator_frequency):
+        if not np.array_equal(frequency, generator_frequency):
             raise RuntimeError("port voltage transforms produced inconsistent frequencies")
 
-        selection = self._frequency_slice
-        frequency = frequency_full[selection]
-        total_spectrum = total_spectrum_full[selection]
-        generator_spectrum = generator_spectrum_full[selection]
         incident_spectrum = np.asarray(0.5 * generator_spectrum, dtype=complex_dtype)
         reflected_source = np.asarray(total_spectrum - incident_spectrum, dtype=complex_dtype)
         s11_source, source_defined = _safe_complex_divide(
@@ -1748,10 +1732,7 @@ class VoltageSourcePortMonitor:
         s11, gap_correction_valid = correct_s11_for_parallel_gap(
             s11_source, gap_correction, complex_dtype
         )
-        exact_nyquist_included = (
-            self.aligned_samples % 2 == 0 and frequency.size == frequency_full.size
-        )
-        if self.gap_capacitance != 0 and exact_nyquist_included:
+        if self.gap_capacitance != 0 and self.aligned_samples % 2 == 0:
             gap_correction_valid[-1] = False
             s11[-1] = np.nan + 1j * np.nan
 
@@ -1759,11 +1740,10 @@ class VoltageSourcePortMonitor:
         zin, zin_defined = impedance_from_s11(s11, self.reference_impedance, complex_dtype)
         yin, yin_defined = admittance_from_s11(s11, self.reference_impedance, complex_dtype)
 
-        mesh_valid = np.asarray(self._full_mesh_valid[selection], dtype=bool)
-        cells_per_wavelength = np.asarray(
-            self._full_cells_per_wavelength[selection], dtype=real_dtype
+        mesh_valid, cells_per_wavelength = _port_mesh_diagnostics(
+            self, frequency, source_valid, real_dtype
         )
-        valid_s11 = mesh_valid & source_valid & gap_correction_valid
+        valid_s11 = source_valid & gap_correction_valid
         valid_zin = valid_s11 & zin_defined
         valid_yin = valid_s11 & yin_defined
 
@@ -1850,20 +1830,18 @@ class VoltageSourcePortMonitor:
             dtype=real_dtype,
         )
 
-        frequency_full, total_spectrum_full = engineering_rfft(
+        frequency, total_spectrum = engineering_rfft(
             total_voltage,
             grid.dt,
             time_offset=self.hard_voltage_time_offset,
         )
-        _, loop_spectrum_full = engineering_rfft(
+        _, loop_spectrum = engineering_rfft(
             loop_current,
             grid.dt,
             time_offset=self.hard_current_time_offset,
         )
-        selection = self._frequency_slice
-        frequency = frequency_full[selection]
-        total_spectrum = np.asarray(total_spectrum_full[selection], dtype=complex_dtype)
-        loop_spectrum = np.asarray(loop_spectrum_full[selection], dtype=complex_dtype)
+        total_spectrum = np.asarray(total_spectrum, dtype=complex_dtype)
+        loop_spectrum = np.asarray(loop_spectrum, dtype=complex_dtype)
 
         gap_admittance = _hard_source_gap_admittance(
             self,
@@ -1893,7 +1871,7 @@ class VoltageSourcePortMonitor:
             _, reaction = engineering_rfft(
                 self._hard_terminal_current, grid.dt, time_offset=self.hard_current_time_offset
             )
-            terminal_current = np.asarray(reaction[selection], dtype=complex_dtype)
+            terminal_current = np.asarray(reaction, dtype=complex_dtype)
 
         source_current = terminal_current if self.volume else np.asarray(
             loop_spectrum + gap_admittance * total_spectrum, dtype=complex_dtype
@@ -1940,12 +1918,11 @@ class VoltageSourcePortMonitor:
         gap_correction = np.asarray(self.reference_impedance * gap_admittance, dtype=complex_dtype)
         gap_correction_valid = np.ones(frequency.shape, dtype=bool)
 
-        mesh_valid = np.asarray(self._full_mesh_valid[selection], dtype=bool)
-        cells_per_wavelength = np.asarray(
-            self._full_cells_per_wavelength[selection], dtype=real_dtype
+        mesh_valid, cells_per_wavelength = _port_mesh_diagnostics(
+            self, frequency, source_valid, real_dtype
         )
         source_plane_valid = source_plane_defined & zin_source_defined
-        valid_s11 = mesh_valid & source_valid & gap_correction_valid
+        valid_s11 = source_valid & gap_correction_valid
         valid_zin = valid_s11 & zin_defined
         valid_yin = valid_s11 & yin_defined
 
@@ -2165,7 +2142,7 @@ class TransmissionLinePortOutput:
         return f"tl{self.source_index}"
 
     def prepare(self, grid: "FDTDGrid") -> None:
-        """Calculate the native frequency axis and mesh-valid output band."""
+        """Calculate mesh sampling on the native frequency axis."""
 
         if grid.iterations < 2:
             raise ValueError(
@@ -2177,43 +2154,13 @@ class TransmissionLinePortOutput:
             raise ValueError(f"Transmission line {self.output_id!r} has an invalid spatial step")
 
         nsamples = int(grid.iterations)
-        full_frequency = np.fft.rfftfreq(nsamples, d=grid.dt)
-        cells, limiting_material = minimum_wavelength_sampling(grid, full_frequency)
-        mesh_valid_full, last_mesh_index, limiting_index = terminal_mesh_band(
-            full_frequency, cells, self.minimum_wavelength_cells
-        )
-
         self.nsamples = nsamples
         self.volume = getattr(self.source, "volume_edges", None) is not None
         if self.volume:
             self.source_position = _terminal_position(self.source, grid)
             self.area = self.source.volume.area
         self.reference_impedance = float(self.source.resistance)
-        self.nyquist_frequency = float(1 / (2 * grid.dt))
-        self.mesh_frequency_limit = float(full_frequency[last_mesh_index])
-        self.limiting_material = str(limiting_material[limiting_index])
-        self.independent_frequency_resolution = float(1 / (nsamples * grid.dt))
-        self._full_cells_per_wavelength = cells
-        self._full_mesh_valid = mesh_valid_full
-        if self.spectrum_limit_mode == "nyquist":
-            self._frequency_slice = slice(None)
-            logger.warning(
-                f"Transmission line {self.output_id!r}: full native spectrum 0--"
-                f"{full_frequency[-1]:g} Hz requested (Nyquist research override); "
-                f"advisory lambda/{self.minimum_wavelength_cells:g} limit "
-                f"{self.mesh_frequency_limit:g} Hz in material "
-                f"{self.limiting_material!r}."
-            )
-        else:
-            self._frequency_slice = slice(0, last_mesh_index + 1)
-            logger.info(
-                f"Transmission line {self.output_id!r}: automatic S11/Zin spectrum "
-                f"0--{self.mesh_frequency_limit:g} Hz, lambda/"
-                f"{self.minimum_wavelength_cells:g} mesh limit in material "
-                f"{self.limiting_material!r}; native df "
-                f"{self.independent_frequency_resolution:g} Hz; Nyquist "
-                f"{self.nyquist_frequency:g} Hz."
-            )
+        _prepare_port_mesh(self, grid, nsamples)
         self.dt = float(grid.dt)
         self.prepared = True
 
@@ -2269,23 +2216,17 @@ class TransmissionLinePortOutput:
         if self.volume:
             incident, voltage = self._matched_voltages()
         offset = -0.5 * grid.dt if self.volume else 0.0
-        frequency_full, incident_voltage_full = engineering_rfft(incident, grid.dt, time_offset=offset)
-        _, total_voltage_full = engineering_rfft(voltage, grid.dt, time_offset=offset)
+        frequency, incident_voltage = engineering_rfft(incident, grid.dt, time_offset=offset)
+        _, total_voltage = engineering_rfft(voltage, grid.dt, time_offset=offset)
         # Index n stores I at (n - 1/2) dt. Applying the physical sample-time
         # offset here preserves all N samples and the voltage FFT grid.
-        _, incident_current_full = engineering_rfft(
+        _, incident_current = engineering_rfft(
             histories["Iinc"], grid.dt, time_offset=-0.5 * grid.dt
         )
-        _, total_current_full = engineering_rfft(
+        _, total_current = engineering_rfft(
             histories["Itotal"], grid.dt, time_offset=-0.5 * grid.dt
         )
 
-        selection = self._frequency_slice
-        frequency = frequency_full[selection]
-        incident_voltage = incident_voltage_full[selection]
-        total_voltage = total_voltage_full[selection]
-        incident_current = incident_current_full[selection]
-        total_current = total_current_full[selection]
         reflected_voltage = np.asarray(total_voltage - incident_voltage, dtype=complex_dtype)
         s11, source_defined = _safe_complex_divide(
             reflected_voltage, incident_voltage, complex_dtype
@@ -2338,11 +2279,10 @@ class TransmissionLinePortOutput:
             terminal_voltage_current, terminal_current, complex_dtype
         )
 
-        mesh_valid = np.asarray(self._full_mesh_valid[selection], dtype=bool)
-        cells_per_wavelength = np.asarray(
-            self._full_cells_per_wavelength[selection], dtype=real_dtype
+        mesh_valid, cells_per_wavelength = _port_mesh_diagnostics(
+            self, frequency, source_valid, real_dtype
         )
-        valid_s11 = mesh_valid & source_valid
+        valid_s11 = source_valid
         valid_zin = valid_s11 & zin_defined
         valid_yin = valid_s11 & yin_defined
         valid_s11_current = valid_s11 & line_propagation_valid & s11_current_defined
@@ -2569,7 +2509,7 @@ class MagneticFrillPortOutput:
         return f"frill{self.source_index}"
 
     def prepare(self, grid: "FDTDGrid") -> None:
-        """Calculate the native frequency axis and mesh-valid output band."""
+        """Calculate mesh sampling on the native frequency axis."""
 
         if grid.iterations < 2:
             raise ValueError(
@@ -2579,39 +2519,9 @@ class MagneticFrillPortOutput:
             raise ValueError(f"Magnetic frill source {self.output_id!r} has an invalid Z0")
 
         nsamples = int(grid.iterations)
-        full_frequency = np.fft.rfftfreq(nsamples, d=grid.dt)
-        cells, limiting_material = minimum_wavelength_sampling(grid, full_frequency)
-        mesh_valid_full, last_mesh_index, limiting_index = terminal_mesh_band(
-            full_frequency, cells, self.minimum_wavelength_cells
-        )
-
         self.nsamples = nsamples
         self.reference_impedance = float(self.source.Z0)
-        self.nyquist_frequency = float(1 / (2 * grid.dt))
-        self.mesh_frequency_limit = float(full_frequency[last_mesh_index])
-        self.limiting_material = str(limiting_material[limiting_index])
-        self.independent_frequency_resolution = float(1 / (nsamples * grid.dt))
-        self._full_cells_per_wavelength = cells
-        self._full_mesh_valid = mesh_valid_full
-        if self.spectrum_limit_mode == "nyquist":
-            self._frequency_slice = slice(None)
-            logger.warning(
-                f"Magnetic frill source {self.output_id!r}: full native spectrum "
-                f"0--{full_frequency[-1]:g} Hz requested (Nyquist research "
-                f"override); advisory lambda/{self.minimum_wavelength_cells:g} "
-                f"limit {self.mesh_frequency_limit:g} Hz in material "
-                f"{self.limiting_material!r}."
-            )
-        else:
-            self._frequency_slice = slice(0, last_mesh_index + 1)
-            logger.info(
-                f"Magnetic frill source {self.output_id!r}: automatic S11/Zin "
-                f"spectrum 0--{self.mesh_frequency_limit:g} Hz, lambda/"
-                f"{self.minimum_wavelength_cells:g} mesh limit in material "
-                f"{self.limiting_material!r}; native df "
-                f"{self.independent_frequency_resolution:g} Hz; Nyquist "
-                f"{self.nyquist_frequency:g} Hz."
-            )
+        _prepare_port_mesh(self, grid, nsamples)
         self.dt = float(grid.dt)
         self.prepared = True
 
@@ -2642,21 +2552,16 @@ class MagneticFrillPortOutput:
         # Hyun equations (9)-(11): voltage is at integer time and Itot is
         # averaged from the adjacent magnetic half steps to the same time.
         time_offset = 0.0
-        frequency_full, incident_voltage_full = engineering_rfft(
+        frequency, incident_voltage = engineering_rfft(
             histories["Vinc"], grid.dt, time_offset=time_offset
         )
-        _, total_voltage_full = engineering_rfft(
+        _, total_voltage = engineering_rfft(
             histories["Vtotal"], grid.dt, time_offset=time_offset
         )
-        _, total_current_full = engineering_rfft(
+        _, total_current = engineering_rfft(
             histories["Itot"], grid.dt, time_offset=time_offset
         )
 
-        selection = self._frequency_slice
-        frequency = frequency_full[selection]
-        incident_voltage = incident_voltage_full[selection]
-        total_voltage = total_voltage_full[selection]
-        total_current = total_current_full[selection]
         reflected_voltage = np.asarray(total_voltage - incident_voltage, dtype=complex_dtype)
         s11, source_defined = _safe_complex_divide(
             reflected_voltage, incident_voltage, complex_dtype
@@ -2676,11 +2581,10 @@ class MagneticFrillPortOutput:
         zin, zin_defined = impedance_from_s11(s11, self.reference_impedance, complex_dtype)
         yin, yin_defined = admittance_from_s11(s11, self.reference_impedance, complex_dtype)
 
-        mesh_valid = np.asarray(self._full_mesh_valid[selection], dtype=bool)
-        cells_per_wavelength = np.asarray(
-            self._full_cells_per_wavelength[selection], dtype=real_dtype
+        mesh_valid, cells_per_wavelength = _port_mesh_diagnostics(
+            self, frequency, source_valid, real_dtype
         )
-        valid_s11 = mesh_valid & source_valid
+        valid_s11 = source_valid
         valid_zin = valid_s11 & zin_defined
         valid_yin = valid_s11 & yin_defined
 

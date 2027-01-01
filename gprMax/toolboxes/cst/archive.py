@@ -7,6 +7,7 @@ import operator
 import re
 import struct
 import zlib
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -89,7 +90,21 @@ def _model_history(data, params):
     return dict(general=general, history=history)
 
 
-def read_history(path, *, picks=None, saved_bodies=None):
+@dataclass(frozen=True)
+class EmbeddedSTEP:
+    """Location of one STEP record. Decode only when a STEP.Read uses it."""
+
+    project: Path
+    offset: int
+    header: tuple
+
+    def read(self):
+        with self.project.open("rb") as stream:
+            stream.seek(self.offset)
+            return _record_data(stream, *self.header)
+
+
+def read_history(path, *, picks=None, saved_bodies=None, step_files=None):
     """Read stored/deflated CST DE records, checking lengths and CRC."""
     records = {}
     legacy = {}
@@ -103,6 +118,13 @@ def read_history(path, *, picks=None, saved_bodies=None):
             stream.seek(extra, 1)
             if flags & 9:
                 raise ValueError("Unsupported CST record flags")
+            if step_files is not None and name.startswith(b"Model/3D/") and name.lower().endswith((b".stp", b".step")):
+                key = name[len(b"Model/3D/"):].lower()
+                if key in step_files:
+                    raise ValueError(f"Duplicate CST STEP record {name!r}")
+                step_files[key] = EmbeddedSTEP(Path(path), stream.tell(), (name, method, crc, size, raw))
+                stream.seek(size, 1)
+                continue
             if name in (_LEGACY, _LEGACY_PARAMETERS):
                 # Current archives often store both formats. Only decode
                 # the text if the primary JSON history is absent.
@@ -191,6 +213,17 @@ def _parsed(expression):
     source = expression.strip().casefold().replace("^", "**").replace("<>", "!=")
     source = re.sub(r"(?<![<>=!])=(?!=)", "==", source)
     source = re.sub(r"\bmod\b", "%", source)
+    # CST permits lambda as a wavelength parameter. Give it a temporary
+    # identifier only while Python parses the restricted arithmetic grammar.
+    if re.search(r"\blambda\b", source):
+        alias = "_lambda"
+        while alias in source:
+            alias += "_"
+        tree = ast.parse(re.sub(r"\blambda\b", alias, source), mode="eval").body
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id == alias:
+                node.id = "lambda"
+        return tree
     return ast.parse(source, mode="eval").body
 
 

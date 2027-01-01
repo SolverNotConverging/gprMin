@@ -7,6 +7,8 @@ from functools import partial
 
 import numpy as np
 
+from gprMax.grid.coordinates import domain_origin, world_position
+
 from gprMax import config
 
 from . import refinement
@@ -113,7 +115,7 @@ def _advance(model, scene, active):
         *scene.grid_objects,
         *(obj for region in grid.dgtd_regions for obj in region.children),
     ]
-    bounds = np.array([np.zeros(3), np.asarray(grid.size) * grid.dl])
+    bounds = np.array([domain_origin(grid), world_position(grid, grid.size)])
     pilots = {}
     for owner in owners(grid):
         key = owner.dgtd_region.id

@@ -415,20 +415,23 @@ Pick.PickFaceFromId "part:body","76"
                 "straight-curve $-1 -1 -1 $-1 0 0 0 1 0 0 1 I I",
             ]
         )
-    attr = "name_attrib-gen-attrib" if version == 3300 else "named_attribute-st-attrib"
+    attr = "name_attrib-gen-attrib" if version >= 2900 else "named_attribute-st-attrib"
     for owner, n in ((5, 89), (4, 97), (0, 76)):
         records.append(f"{attr} $-1 -1 $-1 $-1 ${owner} @{len(name) + 1} n{name}")
         for label, value in (("backwd_id", n), ("backwd_blockNumber", step)):
             records.append(
                 f"integer_attrib-name_attrib-gen-attrib $-1 -1 $-1 $-1 ${owner} @{len(label)} {label} {value}"
             )
-    scale = "1 1e-6 1e-10\nT\n" if version == 3300 else "1000 1e-6 1e-10\n"
+    scale = "1 1e-6 1e-10\nT\n" if version >= 2900 else "1000 1e-6 1e-10\n"
     data = f"{version} 0 1 0\nTest\n{scale}" + "".join(record + " #\n" for record in records)
+    if version == 3200:
+        # Wrapping a logical record must not shift later vertex and edge IDs.
+        data = data.replace("straight-curve $-1", "straight-curve\n $-1", 1)
     source.write_bytes(_record(b"Model/3D/Model.bwc", data.encode("ascii"), 8) + source.read_bytes())
     return source
 
 
-@pytest.mark.parametrize("version", [2300, 2400, 3300])
+@pytest.mark.parametrize("version", [2300, 2400, 2900, 3000, 3100, 3200, 3300, 3400, 3500])
 def test_saved_picks_bind_only_to_the_rebuilt_topology(tmp_path, version):
     from gprMax.toolboxes.cst import read_geometry
 
@@ -468,3 +471,38 @@ def test_saved_half_circle_matches_two_quarters_without_changing_topology():
     recover(result, "Face", 10, [face(6)])
     assert centre(result.find("Face", 10))[2] == pytest.approx(3)
     assert all(a.IsEqual(b) for a, b in zip(occ.parts(shape, "Edge"), original, strict=True))
+
+
+def test_saved_profile_unifies_only_the_matching_coplanar_faces():
+    from gprMax.cad import occ
+    from gprMax.toolboxes.cst.saved_picks import Selection, _boundary, recover
+    from gprMax.toolboxes.cst.topology import Body
+
+    # A segmented bottom edge leaves three side faces after extrusion.
+    points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (4, 0, 0), (4, 1, 0), (0, 1, 0)]
+    shape = occ.extrude(occ.face(occ.polygon(points)), np.array([0, 0, 3]))
+    source = Body(shape)
+    original = list(occ.parts(shape, "Face"))
+    assert len(original) == 8
+
+    def side(width):
+        face = occ.face(occ.polygon([(0, 0, 0), (width, 0, 0), (width, 0, 3), (0, 0, 3)]))
+        return Selection(_boundary(face, "Face"))
+
+    recover(source, "Face", 75, [side(3.9)])
+    assert not source.profiles
+    recover(source, "Face", 75, [side(4)])
+    assert occ.properties(source.profile(75), 2)[0] == pytest.approx(12)
+    assert 75 not in source.faces
+    assert all(a.IsEqual(b) for a, b in zip(occ.parts(shape, "Face"), original, strict=True))
+
+
+def test_disabled_history_caption_keeps_saved_selections_in_step(tmp_path):
+    from gprMax.toolboxes.cst.archive import read_history
+    from gprMax.toolboxes.cst.project import parse_project
+
+    refs = {}
+    params, history = read_history(_saved_corner(tmp_path, step=3), picks=refs)
+    history["history"].insert(0, dict(type="vba", code=["''@ disabled operation", "'With Port", "'End With"]))
+    result = parse_project(params, history, saved_picks=refs, geometry_only=True)
+    assert result.solids["part:cap"].volume * 1e9 == pytest.approx(117)

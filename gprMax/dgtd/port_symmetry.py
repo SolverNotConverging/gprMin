@@ -72,7 +72,7 @@ class ApertureSymmetry:
     tolerance = 1e-9
 
     def __init__(
-        self, xy, triangles, edges, counts, walls, requested, edge_nodes=None, centres=None
+        self, xy, triangles, edges, boundary_mask, walls, requested, edge_nodes=None, centres=None
     ):
         self.required = symmetry_order(requested)
         self.requested = requested
@@ -83,7 +83,7 @@ class ApertureSymmetry:
         self.mirrors = []
         if self.required == 0:
             return
-        rim = edges[counts == 1]
+        rim = edges[boundary_mask]
         ids = np.unique(rim)
         self.center = xy[ids].mean(axis=0)
         self.xy = xy - self.center

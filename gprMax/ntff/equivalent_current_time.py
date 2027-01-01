@@ -92,6 +92,7 @@ class EquivalentCurrentTimeMonitor:
         device_backend=None,
         mpi_grid=None,
         quadrature=None,
+        grid_origin=(0.0, 0.0, 0.0),
     ):
         self.name = name
         self.mpi_grid = mpi_grid
@@ -166,6 +167,9 @@ class EquivalentCurrentTimeMonitor:
 
         if quadrature is None:
             self._yee_quadrature()
+            # Only the propagation distances use physical coordinates.
+            # MPI ownership and Yee interpolation use local grid indices.
+            self.positions = _readonly(self.positions + np.asarray(grid_origin, dtype=self.real_dtype), self.real_dtype)
         else:
             self.positions, self.normals, self.area_weights = (
                 _readonly(v, self.real_dtype) for v in quadrature

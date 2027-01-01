@@ -130,8 +130,8 @@ def test_passive_network_keeps_signed_power_and_resolution_mask(tmp_path):
         assert not np.any(result.incident_power_per_port[1])
         assert result.accepted_power_per_port[1, 0] == pytest.approx(-.00125)
         np.testing.assert_array_equal(result.mesh_valid, [True, False])
-        np.testing.assert_array_equal(result.gain_valid, [True, False])
-        np.testing.assert_array_equal(result.realized_gain_valid, [True, False])
+        np.testing.assert_array_equal(result.gain_valid, [True, True])
+        np.testing.assert_array_equal(result.realized_gain_valid, [True, True])
         for group in (source, load):
             group.attrs["SpectrumLimitMode"] = "nyquist"
         assert port_metrics(h5, request, [1.3], op=op).gain_valid[0]

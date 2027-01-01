@@ -379,3 +379,33 @@ End With
 def test_missing_solid_in_boolean_reports_history_step_even_without_cad():
     with pytest.raises(ValueError, match="history step 1.*Unknown CST solid 'part:missing'"):
         geometry('Solid.Add "part:missing","part:other"')
+
+
+def test_split_monitor_arrays_and_wavelength_parameter():
+    lines = [
+        "Option Base 1",
+        "Dim freqs() As String",
+        'Dim values As String',
+        'values = "2;3;5"',
+        'freqs = Split(values, ";")',
+        'For n = LBound(freqs) To UBound(freqs)',
+        'Monitor.MonitorValue freqs (n)',
+        'Next',
+    ]
+    assert list(statements(lines, {}, 0.001, 1e9)) == [f'Monitor.MonitorValue "{v}"' for v in (2, 3, 5)]
+    assert evaluate("Lambda / 4 + _lambda", {"lambda": 4, "_lambda": 2}) == 3
+
+
+def test_geometry_only_drops_port_picks_but_keeps_modelling_picks():
+    pick = 'Pick.PickEndpointFromId "missing:body", "3"'
+
+    def replay(consumer):
+        return parse_project(
+            {}, dict(general=dict(length="mm"), history=[
+                dict(type="vba", code=[pick]), dict(type="vba", code=consumer.splitlines())
+            ]), geometry_only=True,
+        )
+
+    assert not replay("With Port\n.Reset\nEnd With").solids
+    with pytest.raises(ValueError, match="Unknown CST solid"):
+        replay('WCS.AlignWCSWithSelected "Point"')

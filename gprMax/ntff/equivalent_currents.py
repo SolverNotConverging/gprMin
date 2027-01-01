@@ -197,7 +197,7 @@ def collocate_love_currents(
             magnetic[:, :, component_axis] = _collocate_tangential_component(
                 surface_data[MAGNETIC_COMPONENTS[component_axis]], face_id
             )
-        all_positions.append(positions)
+        all_positions.append(positions + np.asarray(first.surface.grid_origin, dtype=real_dtype))
         all_normals.append(normals)
         all_areas.append(areas)
         all_electric_current.append(np.cross(normals[np.newaxis, :, :], magnetic))

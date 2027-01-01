@@ -108,9 +108,9 @@ class Triangle(GeometryUserObject):
         # Resolve an invariant-axis triangle and its thickness as a slab.
         for axis in range(3):
             if math.isinf(up1[axis]) and math.isinf(up2[axis]) and math.isinf(up3[axis]):
-                up1 = tuple(0.0 if i == axis else v for i, v in enumerate(up1))
-                up2 = tuple(0.0 if i == axis else v for i, v in enumerate(up2))
-                up3 = tuple(0.0 if i == axis else v for i, v in enumerate(up3))
+                up1 = tuple(uip.origin[i] if i == axis else v for i, v in enumerate(up1))
+                up2 = tuple(uip.origin[i] if i == axis else v for i, v in enumerate(up2))
+                up3 = tuple(uip.origin[i] if i == axis else v for i, v in enumerate(up3))
                 if math.isinf(thickness):
                     thickness = grid.dl[axis] * (grid.nx, grid.ny, grid.nz)[axis]
                 break

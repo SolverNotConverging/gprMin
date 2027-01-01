@@ -267,6 +267,19 @@ def test_polygon_as_conductor_contact_limits_width_on_both_contours():
     assert contact_width(wall.shape(), a, b, 2, side=0, width=0.002) == pytest.approx(0.00125)
 
 
+@pytest.mark.parametrize("as_assembly", [False, True])
+def test_circular_wire_contacts_bound_the_line_support(as_assembly):
+    domain = g.DGTDDomain((-0.01,) * 3, (0.01,) * 3)
+    domain.add(g.DGTDMesh(max_frequency=3e9))
+    for i, sign in enumerate((-1, 1)):
+        rod = g.cad.Cylinder((0, 0, sign * mm), (0, 0, sign * 7 * mm), 1.25 * mm, material_id="pec")
+        domain.add(g.cad.Assembly().add(rod, name=f"rod_{i}") if as_assembly else rod)
+    domain.add(g.Waveform(wave_type="ricker", freq=3e9, amp=1, id="pulse"))
+    domain.add(g.TransmissionLine(p1=(0, 0, -mm), p2=(0, 0, mm), resistance=50, radius=0.4 * mm, waveform_id="pulse"))
+    (column,) = domain.make_spec().terminal_columns
+    assert column[2:] == pytest.approx((0.4 * mm, 0.9 * 1.25 * mm))
+
+
 @pytest.mark.parametrize("z", [-2, 2])
 def test_sheared_perforated_polygon_retains_planes_and_oriented_caps(z):
     from gprMax.cad import occ

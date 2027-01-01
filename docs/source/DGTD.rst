@@ -43,12 +43,12 @@ Choosing a solver
 
    **Prerequisites and platform limits**
 
-   The standard installation includes DGTD. pip installs Gmsh wheels
+   Install ``gprMax[dgtd]`` for DGTD meshing. This extra installs Gmsh
    on x86-64 Linux and Windows and on Intel and Apple Silicon Macs.
    Minimal Linux installations may need ``libGLU.so.1``. On ARM Linux,
-   install the Gmsh Python module separately. For CAD modelling, STEP
-   import or CST replay, install one of the equivalent extras
-   ``gprMax[cad]``, ``gprMax[step]`` or ``gprMax[cst]``.
+   install the Gmsh Python module separately. For :doc:`CAD` workflows,
+   including STEP import, use ``gprMax[cad,dgtd]``. The ``gprMax[cst]``
+   extra includes the CAD tools and the mesher.
    See :doc:`DGTD_performance` for the ``cuda``,
    ``metal`` and ``mpi`` extras. Distributed DGTD requires fixed-duration
    RK4, native precision and either a triangular mesh or straight

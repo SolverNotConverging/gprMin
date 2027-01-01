@@ -59,9 +59,15 @@ packaged_example_files = _packaging_config.packaged_example_files
 MIN_PYTHON_VERSION = (3, 11)
 MAX_PYTHON_VERSION = (3, 14)
 
-# All three entry points use the same optional Open CASCADE Python binding.
 # CST project replay is bundled with gprMax and uses no vendor Python API.
 CAD_REQUIREMENTS = ["cadquery-ocp-novtk>=7.9"]
+DGTD_REQUIREMENTS = [
+    # Gmsh publishes binary wheels for these targets. A source
+    # build of the Yee solver must also work without a Gmsh wheel.
+    "gmsh>=4.11; (sys_platform == 'linux' and platform_machine == 'x86_64') "
+    "or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')) "
+    "or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64'))",
+]
 
 if not MIN_PYTHON_VERSION <= sys.version_info[:2] < MAX_PYTHON_VERSION:
     sys.exit(
@@ -259,11 +265,6 @@ def main():
             install_requires=[
                 "colorama",
                 "cython",
-                # Gmsh publishes binary wheels for these targets. A source
-                # build of the Yee solver must also work without a Gmsh wheel.
-                "gmsh>=4.11; (sys_platform == 'linux' and platform_machine == 'x86_64') "
-                "or (sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')) "
-                "or (sys_platform == 'darwin' and (platform_machine == 'arm64' or platform_machine == 'x86_64'))",
                 "h5py",
                 "humanize",
                 "jinja2",
@@ -290,8 +291,8 @@ def main():
                 "mpi-fractals": ["mpi4py", "mpi4py-fft"],
                 "marimo": ["marimo>=0.23.8", "plotly>=6.1.1", "kaleido>=1.0"],
                 "cad": CAD_REQUIREMENTS,
-                "step": CAD_REQUIREMENTS,
-                "cst": CAD_REQUIREMENTS,
+                "dgtd": DGTD_REQUIREMENTS,
+                "cst": CAD_REQUIREMENTS + DGTD_REQUIREMENTS,
             },
             ext_modules=extensions,
             packages=distribution_packages(),

@@ -14,16 +14,19 @@ from gprMax.dgtd.operator import read_mesh
 STEP = ASSEMBLY / "PROBE_FED.stp"
 CSV = ASSEMBLY / "materials.csv"
 cad = pytest.mark.skipif(
-    not (find_spec("gmsh") and (find_spec("OCP") or find_spec("OCC"))),
-    reason="Requires the dgtd and step extras",
+    not (find_spec("gmsh") and find_spec("OCP")),
+    reason="Requires the dgtd and CAD extras",
 )
 
 
+@cad
 def test_step_assignments_and_declarations(tmp_path):
-    model = g.STEPGeometry(STEP, CSV)
+    model = g.cad.read_step(STEP, CSV)
     assert model.assignments()["port1"] == (None, 0)
     assert model.assignments()["PATCH"] == ("pec", 4)
-    assert [obj.kwargs["id"] for obj in model.material_objects({"substrate"})] == [
+    from gprMax.cad_materials import material_objects
+
+    assert [obj.kwargs["id"] for obj in material_objects(model, {"substrate"})] == [
         "coax_dielectric"
     ]
     region = g.DGTDDomain()
@@ -33,24 +36,24 @@ def test_step_assignments_and_declarations(tmp_path):
     with pytest.raises(ValueError, match="bounding corners"):
         region.make_spec()
     with pytest.raises(ValueError, match="existing"):
-        g.STEPGeometry(tmp_path / "absent.step", CSV)
+        g.cad.read_step(tmp_path / "absent.step", CSV)
     with pytest.raises(ValueError, match="sheet_faces"):
-        g.STEPGeometry(STEP, CSV, sheet_faces={"PATCH": "bottom"})
+        g.cad.read_step(STEP, CSV, sheet_faces={"PATCH": "bottom"})
     with pytest.raises(ValueError, match="angles"):
-        g.STEPGeometry(STEP, CSV, rotate_deg=(0, 90, np.inf))
+        model.rotate(angles=(0, 90, np.inf))
     with pytest.raises(ValueError, match="finite coordinate"):
-        g.STEPGeometry(STEP, CSV, section=True)
-    with pytest.raises(ValueError, match="rotate_order"):
-        g.STEPGeometry(STEP, CSV, rotate_order="xyx")
-    with pytest.raises(ValueError, match="rotate_about"):
-        g.STEPGeometry(STEP, CSV, rotate_about="local")
+        region.add(model, section=True)
+    with pytest.raises(ValueError, match="order"):
+        model.rotate(angles=(0, 0, 0), order="xyx")
+    with pytest.raises(ValueError, match="about"):
+        model.rotate("x", 90, about="local")
 
 
 @cad
 def test_two_3d_placements_share_one_tetrahedral_mesh():
     region = g.DGTDDomain((0, 0, 0), (0.052, 0.024, 0.008))
     for x in (0.012, 0.038):
-        region.add(g.STEPGeometry(STEP, CSV, origin=(x, 0.012, 0.004)))
+        region.add(g.cad.read_step(STEP, CSV).translate((x, 0.012, 0.004)))
     region.add(g.DGTDMesh(preset=None, geometry_order=1))
     mesh = read_mesh(region.make_spec())
     report = json.loads(str(mesh["step_assembly"]))
@@ -64,15 +67,12 @@ def test_two_3d_placements_share_one_tetrahedral_mesh():
 def test_repeated_assembly_area_markers_and_cache(tmp_path):
     def generate(x):
         region = g.DGTDDomain((0, 0, 0), (0.052, 0.024, np.inf))
+        assembly = g.cad.read_step(STEP, CSV).rotate(angles=(0, 0, 90), about="bbox", order="zyx")
         for position in (0.012, x):
             region.add(
-                g.STEPGeometry(
-                    STEP, CSV, origin=(position, 0.012, 0), section=-0.000254,
-                    rotate_about="bbox", rotate_order="zyx", rotate_deg=(0, 0, 90),
-                    cache_dir=tmp_path,
-                )
+                assembly.translate((position, 0.012, 0)), section=-0.000254, cache_dir=tmp_path
             )
-        assert len(region.step_materials([])) == 2
+        assert len(region.cad_materials([])) == 2
         region.add(g.DGTDMesh(preset=None, geometry_order=1))
         return read_mesh(region.make_spec())
 
@@ -98,9 +98,10 @@ def test_repeated_assembly_area_markers_and_cache(tmp_path):
         (1, {"sheet_faces": {"SUB": "z+"}}, "opaque"),
     ],
 )
+@cad
 def test_invalid_geometry(height, kwargs, reason):
     region = g.DGTDDomain((0, 0, 0), (1, 1, height))
-    region.add(g.STEPGeometry(STEP, CSV, **kwargs))
+    region.add(g.cad.read_step(STEP, CSV, sheet_faces=kwargs.get("sheet_faces")), section=kwargs.get("section"))
     with pytest.raises(ValueError, match=reason):
         region.make_spec()
 
@@ -120,9 +121,9 @@ def run(path, mode, preview, **kwargs):
 
 @cad
 def test_inspect_without_materials():
-    parts = {p["name"]: p for p in g.STEPGeometry.inspect(STEP)}
-    assert parts.keys() == g.STEPGeometry(STEP, CSV).assignments().keys()
-    assert parts["port1"]["marker"] == ["port", "1"]
+    parts = {p["name"]: p for p in g.cad.read_step(STEP).inspect()}
+    assert parts.keys() == g.cad.read_step(STEP, CSV).assignments().keys()
+    assert parts["port1"]["marker"] == ("port", "1")
     assert parts["PATCH"]["step_id"] == 42
     assert np.shape(parts["PATCH"]["occurrence_transform_mm"]) == (3, 4)
     np.testing.assert_allclose(
@@ -190,14 +191,15 @@ def test_antenna_tetrahedra(tmp_path, sheets):
 
 def section(materials, **kwargs):
     region = g.DGTDDomain((0, 0, 0), (0.024, 0.024, np.inf))
-    region.add(g.STEPGeometry(STEP, materials, **kwargs))
+    assembly = g.cad.read_step(STEP, materials).rotate(angles=kwargs.pop("rotate_deg", (0, 0, 0)))
+    region.add(assembly.translate(kwargs.pop("origin")), **kwargs)
     region.add(g.DGTDMesh(preset=None, geometry_order=1))
     return read_mesh(region.make_spec())
 
 
 @cad
 def test_step_rotation_mapping_and_cache(tmp_path):
-    mapping = {name: v[0] for name, v in g.STEPGeometry(STEP, CSV).assignments().items()}
+    mapping = {name: v[0] for name, v in g.cad.read_step(STEP, CSV).assignments().items()}
     options = dict(section=-0.000254, origin=(0.012, 0.012, 0), cache_dir=tmp_path)
     mesh = section(mapping, rotate_deg=(0, 0, 90), **options)
     assembly = json.loads(mesh.step_assembly)

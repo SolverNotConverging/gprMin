@@ -31,8 +31,8 @@ OPTIONAL_REQUIREMENTS = {
     "accelerators": ("pycuda", "pyopencl", "pyobjc-framework-metal"),
     "marimo": ("marimo", "plotly", "kaleido"),
     "cad": ("cadquery-ocp-novtk",),
-    "step": ("cadquery-ocp-novtk",),
-    "cst": ("cadquery-ocp-novtk",),
+    "dgtd": ("gmsh",),
+    "cst": ("cadquery-ocp-novtk", "gmsh"),
 }
 
 SUPPORTED_PYTHON = ">=3.11,<3.14"
@@ -90,14 +90,14 @@ def test_each_extra_selects_its_expected_packages():
 
 
 @pytest.mark.unit
-def test_cad_step_and_cst_extras_share_the_same_binding():
+def test_cst_combines_cad_and_dgtd_requirements():
     requirements = _normalised_requirements()
-    bindings = [
-        {item.split(";")[0].strip() for item in requirements if _has_extra(item, extra)}
-        for extra in ("cad", "step", "cst")
-    ]
-    assert bindings[0] == bindings[1] == bindings[2]
-    assert len(bindings[0]) == 1
+
+    def dependencies(extra):
+        return {item.split(";")[0].strip() for item in requirements if _has_extra(item, extra)}
+
+    assert dependencies("cst") == dependencies("cad") | dependencies("dgtd")
+    assert not dependencies("step")
 
 
 @pytest.mark.unit

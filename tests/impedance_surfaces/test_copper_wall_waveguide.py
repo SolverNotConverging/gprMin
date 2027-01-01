@@ -314,7 +314,11 @@ def _check_validation_summary(summary):
     for number, requested in enumerate(requested_grids, 1):
         port = f"port{number}"
         adaptive = summary["adaptive_anchors_hz_by_port"][port]
-        assert adaptive
+        # Automatic tracking can accept every requested interval. _read_port
+        # checks that midpoint refinement was enabled, even in that case.
+        assert all(min(requested) < f < max(requested) for f in adaptive)
+        assert len(adaptive) == len(set(adaptive))
+        assert set(adaptive).isdisjoint(requested)
         assert summary["resolved_anchor_count_by_port"][port] == len(requested) + len(adaptive)
     assert summary["fdtd_integration_duration_s"] >= TIME_WINDOW
     assert summary["wall_return_margin_s"] > 80e-12

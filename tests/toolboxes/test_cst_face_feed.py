@@ -79,7 +79,9 @@ def test_dipole_face_scene(tmp_path, reverse):
     spec = sheet.dgtd_domain.make_spec()
     half_sheet = np.array([0.75, 0.0, 2]) * 1e-3
     np.testing.assert_allclose(spec.terminal_sheets[TAG], [-half_sheet, half_sheet])
-    assert spec.terminal_sheets[TAG] in spec.solid_cad["planes"]
+    assert {kind for kind, _ in spec.solid_cad["solids"]} == {"CADGeometry"}
+    (plane,) = spec.solid_cad["planes"]
+    np.testing.assert_allclose(np.asarray(plane) * spec.length_scale, spec.terminal_sheets[TAG])
     assert TAG not in spec.materials and not spec.terminal_columns
     (line,) = (o for o in _objects(sheet) if isinstance(o, g.TransmissionLine))
     assert (line.gap, line.polarisation, line.resistance) == (TAG, "z", 50)

@@ -160,7 +160,7 @@ def test_a_slot_and_a_bore_are_empty_even_if_the_bounding_boxes_overlap():
     assert not m.overlaps
     assert m.material_at((0, 0, 0.002)) == "A"
     solids = build_scene(m).dgtd_domain.make_spec().solid_cad["solids"]
-    assert [k for k, _ in solids] == ["Cylinder", "CADGeometry"]
+    assert [k for k, _ in solids] == ["CADGeometry", "CADGeometry"]
 
 
 @pytest.mark.parametrize("reverse", [False, True])

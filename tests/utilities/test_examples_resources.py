@@ -30,7 +30,7 @@ from packaging_config import EXCLUDED_PACKAGE_DATA, distribution_packages
 def test_example_categories_are_available():
     categories = dict(examples.list_examples())
 
-    assert {"gpr", "antennas", "features", "jupyter-notebooks", "rcs", "dgtd", "dgtd_subgrid"} <= categories.keys()
+    assert {"gpr", "antennas", "cad", "features", "jupyter-notebooks", "rcs", "dgtd", "dgtd_subgrid"} <= categories.keys()
     assert all(count > 0 for count in categories.values())
 
 
@@ -175,12 +175,12 @@ def test_wheel_packages_exclude_developer_archives_but_keep_toolboxes_and_exampl
 def test_large_generated_toolbox_assets_are_excluded_from_wheels():
     package_exclusions = EXCLUDED_PACKAGE_DATA["gprMax"]
     cython_exclusions = EXCLUDED_PACKAGE_DATA["gprMax.cython"]
-    step_exclusions = EXCLUDED_PACKAGE_DATA["gprMax.toolboxes.STEPtoVoxel"]
+    step_exclusions = EXCLUDED_PACKAGE_DATA["gprMax._examples"]
     stl_exclusions = EXCLUDED_PACKAGE_DATA["gprMax.toolboxes.STLtoVoxel"]
 
     assert {"config.pxd", "*.pxd"} <= set(package_exclusions)
     assert {"*.c", "*.pyx", "*.pxd", "*.jinja"} <= set(cython_exclusions)
-    assert "examples/patch_antenna/output/*" in step_exclusions
+    assert "cad/patch_antenna/output/*" in step_exclusions
     assert "examples/stl/Trinity_Alps.stl" in stl_exclusions
     assert "examples/stl/Stanford_Bunny.h5" in stl_exclusions
     assert "examples/stl/Stanford_Bunny.stl" not in stl_exclusions
@@ -197,7 +197,7 @@ def test_source_distribution_uses_the_same_large_asset_exclusions():
 
     assert "prune testing" in directives
     assert "prune reframe_tests" in directives
-    assert "prune gprMax/toolboxes/STEPtoVoxel/examples/patch_antenna/output" in directives
+    assert "prune examples/cad/patch_antenna/output" in directives
     assert "prune gprMax/toolboxes/STLtoVoxel/examples/stl/point_cloud" in directives
     assert "global-exclude *.so *.pyd" in directives
 

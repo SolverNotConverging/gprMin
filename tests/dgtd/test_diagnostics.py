@@ -10,6 +10,8 @@ from unittest.mock import patch
 import h5py
 import pytest
 
+from tests.dgtd.gmsh_support import require_gmsh
+
 import gprMax as g
 from gprMax import config
 from gprMax.convergence import _checks_remaining, _remaining_time, convergence_progress
@@ -39,7 +41,7 @@ def _scene(mode="TM"):
 @pytest.mark.integration
 @pytest.mark.parametrize("mode,shape", [("TM", "triangles"), ("3D", "tetrahedra")])
 def test_completed_progress_and_output_clock(mode, shape, tmp_path, capsys):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     path = tmp_path / "result"
     g.run(scenes=[_scene(mode)], outputfile=path, log_level=20)
     output = capsys.readouterr().out
@@ -78,7 +80,7 @@ def test_completed_progress_and_output_clock(mode, shape, tmp_path, capsys):
     ],
 )
 def test_progress_and_logging_controls(options, bar, info, tmp_path, capsys):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     g.run(scenes=[_scene()], outputfile=tmp_path / "control", **options)
     output = capsys.readouterr().out
     assert ("|---> DGTD" in output) is bar
@@ -94,7 +96,7 @@ def test_progress_and_logging_controls(options, bar, info, tmp_path, capsys):
 @pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_early_stop_counts_last_sample_and_logs_original_budget(domain, backend, tmp_path, capsys, request):
     if domain is g.DGTDDomain:
-        pytest.importorskip("gmsh")
+        require_gmsh()
     policy = g.Convergence(dft_tolerance=0.01, interval=1e-10, consecutive=2)
     scene = lossy_scene("TM", policy, domain=domain)
     options = {"gpu": [request.getfixturevalue("gpu_device")]} if backend == "cuda" else {}
@@ -132,7 +134,7 @@ def test_pilot_never_starts_a_bar(monkeypatch):
 
 @pytest.mark.integration
 def test_hp_pilot_reports_only_the_final_mesh_and_progress(tmp_path, capsys):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     scene = scene_for(g.DGTDMeshRefinement(max_work_ratio=1), method="rk4")
     region = scene.dgtd_domain
     region.solver = replace(
@@ -149,7 +151,7 @@ def test_hp_pilot_reports_only_the_final_mesh_and_progress(tmp_path, capsys):
 
 @pytest.mark.integration
 def test_coupled_region_uses_host_bar(tmp_path, capsys):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     scene = scene_for(True, coupled=True)
     g.run(scenes=[scene], outputfile=tmp_path / "coupled", log_level=20, cpu_precision="double")
     output = capsys.readouterr().out
@@ -166,7 +168,7 @@ def test_coupled_region_uses_host_bar(tmp_path, capsys):
 
 @pytest.mark.integration
 def test_coupled_te_profile_and_clock_match_recorded_mesh(tmp_path, capsys):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     z = float("inf")
     patch = g.SubGridDGTD(
         (0.04, 0.04, 0), (0.08, 0.08, z), id="target",
@@ -216,7 +218,7 @@ def test_progress_without_simulation_settings(monkeypatch, simulation):
 @pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_live_checkpoint_log_matches_history(domain, backend, tmp_path, capsys, request):
     if domain is g.DGTDDomain:
-        pytest.importorskip("gmsh")
+        require_gmsh()
     options = {"gpu": [request.getfixturevalue("gpu_device")]} if backend == "cuda" else {}
     scene = lossy_scene("TM", g.Convergence(dft_tolerance=0.01, interval=1e-10, consecutive=2), domain=domain)
     g.run(scenes=[scene], outputfile=tmp_path / "live", log_level=20, hide_progress_bars=True, **options)

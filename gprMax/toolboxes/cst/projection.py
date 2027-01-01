@@ -1,19 +1,16 @@
 """Project curve items along target surface normals, or imprint the surface."""
 
-import math
 
 import numpy as np
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-from OCP.Geom import Geom_Plane
-from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
-from OCP.GeomProjLib import GeomProjLib
-from OCP.TopAbs import TopAbs_REVERSED
+from OCP.GeomAbs import GeomAbs_Line, GeomAbs_Plane
 
 from gprMax.cad import occ
 
-from . import bending, wrapping
+from gprMax.cad.operations.projection import project_edges
+
+from . import bending
 from .curve_trim import _as_item
 from .profiles import Curve, _reverse
 from .topology import (
@@ -21,32 +18,8 @@ from .topology import (
     centre,
     distance,
     endpoints,
-    half_length_parameter,
     normal,
 )
-
-
-def _flat(edge, plane):
-    curve = BRepAdaptor_Curve(edge)
-    if curve.GetType() == GeomAbs_Line:
-        points = endpoints(edge)
-        n = np.array(plane.Axis().Direction().Coord())
-        height = (points - np.array(plane.Location().Coord())) @ n
-        a, b = points - np.outer(height, n)
-        if np.linalg.norm(a - b) <= occ.TOL:
-            return None
-        return occ.line(a, b)
-    data = occ.BRep_Tool.Curve_s(edge, 0.0, 0.0)
-    projected = GeomProjLib.ProjectOnPlane_s(data, Geom_Plane(plane), plane.Axis().Direction(), True)
-    mapped = BRepBuilderAPI_MakeEdge(projected, curve.FirstParameter(), curve.LastParameter()).Edge()
-    return occ.cast(mapped.Oriented(edge.Orientation()), "Edge")
-
-
-def _clip(edge, face):
-    result = occ.boolean("intersect", edge, [face], simplify=False).Shape()
-    parts = [occ.cast(e.Oriented(edge.Orientation()), "Edge") for e in occ.parts(result, "Edge")]
-    parts.sort(key=lambda e: BRepAdaptor_Curve(e).FirstParameter(), reverse=edge.Orientation() == TopAbs_REVERSED)
-    return parts
 
 
 def _first_vertex(source, face):
@@ -91,35 +64,7 @@ def _first_vertex(source, face):
 
 
 def _projection(source, face):
-    surface = BRepAdaptor_Surface(face)
-    kind = surface.GetType()
-    edges = []
-    mid_parameters = {}
-    for edge in source.edges:
-        if kind == GeomAbs_Plane:
-            projected = _flat(edge, surface.Plane())
-        elif kind == GeomAbs_Cylinder:
-            projected = wrapping.radial_projection(edge, face)
-        else:
-            raise ValueError("CST Projection requires a planar or cylindrical face. Import the final STEP assembly.")
-        if projected is None:
-            continue
-        pieces = None
-        if kind == GeomAbs_Cylinder and surface.LastUParameter() - surface.FirstUParameter() >= 2 * math.pi - 1.0e-9:
-            # Do not introduce an artificial vertex at the surface's parameter seam.
-            limits = occ.bounds(projected)
-            target = occ.bounds(face)
-            if np.all(limits[0] >= target[0] - 2 * occ.TOL) and np.all(limits[1] <= target[1] + 2 * occ.TOL):
-                pieces = [projected]
-        if pieces is None:
-            pieces = _clip(projected, face)
-        if len(pieces) == 1 and BRepAdaptor_Curve(edge).GetType() != GeomAbs_Line:
-            original = BRepAdaptor_Curve(edge)
-            lo, hi = original.FirstParameter(), original.LastParameter()
-            a, b = BRepAdaptor_Curve(projected), BRepAdaptor_Curve(pieces[0])
-            if abs(a.FirstParameter() - b.FirstParameter()) + abs(a.LastParameter() - b.LastParameter()) < occ.TOL:
-                mid_parameters[len(edges)] = (half_length_parameter(original) - lo) / (hi - lo)
-        edges.extend(pieces)
+    edges, mid_parameters = project_edges(source.edges, face)
     if not edges:
         return None
     ambiguous = False

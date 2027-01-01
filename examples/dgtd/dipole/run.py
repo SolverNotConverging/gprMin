@@ -94,13 +94,11 @@ def extract(out, feed):
         i = p["Itotal"][:]
         vs = 4 * p["Vgenerator"][:]
         np.testing.assert_allclose(vs, v + 50 * i, atol=1e-12)
-        mesh_limit = p.attrs["MeshFrequencyLimit"]
+        nyquist = p.attrs["NyquistFrequency"]
         print("Tetrahedra", f["dgtd"].attrs["tetrahedra"])
     freq = np.linspace(1e9, 5e9, 161)
-    # Level zero is for a first run. Retain only frequencies resolved by this mesh.
-    freq = freq[freq <= mesh_limit]
-    if freq.size == 0 or freq[-1] < 3e9:
-        raise ValueError("Refine the mesh to cover the 2–3 GHz comparison band.")
+    if freq[-1] > nyquist:
+        raise ValueError("Use a shorter output interval to sample the full 1–5 GHz band.")
     write_spectrum(out, t, v, i, freq)
 
 

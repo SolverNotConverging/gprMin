@@ -23,7 +23,7 @@ def require_gmsh() -> None:
 
     if find_spec("gmsh") is None:
         raise ImportError(
-            "DGTD requires the Gmsh Python module. Install gmsh>=4.11 from PyPI "
+            "DGTD requires the Gmsh Python module. Install gprMax[dgtd] from PyPI "
             "or your platform's Gmsh SDK. FDTD runs without Gmsh."
         )
 

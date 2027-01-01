@@ -40,6 +40,7 @@ from gprMax.ntff.conventions import (
     OUTGOING_GREEN_RADIAL_FACTOR,
     PHASOR_TIME_DEPENDENCE,
 )
+from gprMax.grid.coordinates import domain_origin, world_position
 from gprMax.ntff.equivalent_current_time import EquivalentCurrentTimeMonitor
 from gprMax.ntff.equivalent_currents import evaluate_equivalent_current_far_zone
 from gprMax.ntff.evaluator import (
@@ -524,7 +525,7 @@ class KSIRPortMetrics:
 def combine_port_spectra(
     spectra, real_dtype, complex_dtype, *, floor_db=-40.0, image_count=1
 ):
-    """Use a common power scale and all port masks for Yee and DG antenna metrics."""
+    """Use a common power scale for Yee and DG antenna metrics. Mesh sampling is advisory."""
     incident_voltage_per_port = np.stack([item.incident_voltage for item in spectra])
     terminal_voltage_per_port = np.stack([item.terminal_voltage for item in spectra])
     terminal_current_per_port = np.stack([item.terminal_current for item in spectra])
@@ -561,7 +562,7 @@ def combine_port_spectra(
         float(np.max(np.abs(accepted_power), where=np.isfinite(accepted_power), initial=0.0)),
     )
     threshold = 64 * np.finfo(real_dtype).eps * scale
-    common_valid = mesh_valid & terminal_valid & source_valid
+    common_valid = terminal_valid & source_valid
     gain_valid = common_valid & (accepted_power > threshold)
     realized_gain_valid = common_valid & (incident_power > threshold)
     return KSIRPortMetrics(
@@ -728,6 +729,7 @@ def _resolve_surface_closure(spec: NTFFSurfaceSpec, grid, real_dtype):
         domain_size,
         grid.dl,
         real_dtype=real_dtype,
+        grid_origin=domain_origin(grid),
     )
 
 
@@ -748,10 +750,9 @@ def surface_reference_origin(spec: NTFFSurfaceSpec, grid, real_dtype) -> npt.NDA
     if spec.origin is not None:
         return _readonly(spec.origin, real_dtype)
     closure = _resolve_surface_closure(spec, grid, real_dtype)
-    spacing = np.asarray(grid.dl, dtype=real_dtype)
     lower, upper = _completed_bounds(
-        np.asarray(spec.lower, dtype=real_dtype) * spacing,
-        np.asarray(spec.upper, dtype=real_dtype) * spacing,
+        world_position(grid, spec.lower),
+        world_position(grid, spec.upper),
         closure,
     )
     return _readonly(0.5 * (lower + upper), real_dtype)
@@ -864,8 +865,8 @@ def _completed_logical_bounds(surface, closure):
     """Return the physical bounds of a closed or symmetry-completed box."""
 
     spacing = np.asarray(surface.grid_spacing, dtype=np.float64)
-    lower = np.asarray(surface.lower, dtype=np.float64) * spacing
-    upper = np.asarray(surface.upper, dtype=np.float64) * spacing
+    lower = surface.grid_origin + np.asarray(surface.lower, dtype=np.float64) * spacing
+    upper = surface.grid_origin + np.asarray(surface.upper, dtype=np.float64) * spacing
     return _completed_bounds(lower, upper, closure)
 
 
@@ -877,9 +878,8 @@ def _subgrid_outer_bounds(subgrid, main_grid, *, physical=False):
     lower -= subgrid.is_os_sep
     upper += subgrid.is_os_sep
     if physical:
-        spacing = np.asarray(main_grid.dl, dtype=np.float64)
-        lower *= spacing
-        upper *= spacing
+        lower = world_position(main_grid, lower)
+        upper = world_position(main_grid, upper)
     return lower, upper
 
 
@@ -1005,7 +1005,7 @@ def validate_ntff_source_enclosure(model, grid) -> None:
         if getattr(grid, "dgtd_geometry", None) is not None:
             link = grid.dgtd_geometry.link
             region = grid.dgtd_region
-            lo, hi = link.lo * grid.dl, link.hi * grid.dl
+            lo, hi = world_position(grid, link.lo), world_position(grid, link.hi)
             _check_subgrid_bounds(monitor.name, lower, upper, region.id, lo, hi)
             from gprMax.dgtd.radiation_sources import active_drives
 
@@ -1044,7 +1044,7 @@ def validate_ntff_source_enclosure(model, grid) -> None:
                                 local_position = source_grid.local_to_global_coordinate(
                                     local_position
                                 )
-                            position = local_position * np.asarray(source_grid.dl, dtype=np.float64)
+                            position = world_position(source_grid, local_position)
                         else:
                             position = np.asarray(
                                 source_grid.local_to_global(local_position), dtype=np.float64
@@ -1063,12 +1063,11 @@ def validate_ntff_source_enclosure(model, grid) -> None:
                                 f"({position[0]:g}, {position[1]:g}, {position[2]:g}) m"
                             )
 
-            spacing = np.asarray(source_grid.dl, dtype=np.float64)
             for index, plane_wave in _active_plane_waves(source_grid).items():
                 corners = np.asarray(plane_wave.corners, dtype=np.float64)
                 if source_grid is model.G:
-                    box_lower = corners[:3] * spacing
-                    box_upper = corners[3:] * spacing
+                    box_lower = world_position(source_grid, corners[:3])
+                    box_upper = world_position(source_grid, corners[3:])
                 else:
                     box_lower = source_grid.local_to_global(corners[:3])
                     box_upper = source_grid.local_to_global(corners[3:])
@@ -1095,8 +1094,8 @@ def validate_ntff_source_enclosure(model, grid) -> None:
                 local_lower[transverse_axes] = transverse_start
                 local_upper[transverse_axes] = transverse_stop
                 if source_grid is model.G:
-                    box_lower = local_lower * spacing
-                    box_upper = local_upper * spacing
+                    box_lower = world_position(source_grid, local_lower)
+                    box_upper = world_position(source_grid, local_upper)
                 else:
                     box_lower = np.asarray(source_grid.local_to_global(local_lower), dtype=np.float64)
                     box_upper = np.asarray(source_grid.local_to_global(local_upper), dtype=np.float64)
@@ -2105,6 +2104,7 @@ class NTFFCompiledOutputs:
                 for component, data in monitor.surface_data.items():
                     component_group = dft_group.create_group(component)
                     component_group.attrs["compatibility_signature"] = data.compatibility_signature
+                    component_group.attrs["grid_origin"] = data.surface.grid_origin
                     component_group.attrs["logical_lower"] = data.surface.lower
                     component_group.attrs["logical_upper"] = data.surface.upper
                     component_group.attrs["grid_spacing"] = data.surface.grid_spacing
@@ -2484,6 +2484,7 @@ def compile_ntff_outputs(model, grid) -> Optional[NTFFCompiledOutputs]:
                         grid.dl,
                         field_shape,
                         excluded_faces=closure.omitted_faces,
+                        grid_origin=domain_origin(grid),
                         real_dtype=real_dtype,
                     )
                 )
@@ -2538,7 +2539,7 @@ def compile_ntff_outputs(model, grid) -> Optional[NTFFCompiledOutputs]:
             surface = surface_specs[request.surface_id]
             axis_index = "xyz".index(background.axis)
             surface_index = surface.upper[axis_index] if positive_termination else surface.lower[axis_index]
-            surface_position = float(surface_index * grid.dl[axis_index])
+            surface_position = float(domain_origin(grid)[axis_index] + surface_index * grid.dl[axis_index])
             tolerance = max(1e-12, 64 * np.finfo(real_dtype).eps * max(1.0, abs(surface_position)))
             if closure.omitted_faces != (expected_face,) or not np.isclose(
                 surface_position,
@@ -2714,6 +2715,7 @@ def compile_ntff_outputs(model, grid) -> Optional[NTFFCompiledOutputs]:
             lower=compiled.spec.lower,
             upper=compiled.spec.upper,
             spacing=grid.dl,
+            grid_origin=domain_origin(grid),
             field_shape=field_shape,
             dt=grid.dt,
             iterations=grid.iterations,

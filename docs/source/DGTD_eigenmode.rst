@@ -59,6 +59,14 @@ distribution and conducting sidewalls through the backing. At an
 impedance wall the aperture solver evaluates the surface admittance at
 each frequency. The time-domain guide uses the assigned surface law.
 
+A zero-thickness conducting sheet inside the aperture also defines a
+boundary. For example, the :ref:`microstrip-fed SIW antenna <dgtd-siw-slot>`
+has a strip between FR-4 and air. Both sides of the strip meet triangles
+in the port plane. DGTD follows the sheet through the matched guide and
+sets the tangential electric field to zero on both sides of a PEC strip.
+For an opaque impedance sheet, it applies the wall law separately to each
+side. A free edge of the strip leaves a path around the tip.
+
 The port solves a two-dimensional finite element problem before the DGTD
 time loop starts. With the default P2 volume, the transverse field uses
 second-order Nédélec elements and the longitudinal component uses continuous

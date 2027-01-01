@@ -16,13 +16,13 @@ from OCP.TopLoc import TopLoc_Location
 from . import occ
 
 
-def tessellate(shape, deflection=None, angle=0.14):
+def tessellate(shape, deflection=None, angle=0.14, *, relative=False):
     """Return vertices and consistently oriented triangles, including inside walls."""
     span = np.ptp(occ.bounds(shape), axis=0).max()
-    tolerance = span / 2000 if deflection is None else float(deflection) * 1000
+    tolerance = span / 2000 if deflection is None else float(deflection) * (1 if relative else 1000)
     if not np.isfinite(tolerance) or not np.isfinite(angle) or min(tolerance, angle) <= 0:
         raise ValueError("Positive finite tessellation tolerances are required")
-    mesh = BRepMesh_IncrementalMesh(shape, max(tolerance, occ.TOL), False, float(angle))
+    mesh = BRepMesh_IncrementalMesh(shape, max(tolerance, occ.TOL), relative, float(angle))
     if not mesh.IsDone():
         raise ValueError("CAD tessellation failed")
     points, triangles = [], []

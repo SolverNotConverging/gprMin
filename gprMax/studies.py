@@ -43,6 +43,8 @@ from typing import Any, Iterable, Mapping, Optional, Sequence, Union
 
 import h5py
 import numpy as np
+
+from gprMax.grid.coordinates import world_position
 import numpy.typing as npt
 
 from gprMax import study_identity
@@ -1351,8 +1353,8 @@ class PortStudy(Study):
         for port_id, result in zip(self._port_ids[1:], results[1:]):
             if not np.array_equal(result.frequency, frequency):
                 raise ValueError(
-                    f"PortStudy port '{port_id}' has a different frequency axis; use the "
-                    "same spectrum_limit for every voltage-source port."
+                    f"PortStudy port '{port_id}' has a different frequency axis. "
+                    "Check the sampling interval and record length."
                 )
 
         impedances = np.asarray([monitor.reference_impedance for monitor in ordered], dtype=real_dtype)
@@ -1368,7 +1370,7 @@ class PortStudy(Study):
             )
             ratio *= np.sqrt(impedances[drive_index] / impedances[output_index])
             column[:, output_index] = ratio
-            valid_column[:, output_index] = defined & drive_valid & np.asarray(result.mesh_valid, dtype=bool)
+            valid_column[:, output_index] = defined & drive_valid
 
         gap_correction = np.stack(
             [np.asarray(result.gap_correction, dtype=complex_dtype) for result in results], axis=1
@@ -3543,7 +3545,7 @@ def _study_position(item, grid):
     volume = getattr(item, "volume", None)
     if volume is not None:
         return volume.centre.tolist()
-    return [float(item.coord[i] * grid.dl[i]) for i in range(3)]
+    return world_position(grid, item.coord).tolist()
 
 
 def _is_source(item: Any) -> bool:

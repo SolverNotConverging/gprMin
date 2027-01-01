@@ -112,11 +112,21 @@ class _Records:
 _INVALID = (ArithmeticError, ValueError, IndexError, KeyError)
 
 
+def _records(lines):
+    """ACIS references count #-terminated records, including multiline curves."""
+    start = 0
+    for i, line in enumerate(lines):
+        if line.rstrip().endswith("#"):
+            yield line if start == i else " ".join(lines[start : i + 1])
+            start = i + 1
+
+
 def read_picks(data, *, model_length=None):
     """Return selections indexed by step, solid, entity kind and positive ID."""
     result = {}
     legacy = data.startswith((b"2300 ", b"2400 "))
-    if not (legacy or data.startswith(b"3300 ")) or b"backwd_id" not in data:
+    modern = data.startswith((b"2900 ", b"3000 ", b"3100 ", b"3200 ", b"3300 ", b"3400 ", b"3500 "))
+    if not (legacy or modern) or b"backwd_id" not in data:
         return result
     try:
         lines = data.decode("cp1252" if legacy else "utf-8").splitlines()
@@ -131,7 +141,7 @@ def read_picks(data, *, model_length=None):
             scale = float(lines[2].split()[0])
         if not 0 < scale < math.inf or len(lines) > 200_000:
             return result
-        records = _Records(lines[3 if legacy else 4 :], scale)
+        records = _Records(list(_records(lines[3 if legacy else 4 :])), scale)
     except _INVALID:
         return result
     for index, attr in records.tags.items():
@@ -282,6 +292,26 @@ def recover(body, kind, index, choices):
             if found is not None:
                 return
             found = (entity, choice.plane_u)
+    if found is None and kind == "Face":
+        # CST can select a single plane where extrusion of a segmented
+        # outline produced several adjacent coplanar faces. Join on a
+        # detached shape only. Keep all original subshape IDs intact.
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.GeomAbs import GeomAbs_Plane
+        from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+
+        builder = ShapeUpgrade_UnifySameDomain(body.shape, True, True, False)
+        builder.SetSafeInputMode(True)
+        builder.Build()
+        for face in occ.parts(builder.Shape(), "Face"):
+            if BRepAdaptor_Surface(face).GetType() != GeomAbs_Plane:
+                continue
+            choice = _matches_boundary(face, kind, choices)
+            if choice is not None:
+                if found is not None:
+                    return
+                found = (face, choice.plane_u)
+        table = body.profiles
     if found:
         table[index], u = found
         if u is not None and np.isfinite(u).all() and np.linalg.norm(u) > 0:

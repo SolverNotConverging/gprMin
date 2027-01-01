@@ -648,6 +648,8 @@ def _resolve_yee(scene, report, device, preview):
         requested = "TM"
     effective = "3D" if axis is None else f"2D {requested or 'TM'}{'xyz'[axis]}"
     report.record("DomainMode", effective, automatic=mode is None or implicit_plane)
+    if any(domain.p1):
+        report.record("Yee grid origin", f"{domain.p1} m")
     report.record("Grid cells", counts)
     actual = tuple(n * step for n, step in zip(counts, spacing))
     rounded = not np.allclose(actual, size, rtol=1e-9, atol=0)
@@ -683,7 +685,7 @@ def _resolve_yee(scene, report, device, preview):
         _note_geometry(report, region.solids, prefix)
         spec = None
         if preview or (axis is None and _has_lines(region.children)):
-            spec = region.make_spec(objects, host_mode=effective)
+            spec = region.make_spec(objects, host_mode=effective, host_origin=domain.p1)
         _note_options(report, region.children, region, prefix=prefix, axis=axis, spec=spec)
         _note_mesh(report, region, objects, explicit_mesh="mesh" in region._declarations,
                    prefix=prefix, device=device)

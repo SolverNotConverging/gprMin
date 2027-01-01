@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+import warnings
 from pathlib import Path
 
 if not __package__:
@@ -85,7 +86,12 @@ def extract(runs):
             data[name + "_cells"] = len(tet)
             row = metrics(f)
             if not row["valid_band"]:
-                raise ValueError("Insufficient resolution in the reflection band")
+                warnings.warn(
+                    f"{name} has a coarse mesh above {row['mesh_limit_GHz']:.3f} GHz. "
+                    "Check the reflection on a finer mesh.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
             data[name + "_s11"] = np.array(row["s11_real"]) + 1j * np.array(row["s11_imag"])
     return data
 

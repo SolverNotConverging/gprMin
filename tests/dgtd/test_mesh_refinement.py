@@ -329,7 +329,7 @@ def test_fixed_geometry_runs_one_pilot_and_resets_fields(tmp_path, monkeypatch, 
         np.testing.assert_allclose(first[trace][:], second[trace][:], rtol=1e-12, atol=1e-14)
 
 
-def test_reject_unresolved_inset_band(tmp_path):
+def test_coarse_inset_band_keeps_reflection(tmp_path):
     from examples.dgtd.mesh_refinement.inset import metrics
 
     with h5py.File(tmp_path / "port.h5", "w") as h:
@@ -339,7 +339,12 @@ def test_reject_unresolved_inset_band(tmp_path):
         )
         port["polynomial_intervals_per_wavelength"] = [np.inf, 40]
         port["frequency"] = [0, 1e9]
-        assert metrics(h) == dict(mesh_limit_GHz=4, valid_band=False)
+        port["time"] = np.arange(64) * 1e-12
+        port["Vtotal"] = np.eye(1, 64, 1).ravel()
+        port["Itotal"] = port["Vtotal"][:] / 100
+        row = metrics(h)
+        assert row["mesh_limit_GHz"] == 4 and not row["valid_band"]
+        np.testing.assert_allclose(row["s11_real"], 1 / 3)
         port.attrs["ReferenceImpedance"] = 75
         with pytest.raises(ValueError, match="reference impedance"):
             metrics(h)

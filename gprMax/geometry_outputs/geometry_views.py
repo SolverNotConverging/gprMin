@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING, Dict, Generic, List, Optional, Sequence, Tuple
 
 import h5py
 import numpy as np
+
+from gprMax.grid.coordinates import world_position
 import numpy.typing as npt
 from tqdm import tqdm
 
@@ -310,7 +312,7 @@ class Metadata(Generic[GridType]):
             if isinstance(self.grid, SubGridBaseGrid):
                 position = self.grid.local_to_global(src.coord)
             else:
-                position = src.coord * self.grid.dl
+                position = world_position(self.grid, src.coord)
             names.append(src.ID)
             positions[index] = position
 
@@ -344,7 +346,7 @@ class Metadata(Generic[GridType]):
         position = np.asarray(position, dtype=np.int32)
         if isinstance(self.grid, SubGridBaseGrid):
             return np.asarray(self.grid.local_to_global(position), dtype=np.float64)
-        return position * self.grid.dl
+        return world_position(self.grid, position)
 
     @staticmethod
     def source_has_nonzero_excitation(source) -> bool:
@@ -479,7 +481,7 @@ class Metadata(Generic[GridType]):
             if isinstance(self.grid, SubGridBaseGrid):
                 position = np.asarray(self.grid.local_to_global(obj.coord), dtype=np.float64)
             else:
-                position = np.asarray(obj.coord * self.grid.dl, dtype=np.float64)
+                position = np.asarray(world_position(self.grid, obj.coord), dtype=np.float64)
             ids.append(object_id)
             types.append(object_type)
             bounds.append(self._positioned_bounds(obj, position))
@@ -625,7 +627,7 @@ class MPIMetadata(Metadata["MPIGrid"]):
     ) -> Optional[Tuple[List[str], npt.NDArray[np.float64]]]:
         objects: Dict[str, npt.NDArray[np.float64]] = {}
         for src in srcs:
-            position = self.grid.local_to_global_coordinate(src.coord) * self.grid.dl
+            position = world_position(self.grid, self.grid.local_to_global_coordinate(src.coord))
             objects[src.ID] = position
 
         assert isinstance(self.grid_view, MPIGridView)
@@ -644,7 +646,7 @@ class MPIMetadata(Metadata["MPIGrid"]):
 
         objects = {}
         for source in sources:
-            position = self.grid.local_to_global_coordinate(source.coord) * self.grid.dl
+            position = world_position(self.grid, self.grid.local_to_global_coordinate(source.coord))
             key = (str(source.ID), type(source).__name__)
             objects[key] = position
 
@@ -664,7 +666,7 @@ class MPIMetadata(Metadata["MPIGrid"]):
 
         objects = {}
         for object_id, object_type, obj in entries:
-            position = self.grid.local_to_global_coordinate(obj.coord) * self.grid.dl
+            position = world_position(self.grid, self.grid.local_to_global_coordinate(obj.coord))
             objects[(str(object_id), str(object_type))] = self._positioned_bounds(obj, position)
 
         global_objects = self.grid_view.comm.allgather(objects)

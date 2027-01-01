@@ -8,6 +8,7 @@ import numpy as np
 
 from gprMax.convergence import Convergence
 from gprMax.user_objects import cmds_singleuse as single
+from gprMax.user_objects.cmds_geometry.cad import PlacedCAD
 from gprMax.utilities.utilities import round_int
 
 from . import _default_courant
@@ -63,6 +64,32 @@ def _check_dimensions(region, spacing, mode):
     return axis
 
 
+def _place_cad(scene, region, placements):
+    """Keep exact BReps when a shared scene is run with DGTD."""
+    from gprMax.cad_materials import assembly_materials
+
+    # A named assembly has a separate mesh manifest. When ordinary primitives
+    # are interleaved, retain their paint order in one native solid list.
+    if len(placements) == len(scene.geometry_objects) and all(obj.named for obj in placements):
+        region.additional_assemblies = region.additional_assemblies.copy()
+        for obj in placements:
+            region.add(obj.assembly)
+        scene.geometry_objects = []
+        return
+
+    scene.grid_objects.extend(assembly_materials(
+        (obj.assembly for obj in placements), (*scene.grid_objects, *region.children)
+    ))
+    solids = []
+    for obj in scene.geometry_objects:
+        if isinstance(obj, PlacedCAD):
+            for _, body in obj.assembly.ordered_parts():
+                solids.extend(body.parts())
+        else:
+            solids.append(obj)
+    scene.geometry_objects = solids
+
+
 def prepare_scene(scene, *, preview=False):
     """Resolve optional common controls without changing reusable declarations.
 
@@ -78,7 +105,8 @@ def prepare_scene(scene, *, preview=False):
                 raise ValueError(f"Duplicate standalone DGTD {type(obj).__name__}")
             controls[type(obj)] = obj
     yee_only = (single.DispersiveAveraging, single.MagneticAveraging)
-    if not controls and not scene.domain_settings and not any(
+    placements = [obj for obj in scene.geometry_objects if isinstance(obj, PlacedCAD)]
+    if not placements and not controls and not scene.domain_settings and not any(
         isinstance(o, yee_only) for o in scene.single_use_objects
     ):
         return scene, getattr(scene, "_dgtd_reference_spacing", None)
@@ -92,6 +120,8 @@ def prepare_scene(scene, *, preview=False):
     region = prepared.dgtd_domain = copy(scene.dgtd_domain)
     region.children = region.children.copy()
     region._declarations = region._declarations.copy()
+    if placements:
+        _place_cad(prepared, region, placements)
     _apply_settings(region, scene.domain_settings)
     prepared.domain_settings = []
 

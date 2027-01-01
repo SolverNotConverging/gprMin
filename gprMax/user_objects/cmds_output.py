@@ -160,10 +160,10 @@ class NetworkPort(OutputUserObject):
             port ID in the HDF5 output. Each terminal can have one ``NetworkPort``.
         reference_impedance (float): Positive power-wave reference impedance in
             ohms. Default 50.
-        spectrum_limit (float or str): Minimum Yee cells or DGTD polynomial
-            intervals per shortest material wavelength. The default is 10
-            and the minimum is 3. Use ``'nyquist'`` to keep the full native
-            spectrum with validity masks.
+        spectrum_limit (float or str): Warning threshold per shortest material
+            wavelength in Yee cells or DGTD polynomial intervals. The default
+            is 10 and the minimum is 3. Use ``'nyquist'`` to silence the
+            warning. All settings retain the full FFT.
     """
 
     @property
@@ -736,7 +736,7 @@ class Snapshot(OutputUserObject):
             discretised_upper_bound[axis] = live + 1
         if not all(np.isfinite(v) for v in self.dl):
             raise ValueError(f"{self.params_str()} the step size must be a finite value.")
-        discretised_dl = uip.discretise_static_point(self.dl)
+        discretised_dl = uip.discretise_vector(self.dl)
 
         # Reduced models export one physical plane regardless of the requested
         # invariant-axis spacing. Live-axis ROI/counts stay as requested; the
@@ -792,7 +792,7 @@ class Snapshot(OutputUserObject):
         if snapshot is not None:
             p1 = discretised_lower_bound * grid.dl
             p2 = discretised_upper_bound * grid.dl
-            dl = uip.round_to_grid_static_point(self.dl)
+            dl = discretised_dl * grid.dl
 
             logger.info(
                 f"{self.grid_name(grid)}Snapshot from"
@@ -2566,7 +2566,7 @@ class GeometryView(OutputUserObject):
         )
         if not all(np.isfinite(v) for v in self.dl):
             raise ValueError(f"{self.params_str()} the step size must be a finite value.")
-        discretised_dl = uip.discretise_static_point(self.dl)
+        discretised_dl = uip.discretise_vector(self.dl)
 
         if any(discretised_dl < 0):
             raise ValueError(f"{self.params_str()} the step size should not be less than zero.")

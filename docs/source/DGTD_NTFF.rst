@@ -230,11 +230,12 @@ two-port antenna driven at port 1, power that leaves through port 2
 reduces the net accepted power. Port 2 needs no separate excitation
 to measure the gain for this drive.
 
-By default, the gain calculation checks each terminal's wavelength
-resolution at the requested frequencies, including those between FFT
-bins. Setting ``spectrum_limit="nyquist"`` on a terminal disables this
-check for gain. The terminal's own FFT still reports ``mesh_valid``.
-Check that mask before interpreting high-frequency results. A near-zero
+DGTD checks spatial resolution at each requested frequency, including
+those between FFT bins. A false ``mesh_valid`` flag calls for a mesh
+convergence check. Gain and realised gain remain available wherever
+their power references are valid. A terminal with
+``spectrum_limit="nyquist"`` skips the gain resolution check and
+retains the sampling diagnostic in its own FFT. A near-zero
 net accepted power can invalidate gain while realised gain remains defined.
 
 Checking the power balance

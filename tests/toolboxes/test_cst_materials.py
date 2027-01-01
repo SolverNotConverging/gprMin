@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import h5py
 import numpy as np
 import pytest
+
+from tests.dgtd.gmsh_support import require_gmsh
 from scipy.constants import epsilon_0, mu_0
 
 import gprMax as g
@@ -347,7 +349,7 @@ def test_unsupported_material_is_named(tmp_path, props, message):
 
 
 def test_three_dispersive_axes_match_native_dgtd(tmp_path):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     from tests.dgtd.test_bulk_materials import add_axes
 
     model = _model(

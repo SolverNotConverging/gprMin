@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING, Dict, Generic, List
 
 import h5py
 import numpy as np
+
+from gprMax.grid.coordinates import world_position
 from tqdm import tqdm
 
 import gprMax.config as config
@@ -445,7 +447,7 @@ class Snapshot(Generic[GridType]):
 
         if isinstance(self.grid, SubGridBaseGrid):
             return self.grid.local_to_global(self.grid_view.start)
-        origin = np.asarray(self.grid_view.start * self.grid.dl, dtype=np.float64)
+        origin = world_position(self.grid, self.grid_view.start)
         geometry = mode2d_geometry(config.get_model_config().mode)
         if geometry is not None and geometry.polarisation == "TE":
             # VTK/HDF5 store cell data, so their origin is the lower vertex of
@@ -712,7 +714,7 @@ class MPISnapshot(Snapshot["MPIGrid"]):
                     pbar.update(n=self.snapfields[key].nbytes)
 
     def _physical_origin(self):
-        origin = np.asarray(self.grid_view.global_start * self.grid.dl, dtype=np.float64)
+        origin = world_position(self.grid, self.grid_view.global_start)
         geometry = mode2d_geometry(config.get_model_config().mode)
         if geometry is not None and geometry.polarisation == "TE":
             origin[geometry.invariant_axis] -= 0.5 * self.grid.dl[geometry.invariant_axis]

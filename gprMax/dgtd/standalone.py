@@ -46,7 +46,7 @@ def _objects(scene):
         *scene.output_objects,
         *scene.dgtd_domain.children,
     ]
-    children.extend(scene.dgtd_domain.step_materials(children))
+    children.extend(scene.dgtd_domain.cad_materials(children))
     accepted = (
         *native_objects(),
         *mixing_types(),

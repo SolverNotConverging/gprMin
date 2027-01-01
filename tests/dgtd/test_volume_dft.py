@@ -4,6 +4,8 @@ import h5py
 import numpy as np
 import pytest
 
+from tests.dgtd.gmsh_support import require_gmsh
+
 import gprMax as g
 from gprMax.dgtd.field_monitors import COMPONENTS, FieldMonitors
 from tests.dgtd.test_curved_maxwell import _mesh
@@ -66,7 +68,7 @@ def test_receiver_dft(short_tet, tmp_path, request, device):
 
 @pytest.mark.integration
 def test_subgrid_uses_host_clock(tmp_path):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     scene = g.Scene()
     scene.add(g.Domain(p1=(0.09,) * 3))
     scene.add(g.Discretisation(p1=(0.003,) * 3))

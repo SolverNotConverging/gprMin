@@ -15,7 +15,7 @@ def _patch_section(cut, cache):
     region = g.DGTDDomain((0, 0, 0), (np.inf, 0.024, 0.008))
     region.add(g.SurfaceImpedance(id="lining", resistance=185.0))
     region.add(
-        g.STEPGeometry(
+        g.cad.read_step(
             ASSEMBLY / "PROBE_FED.stp",
             materials={
                 "SUB": "laminate",
@@ -26,19 +26,18 @@ def _patch_section(cut, cache):
                 "OUTER": None,
                 "port1": None,
             },
-            origin=(0.012, 0.012, 0.004),
             sheet_faces={"PATCH": "z-", "GROUND": "z+"},
-            section=cut,
-            cache_dir=cache,
-        )
+        ).translate((0.012, 0.012, 0.004)),
+        section=cut,
+        cache_dir=cache,
     )
     region.add(g.DGTDMesh(preset=None, geometry_order=2))
     return read_mesh(region.make_spec())
 
 
 @pytest.mark.skipif(
-    not (find_spec("gmsh") and (find_spec("OCP") or find_spec("OCC"))),
-    reason="Requires the dgtd and step extras",
+    not (find_spec("gmsh") and find_spec("OCP")),
+    reason="Requires the dgtd and CAD extras",
 )
 @pytest.mark.integration
 def test_step_sheet_section_preserves_hole_and_placement(tmp_path):

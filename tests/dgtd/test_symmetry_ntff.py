@@ -4,6 +4,8 @@ import h5py
 import numpy as np
 import pytest
 
+from tests.dgtd.gmsh_support import require_gmsh
+
 import gprMax as g
 from gprMax.dgtd.native_ntff import NativeNTFF
 from gprMax.ntff.closures import SymmetryPlane
@@ -142,7 +144,7 @@ def _time_far(tmp_path, convert=lambda field: field):
 
 
 def test_standalone_symmetry_removes_pml_and_writes_images(tmp_path):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     scene = g.Scene()
     scene.add(g.OMPThreads(2))
     scene.add(g.TimeWindow(iterations=15))

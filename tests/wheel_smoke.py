@@ -72,8 +72,8 @@ CYTHON_MODULES = (
 def _assert_mesher_platforms() -> None:
     """Evaluate the installed metadata, including a source build on ARM Linux."""
     requirements = [Requirement(req) for req in distribution("gprMax").requires]
-    (gmsh,) = [req for req in requirements if req.name == "gmsh"]
-    assert gmsh.marker is not None
+    gmsh = [req for req in requirements if req.name == "gmsh"]
+    assert gmsh and all(req.marker is not None for req in gmsh)
     for platform, machine, supported in (
         ("linux", "x86_64", True),
         ("linux", "aarch64", False),
@@ -86,7 +86,10 @@ def _assert_mesher_platforms() -> None:
         ("darwin", "x86_64", True),
     ):
         environment = {"sys_platform": platform, "platform_machine": machine, "extra": ""}
-        assert gmsh.marker.evaluate(environment) == supported, environment
+        assert not any(req.marker.evaluate(environment) for req in gmsh)
+        for extra in ("dgtd", "cst"):
+            environment["extra"] = extra
+            assert any(req.marker.evaluate(environment) for req in gmsh) == supported, environment
 
 
 def _assert_compiled_extensions_load() -> None:
@@ -161,6 +164,13 @@ def _assert_examples_are_available(workspace: Path) -> None:
 
     copied = copy_examples(workspace)
     assert (copied / "examples" / "gpr" / "basic" / "cylinder_Ascan_2D.in").is_file()
+    cad = copied / "examples" / "cad"
+    assert (cad / "curved_waveguide" / "curved_waveguide.py").is_file()
+    for name in ("PROBE_FED.stp", "materials.csv", "patch_antenna_geometry.in"):
+        assert (cad / "patch_antenna" / name).is_file()
+    assert not (cad / "patch_antenna" / "output").exists()
+    package = Path(gprMax.__file__).resolve().parent
+    assert (package / "cad" / "third_party" / "STEP-to-gprMax-LICENSE.txt").is_file()
     features = copied / "examples" / "features"
     for case in ("matched_port_2d", "copper_cylinder_2d"):
         folder = features / "impedance_surface" / case
@@ -184,6 +194,9 @@ def _assert_examples_are_available(workspace: Path) -> None:
         subprocess.run([sys.executable, str(script), "--help"], cwd=copied, check=True)
     standalone = copied / "examples" / "dgtd"
     coupled = copied / "examples" / "dgtd_subgrid"
+    for antenna in ("loop_antenna", "siw_slot_antenna"):
+        for name in ("run.py", "README.md", "geometry.png", "result.png", "reflection.csv", "cuts.csv"):
+            assert (standalone / antenna / name).is_file()
     for folder in (standalone / "buried_pipe", coupled / "buried_targets"):
         assert (folder / "run.py").is_file()
         assert (folder / "README.md").is_file()

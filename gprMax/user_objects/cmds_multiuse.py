@@ -1151,11 +1151,10 @@ class VoltageSource(GridUserObject):
         start: float optional to delay start time (secs) of source.
         stop: Optional end time of the excitation in seconds.
         id: optional HDF5 port identifier. If omitted, ``portN`` is assigned.
-        spectrum_limit (float or str): Minimum resolution per shortest
-            material wavelength, measured in Yee cells or DGTD polynomial
-            intervals. The default is 10 and the minimum is 3. Use
-            ``'nyquist'`` to keep the full spectrum up to the Nyquist
-            frequency together with the mesh validity mask.
+        spectrum_limit (float or str): Warning threshold per shortest material
+            wavelength in Yee cells or DGTD polynomial intervals. The default
+            is 10 and the minimum is 3. Use ``'nyquist'`` to silence the
+            warning. All settings retain the full FFT.
         reference_impedance: float optional wave-reference impedance (Ohms)
             for a hard source. The default is 50 Ohms. This final argument
             is not accepted for a finite-resistance source, whose physical
@@ -1866,7 +1865,8 @@ class TransmissionLine(GridUserObject):
         resistance: Positive characteristic impedance in ohms. In FDTD
             it must be below the free-space wave impedance.
         waveform_id: string required for identifier of waveform used with source.
-        spectrum_limit: Yee cells or DGTD polynomial intervals per wavelength, or "nyquist".
+        spectrum_limit: Warning threshold in Yee cells or DGTD polynomial
+            intervals per wavelength. Use "nyquist" to silence the warning.
         start: Optional start time of the excitation in seconds.
         stop: Optional end time of the excitation in seconds.
 
@@ -2065,10 +2065,10 @@ class MagneticFrillSource(GridUserObject):
         start: float optional delay before the incident waveform starts (secs).
         stop: float optional time at which the incident waveform stops (secs).
             The coaxial terminal relation remains active afterwards.
-        spectrum_limit (float or str): Minimum resolution per shortest
-            material wavelength, in Yee cells or DGTD polynomial intervals.
-            The default is 10 and the minimum is 3. Use ``'nyquist'`` to
-            retain the full spectrum and the mesh validity mask.
+        spectrum_limit (float or str): Warning threshold per shortest material
+            wavelength in Yee cells or DGTD polynomial intervals. The default
+            is 10 and the minimum is 3. Use ``'nyquist'`` to silence the
+            warning. All settings retain the full FFT.
     """
 
     @property
@@ -3792,8 +3792,8 @@ def _discretise_eigenmode_plane(
 ):
     """Map one global-coordinate modal plane onto its owning grid.
 
-    Main-grid coordinates have a zero local origin. HSG coordinates are still
-    supplied in the global model frame, so ``SubgridUserInput`` must translate
+    Main-grid indices count from the domain lower corner. HSG coordinates
+    use the same model frame, so ``SubgridUserInput`` must translate
     them past the fine grid's auxiliary padding. A modal plane is deliberately
     more restricted than ordinary subgrid geometry: every staggered component
     used by the FDFD slice, TF/SF correction, and modal monitor must remain
@@ -3814,7 +3814,7 @@ def _discretise_eigenmode_plane(
                         f"{user_object.params_str()} 'inf' coordinates require a 2D model."
                     )
                 extent = float(grid.global_size[axis] * grid.dl[axis])
-                resolved[axis] = 0.0 if role == "lower" else extent
+                resolved[axis] = uip.origin[axis] + (0.0 if role == "lower" else extent)
             return tuple(resolved)
 
         full_lower = np.asarray(resolve_global_inf(full_lower, "lower"), dtype=np.float64)
@@ -4558,7 +4558,7 @@ class RxArray(GridUserObject):
         # below cannot round a non-finite value.
         if not all(math.isfinite(v) for v in self.dl):
             raise ValueError(f"{self.params_str()} the step size must be a finite value.")
-        discretised_dl = uip.discretise_static_point(self.dl)
+        discretised_dl = uip.discretise_vector(self.dl)
 
         if any(discretised_lower_point > discretised_upper_point):
             raise ValueError(
@@ -4593,8 +4593,8 @@ class RxArray(GridUserObject):
         # or subgrid indices; Rx.build() must apply that translation only once.
         lower_indices = uip.discretise_static_point(lower_point)
         upper_indices = uip.discretise_static_point(upper_point)
-        xs, ys, zs = lower_indices * grid.dl
-        xf, yf, zf = upper_indices * grid.dl
+        xs, ys, zs = uip.static_position(lower_indices)
+        xf, yf, zf = uip.static_position(upper_indices)
         dx, dy, dz = discretised_dl * grid.dl
 
         logger.info(
@@ -4614,7 +4614,8 @@ class RxArray(GridUserObject):
         for x in x_indices:
             for y in y_indices:
                 for z in z_indices:
-                    receiver = Rx((x * grid.dx, y * grid.dy, z * grid.dz))
+                    receiver = Rx(tuple(uip.static_position((x, y, z))))
+                    receiver.autotranslate = self.autotranslate
                     receiver.build(grid)
 
 

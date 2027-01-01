@@ -726,7 +726,7 @@ class KSIRFrequencyDomainMonitor:
                         np.arange(lower, upper + 1, dtype=self.real_dtype)
                         + COMPONENT_OFFSETS[component][axis]
                     )
-                    * surface.grid_spacing[axis]
+                    * surface.grid_spacing[axis] + surface.grid_origin[axis]
                     for axis, (lower, upper) in enumerate(self.exterior_index_bounds)
                 ]
                 coordinates = np.meshgrid(*coordinate_axes, indexing="ij")
@@ -837,7 +837,7 @@ class KSIRFrequencyDomainMonitor:
                             np.arange(lower, upper, dtype=self.real_dtype)
                             + COMPONENT_OFFSETS[component][axis]
                         )
-                        * surface.grid_spacing[axis]
+                        * surface.grid_spacing[axis] + surface.grid_origin[axis]
                         for axis, (lower, upper) in enumerate(zip(selected_lower, selected_upper))
                     ]
                     coordinates = np.meshgrid(*coordinate_axes, indexing="ij")
@@ -1020,7 +1020,8 @@ class KSIRFrequencyDomainMonitor:
 
         self.associated_plane_wave = plane_wave
         spacing = np.asarray(grid_spacing, dtype=self.real_dtype)
-        reference_index = np.rint(self.origin / spacing).astype(np.int64)
+        grid_origin = np.asarray(next(iter(self.surfaces.values())).grid_origin, dtype=self.real_dtype)
+        reference_index = np.rint((self.origin - grid_origin) / spacing).astype(np.int64)
         one_d_index = int(np.dot(plane_wave.m[:3], reference_index - plane_wave.origin))
         if plane_wave.axial != 0:
             one_d_index += int(plane_wave.origin_axial)
@@ -1033,7 +1034,7 @@ class KSIRFrequencyDomainMonitor:
         self._incident_reference_positions = _readonly(
             np.stack(
                 [
-                    (reference_index + COMPONENT_OFFSETS[component]) * spacing
+                    grid_origin + (reference_index + COMPONENT_OFFSETS[component]) * spacing
                     for component in ELECTRIC_COMPONENTS
                 ]
             )
@@ -1565,6 +1566,7 @@ class KSIRFrequencyDomainMonitor:
                 component_group.attrs["physical_lower"] = data.surface.physical_lower
                 component_group.attrs["physical_upper"] = data.surface.physical_upper
                 component_group.attrs["grid_spacing"] = data.surface.grid_spacing
+                component_group.attrs["grid_origin"] = data.surface.grid_origin
                 component_group.attrs["field_shape"] = data.surface.field_shape
                 component_group["patch_xyz"] = data.surface.patch_positions
                 component_group["normals"] = data.surface.normals
@@ -1769,6 +1771,7 @@ def evaluate_saved_surface_dft(
                     spacing,
                     shape,
                     excluded_faces=closure.omitted_faces,
+                    grid_origin=component_group.attrs.get("grid_origin", (0.0, 0.0, 0.0)),
                     real_dtype=real_dtype,
                 )
             )

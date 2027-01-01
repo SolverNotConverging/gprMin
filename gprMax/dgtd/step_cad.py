@@ -6,26 +6,6 @@ from pathlib import Path
 import numpy as np
 
 
-def _sheet(occ, volume, face, bounds):
-    """Retain a whole extremal face, including its holes, for a sheet model."""
-    axis = "xyz".index(face[0])
-    coordinate = bounds[int(face[1] == "+"), axis]
-    occ.synchronize()
-    import gmsh
-
-    surfaces = gmsh.model.getBoundary([volume], oriented=False)
-    selected = []
-    for entity in surfaces:
-        limits = np.asarray(occ.getBoundingBox(*entity)).reshape(2, 3)[:, axis]
-        if np.max(abs(limits - coordinate)) < 1e-5 and gmsh.model.getType(*entity) == "Plane":
-            selected.append(entity)
-    if len(selected) != 1:
-        raise ValueError(f"Expected one planar STEP face at {face}, found {len(selected)}")
-    sheet = occ.copy(selected)[0]
-    occ.remove([volume], recursive=True)
-    return sheet
-
-
 def _section(occ, entity, axis, cut, plane, rectangle):
     # Intersect against a rectangle wider than the shape, avoiding artificial
     # cuts at the DG box. A wall sheet reduces to a physical curve.
@@ -96,23 +76,15 @@ def _import_one(model, step, bounds, opaque, rectangle, axis):
     directory = Path(step["directory"])
     records = json.loads((directory / "parts.json").read_text())
     occ = model.occ
-    offset = np.asarray(step["origin"]) * 1000
     axes = [i for i in range(3) if i != axis]
     lo, hi = np.asarray(bounds)[:, axes]
     parts = []
     markers = {}
     for record in sorted(records, key=lambda r: r["priority"]):
         name, material = record["name"], record["material"]
-        shapes = occ.importShapes(str(directory / f"{record['uid']}.brep"))
-        if not shapes:
-            raise ValueError(f"STEP part {name!r} contains no usable geometry")
-        if np.any(offset):
-            occ.translate(shapes, *offset)
-        boxes = np.array([occ.getBoundingBox(*s) for s in shapes]).reshape(-1, 2, 3)
-        bb = np.stack((boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)))
-        record["bounds_m"] = (bb / 1000).tolist()
         if record["marker"]:
             kind, identifier = record["marker"]
+            bb = np.asarray(record["bounds_m"]) * 1000
             flat = np.flatnonzero(np.ptp(bb, axis=0) < 1e-5)
             markers[name] = dict(
                 kind=kind,
@@ -121,26 +93,25 @@ def _import_one(model, step, bounds, opaque, rectangle, axis):
                 position_m=(bb.mean(axis=0) / 1000).tolist(),
                 normal_axis="xyz"[flat[0]] if len(flat) == 1 else None,
             )
-            occ.remove(shapes, recursive=True)
             continue
-        if len(shapes) != 1 or shapes[0][0] not in (2, 3):
-            raise ValueError(f"STEP part {name!r} must be a solid or a single opaque sheet")
-        entity = shapes[0]
-        if entity[0] == 2 and material not in opaque:
-            raise ValueError(f"Open STEP face {name!r} requires an opaque boundary")
-        if name in step["sheet_faces"]:
-            if entity[0] != 3:
-                raise ValueError(f"STEP sheet_faces requires a solid for {name!r}")
-            record["sheet_face"] = step["sheet_faces"][name]
-            entity = _sheet(occ, entity, record["sheet_face"], bb)
-        pieces = [entity]
-        if axis is not None:
-            pieces = _section(occ, entity, axis, 1000 * step["section"], bounds[0][axis], rectangle)
+        shapes = occ.importShapes(str(directory / f"{record['uid']}.brep"))
+        if not shapes:
+            raise ValueError(f"STEP part {name!r} contains no usable geometry")
+        pieces = []
+        for entity in shapes:
+            if entity[0] not in (2, 3):
+                raise ValueError(f"CAD part {name!r} must contain solids or opaque sheets")
+            if entity[0] == 2 and material not in opaque:
+                raise ValueError(f"Open CAD face {name!r} requires an opaque boundary")
+            if axis is None:
+                pieces.append(entity)
+            else:
+                pieces.extend(_section(occ, entity, axis, 1000 * step["section"], bounds[0][axis], rectangle))
         record["pieces"] = len(pieces)
         for piece in pieces:
             box = np.array(occ.getBoundingBox(*piece)).reshape(2, 3)[:, axes]
             if np.any(box[0] < lo - 1e-5) or np.any(box[1] > hi + 1e-5):
-                raise ValueError(f"STEP part {name!r} is outside the DGTD bounds")
+                raise ValueError(f"CAD part {name!r} is outside the DGTD bounds")
             parts.append((piece, material))
     if not parts:
         raise ValueError("No included STEP parts intersect the requested DGTD region or section")
@@ -149,10 +120,6 @@ def _import_one(model, step, bounds, opaque, rectangle, axis):
         markers=markers,
         section_m=step["section"],
         section_axis=axis,
-        origin_m=step["origin"],
-        rotate_deg=step["rotate_deg"],
-        rotate_about=step.get("rotate_about", "origin"),
-        rotate_order=step.get("rotate_order", "xyz"),
         mesh_units="mm",
         source=step["path"],
     )

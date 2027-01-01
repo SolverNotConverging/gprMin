@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import h5py
 import numpy as np
 import pytest
+
+from tests.dgtd.gmsh_support import require_gmsh
 from scipy import linalg
 from scipy.constants import epsilon_0, mu_0
 
@@ -282,7 +284,7 @@ def test_gpu_line_keeps_lossy_surface_branch(backend):
 
 @pytest.mark.gpu
 def test_gpu_line_port_verification(tmp_path, monkeypatch, backend):
-    pytest.importorskip("gmsh")
+    require_gmsh()
     solves = []
     solve = LineApertureFEM.solve
 

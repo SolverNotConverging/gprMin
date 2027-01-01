@@ -2,9 +2,55 @@
 gprMax User Guide
 *****************
 
-Start with :doc:`inc_README` to install gprMax and
-:doc:`examples_simple_2D` for a first FDTD simulation.
+Install gprMax
+==============
 
+Choose one command for your Python environment. Each includes gprMax,
+and you can add extras later. For an unreleased version, follow the
+:ref:`source installation instructions <installation-source>`.
+
+For **FDTD** with the built-in geometry library, run
+
+.. code-block:: bash
+
+   pip install gprMax
+
+For **DGTD and CAD**, install the Gmsh mesher and the OpenCASCADE tools
+together. This also enables STEP import and voxelization for FDTD.
+
+.. code-block:: bash
+
+   pip install "gprMax[cad,dgtd]"
+
+For :doc:`DGTD meshing <DGTD_mesh>` with the built-in shapes, run
+
+.. code-block:: bash
+
+   pip install "gprMax[dgtd]"
+
+For :doc:`CAD modelling and STEP exchange <CAD>` alone, run
+
+.. code-block:: bash
+
+   pip install "gprMax[cad]"
+
+The :doc:`CST toolbox <inc_CST>` reads supported frequency-domain projects,
+runs them with DGTD and exports results for inspection in CST. The
+``cst`` extra includes both CAD and DGTD dependencies.
+
+.. code-block:: bash
+
+   pip install "gprMax[cst]"
+
+You still need a valid CST front-end licence to create or reopen a project
+in CST. Agreement between the two solvers is not guaranteed.
+See :doc:`inc_README` for supported platforms and source builds.
+
+Run a first model
+=================
+
+* **Start with FDTD.** Follow :doc:`examples_simple_2D` to record the
+  reflection from a buried cylinder.
 * **Choose a mesh.** :ref:`dgtd-migration` shows the same cylinder on
   three meshes. Try :ref:`standalone DGTD <dgtd-ascan>` for a fitted
   mesh throughout the model or :ref:`a DGTD subgrid <dgtd-targets>` for
@@ -15,8 +61,6 @@ Start with :doc:`inc_README` to install gprMax and
   :ref:`two-port waveguide <eigenmode-first-model>`. Use
   :doc:`eigenmode_tracking` to check that each mode keeps its identity
   across the frequency band.
-* **Start from a CST project.** The :doc:`CST toolbox <inc_CST>` reads a
-  saved frequency-domain model and exports standalone DGTD results to CST.
 * **Look up a command or result.** See :doc:`input_api` and
   :doc:`input_hash_cmds` for input syntax, :ref:`dgtd-api-reference` for
   command placement and :doc:`output` for HDF5 paths and sample times.
@@ -44,6 +88,12 @@ Start with :doc:`inc_README` to install gprMax and
     studies
     material_databases
     output
+
+.. toctree::
+    :maxdepth: 2
+    :caption: Geometry and CAD
+
+    CAD
 
 .. toctree::
     :maxdepth: 2
@@ -89,7 +139,6 @@ Start with :doc:`inc_README` to install gprMax and
     inc_GeometryImport
     inc_CST
     inc_STLtoVoxel
-    inc_STEPtoVoxel
     inc_gprMaxLogo
     inc_ImpulseResponse
     inc_SFCW

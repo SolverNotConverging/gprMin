@@ -335,6 +335,20 @@ class Variables:
             self.assign(array, indices, rhs[1:])
         elif match := _ASSIGN.fullmatch(line):
             name, expr = match[1].casefold(), match[3]
+            if split := re.fullmatch(r"split\s*\((.*)\)", expr, re.I):
+                fields = list(split_fields(split[1]))
+                if len(fields) not in (1, 2):
+                    raise ValueError("Expected CST Split(text[, delimiter])")
+                text = self.string(fields[0])
+                delimiter = self.string(fields[1]) if len(fields) == 2 else " "
+                # VBA Split is zero-based even with Option Base 1.
+                parts = text.split(delimiter) if delimiter else [text]
+                if not text:
+                    raise ValueError("Unsupported empty CST Split array")
+                array = self.declare(name, ((0, len(parts) - 1),), "string")
+                for i, part in enumerate(parts):
+                    self.assign(array, (i,), _quote(part))
+                return
             if data := _ARRAY.fullmatch(expr):
                 self.array_literal(name, expr, data[1])
                 return

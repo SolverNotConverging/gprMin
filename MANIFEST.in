@@ -1,4 +1,6 @@
 include README.rst
+include images_shared/gprMax_architecture.png
+include images_shared/gprMax_architecture.svg
 include AUTHORS.rst
 include setup.py
 include build_config.py
@@ -15,7 +17,7 @@ recursive-include gprMax *
 prune reframe_tests
 prune testing
 recursive-exclude examples *_EigenmodeExcitation.png
-prune gprMax/toolboxes/STEPtoVoxel/examples/patch_antenna/output
+prune examples/cad/patch_antenna/output
 prune gprMax/toolboxes/STLtoVoxel/examples/stl/point_cloud
 exclude gprMax/toolboxes/STLtoVoxel/examples/bunny.vti
 exclude gprMax/toolboxes/STLtoVoxel/examples/stl/Caribou_Lakes.stl

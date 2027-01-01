@@ -436,6 +436,7 @@ class _Lumped:
         # individual transients meet the convergence criterion at different times.
         V, I, inc, ref, result, metadata = terminal_spectrum(
             self.op, v, current, self.dt, self.ref, self.limit, samples=self.study_samples,
+            port_id=self.name,
             current_offset=getattr(self, "current_offset", 0.0),
             incident_voltage=(generator if self.tl else generator / 2) if self.R else None,
             driven=bool(np.any(generator if applied is None else applied)),

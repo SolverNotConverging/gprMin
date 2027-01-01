@@ -127,6 +127,17 @@ class Modeller:
     def align(self, p):
         transforms.align(self, p)
 
+    def cut_sheet(self, target, tools):
+        """Cut a perforated sheet once without serializing each intermediate BRep."""
+        cutters = [self.body(key).shape for key in tools]
+        shape = occ.boolean("subtract", self.body(target).shape, cutters).Shape()
+        if occ.dimension(shape) < 2:
+            self.history.delete(target)
+        else:
+            self.update(target, Body(shape))
+        for key in tools:
+            self.history.delete(key)
+
     def _boolean(self, method, args):
         target, tool = map(self.history.key, args)
         if target == tool:
@@ -270,7 +281,6 @@ class Modeller:
                 return
         if selected and selected != {name for name, _ in self.history.faces}:
             raise ValueError("CST local modification does not match the picked bodies")
-        p.reject("enableinvertedfaceremoval")
         for key, args in p.calls:
             if key in ("defineconstraintselectedfaceplanedistance", "defineconstraintselectedfacepointdistance"):
                 face_edits.move_faces(self, key, args, p)

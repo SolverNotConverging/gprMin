@@ -268,7 +268,8 @@ you may also put these settings on the scene. For a coupled model,
 place them on the subgrid. The Yee host ignores DGTD mesh and solver
 commands added directly to the scene.
 
-Use ``region.add(...)`` for Gmsh and STEP imports. Generated meshes support
+Use ``region.add(...)`` for Gmsh imports and CAD assemblies. See
+:doc:`CAD_solvers` for a shared scene example. Generated meshes support
 refinement. A ``.msh`` file fixes the elements. The host can read and
 write voxel data and produce a ``GeometryView``. The corresponding
 DGTD preview uses ``run(geometry_only=True)`` and writes a fitted mesh.
@@ -286,8 +287,7 @@ DGTD preview uses ``run(geometry_only=True)`` and writes a fitted mesh.
    :ref:`DGTDMeshRefinement <dgtd-args-refinement>`, Check, Check, Ignored, Option, Option
    :ref:`DGTDHPRefinement <dgtd-args-hp>`, Check, Check, Ignored, Option, Option
    :ref:`GmshGeometry <dgtd-args-gmsh>`, Check, Check, No, Check, Check
-   :ref:`CADGeometry <dgtd-args-cad>`, Yes, No, No, Yes, No
-   :ref:`STEPGeometry <dgtd-args-step>`, Check, Check, No, Check, Check
+   :ref:`CADGeometry <dgtd-args-cad>`, Yes, No, Check, Yes, No
 
 .. _dgtd-args-mesh:
 
@@ -484,121 +484,22 @@ Import the complete field volume from CAD or a saved mesh. Use ``global_point = 
 CADGeometry
 ^^^^^^^^^^^
 
-Add a finished shape to a bounded 3D DG region with ``region.add(shape)``.
-Install the ``cad`` extra. The Python factories take metres and degrees.
-Pass ``material_id`` for a scalar material or ``material_ids`` for three
-Cartesian bulk material IDs. A derived shape inherits its first input's
-material unless given a new assignment. See :ref:`dgtd-cad` for an example.
-
-.. list-table::
-   :class: api-parameters
-   :header-rows: 1
-   :widths: 43 57
-
-   * - CAD operation
-     - Construction
-   * - ``CADGeometry.box(p1, p2)``
-     - Opposite corners of a box.
-   * - ``CADGeometry.cylinder(p1, p2, radius, inner_radius=0)``
-     - A solid cylinder or hollow tube between two cap centres.
-   * - ``CADGeometry.disk(centre, radius, inner_radius=0)``
-     - A disk or annular sheet parallel to the working uv plane.
-   * - ``CADGeometry.polygon(points, holes=())``
-     - A planar sheet bounded by uv pairs or three-dimensional points. Supply holes as loops of vertices or sketches.
-   * - ``CADGeometry.Sketch(start)``
-     - Build a reusable path in local coordinates. See :ref:`dgtd-sketch` for line, arc and spline segments.
-   * - ``shape.face_at(point, wcs=None, tolerance=1e-10)``
-     - Select one face as a new sheet. The distance tolerance is in metres. The pick must be unambiguous.
-   * - ``face.workplane(u=None)``
-     - Set the working origin at the area centroid of one planar face, with w along the oriented normal.
-   * - ``profile.extrude(vector)``
-     - Move a sheet by a nonzero vector. A scalar specifies a signed height along w, or global z in the default frame.
-   * - ``sheet.thicken(thickness, side="outside")``
-     - Offset a sheet along its local normals by a positive distance in metres. Use ``"inside"`` or ``"centered"`` for an inward or symmetrical wall.
-   * - ``profile.revolve(origin, axis, angle=360)``
-     - Rotate a sheet about a right-handed axis through a point.
-   * - ``profile.sweep(path)``
-     - Move a sheet along a smooth sketch, a line or a path interpolating xyz points.
-   * - ``CADGeometry.loft(profiles, ruled=False)``
-     - Join simple closed sections in order. Set ``ruled=True`` for straight generators.
-   * - ``shape.boolean(operation, other)``
-     - Apply ``"add"``, ``"subtract"``, ``"intersect"`` or ``"imprint"``. The last divides faces on the first body and keeps its volume. An empty result raises an error.
-   * - ``shape.transformed(matrix=None, origin=(0, 0, 0), translation=(0, 0, 0))``
-     - Apply an invertible 3 by 3 matrix about the origin supplied, then translate.
-
-The short forms ``shape.add(other)``, ``shape.subtract(other)``,
-``shape.intersect(other)`` and ``shape.imprint(other)`` all return new bodies.
-Use ``result.assigned(material_id="...")`` to change the material of a copy.
-
-For a single placement operation, ``shape.translated(vector)``,
-``shape.rotated(axis, angle, origin=...)``, ``shape.mirrored(normal, origin=...)``
-and ``shape.scaled(factors, origin=...)`` each return a new CAD object.
-The pivot defaults to ``(0, 0, 0)`` in metres. Positive angles are
-right-handed in degrees. The mirror plane passes through the pivot.
-Use one scale factor for all axes or supply three Cartesian factors.
-
-A ``CADGeometry.WCS(origin=(0, 0, 0), normal=(0, 0, 1), u=None)`` defines
-a local working coordinate system. Pass it as ``wcs=`` to a constructor,
-extrusion, revolution, sweep or placement operation. Only the new input
-coordinates are local. Existing shapes are already in global coordinates.
-Booleans and lofts therefore use the saved positions of the operands.
-``frame.point(uvw)`` and ``frame.relative(xyz)`` convert positions between
-the two coordinate systems. ``frame.vector(uvw)`` rotates a direction or
-displacement. ``frame.moved(vector, local=True)`` and
-``frame.rotated(axis, angle)`` create new frames. Choose ``"u"``, ``"v"``,
-``"w"`` or a local vector for the rotation axis.
-``CADGeometry.WCS.from_points(origin, along_u, in_plane)`` uses three
-non-collinear global positions. See :ref:`dgtd-wcs`.
-
-``shape.contains(points, surface=False, tolerance=1e-10)`` returns a Boolean
-array for an N by 3 array in metres. Set ``surface=True`` to test only the
-boundary. For interoperability with OpenCASCADE, ``CADGeometry.from_shape``
-and ``shape.shape()`` exchange independent OCP objects in **millimetres**.
+Create a body with :doc:`CAD_modelling` and pass it to ``region.add(body)``
+in a bounded 3D domain or subgrid. A volume needs one ``material_id`` or
+three Cartesian ``material_ids``. A sheet needs a PEC, PMC or opaque
+impedance boundary. See :doc:`CAD_API_reference` for the constructors.
 
 .. _dgtd-args-step:
 
-STEPGeometry
-^^^^^^^^^^^^
+Assemblies and sections
+^^^^^^^^^^^^^^^^^^^^^^^
 
-Supply both DG bounding corners. Use ``STEPGeometry.inspect(path)`` to list
-the occurrence names and markers before assigning materials. See
-:ref:`dgtd-step` for placement and preview files.
-
-.. list-table::
-   :class: api-parameters
-   :header-rows: 1
-   :widths: 26 23 51
-
-   * - Argument
-     - Default
-     - Expected input
-   * - ``path``
-     - Required
-     - A STEP assembly file.
-   * - ``materials``
-     - Required
-     - An assignment CSV or a dictionary mapping every occurrence to a material ID or ``None`` for exclusion.
-   * - ``origin``
-     - ``(0, 0, 0)``
-     - Global position of the CAD origin in metres.
-   * - ``rotate_deg``
-     - ``(0, 0, 0)``
-     - Rotations in degrees around x, y and z before translating the assembly.
-   * - ``rotate_about``
-     - ``"origin"``
-     - Rotate about the CAD origin or choose ``"bbox"`` to rotate about the bounding box centre.
-   * - ``rotate_order``
-     - ``"xyz"``
-     - Apply the rotations in this order before translation. Supply each of x, y and z exactly once.
-   * - ``section``
-     - ``None``
-     - Required for 2D only. Global coordinate in metres along the invariant axis.
-   * - ``sheet_faces``
-     - ``{}``
-     - Optional mapping from metal part names to one planar extremal face per part, such as ``"z-"``.
-   * - ``cache_dir``
-     - ``None``
-     - Optional directory for reusing generated meshes.
+Use ``region.add(assembly, section=None, cache_dir=None)`` for a
+``cad.Assembly`` built in Python or read by ``cad.read_step``.
+The assembly already contains the placement and material assignments.
+Set ``section`` to a global coordinate in metres on the invariant axis
+for 2D DGTD. In 3D, omit ``section``. An optional ``cache_dir`` stores
+reusable meshes. See :ref:`dgtd-step` for a worked example.
 
 Absorbing and symmetry boundaries
 ---------------------------------
@@ -1177,7 +1078,7 @@ wavelength. Two endpoints set the length explicitly. In 2D, only
      - Positive reporting impedance for a zero-resistance source. A finite-resistance source uses its series resistance.
    * - ``spectrum_limit``
      - ``10``
-     - Resolution threshold in polynomial intervals per wavelength for reporting the spectrum, or ``"nyquist"``.
+     - Warning threshold in polynomial intervals per shortest wavelength. Use ``"nyquist"`` to silence the warning.
 
 TransmissionLine
 ^^^^^^^^^^^^^^^^
@@ -1218,7 +1119,7 @@ The DG line loads the gap with a matched semi-infinite line and records its inci
      - Positive characteristic resistance in ohms.
    * - ``spectrum_limit``
      - ``10.0``
-     - Minimum polynomial intervals per shortest wavelength. Use ``"nyquist"`` to retain the full spectrum and its mesh validity mask.
+     - Warning threshold in polynomial intervals per shortest wavelength. Use ``"nyquist"`` to silence the warning.
 
 MagneticFrillSource
 ^^^^^^^^^^^^^^^^^^^
@@ -1251,7 +1152,7 @@ standalone 3D domain. RK4, AB3 and LTS-AB3 support the annular aperture.
      - Set both times in seconds to gate the drive. The matched load remains connected.
    * - ``spectrum_limit``
      - ``10``
-     - Minimum polynomial intervals per wavelength, or ``"nyquist"`` to retain all frequency bins.
+     - Warning threshold in polynomial intervals per shortest wavelength. Use ``"nyquist"`` to silence the warning.
 
 Rational network loads
 ^^^^^^^^^^^^^^^^^^^^^^
@@ -1284,8 +1185,9 @@ throughout the cell. It uses the largest norm of the Bernstein
 coefficients of those directional derivatives. This accounts for
 variations between the corners, including a curved face with straight
 edges. The wavelength estimate includes directional permittivity,
-permeability, conductivity and dispersion at each frequency. Requesting
-the full Nyquist spectrum retains the mesh validity mask.
+permeability, conductivity and dispersion at each frequency. DGTD keeps
+the full FFT and reports coarse sampling in ``mesh_valid``. This diagnostic
+does not exclude frequencies from port results or gain calculations.
 
 .. list-table::
    :class: api-parameters
@@ -1305,7 +1207,7 @@ the full Nyquist spectrum retains the mesh validity mask.
      - ``start=None``, ``stop=None`` use the full run. Supply times in seconds for a gated drive.
    * - ``NetworkPort``
      - ``terminal_id``
-     - ``reference_impedance=50`` Ω, ``spectrum_limit=10`` polynomial intervals per wavelength. Use ``"nyquist"`` to retain all frequency bins with validity masks.
+     - ``reference_impedance=50`` Ω, ``spectrum_limit=10`` polynomial intervals per wavelength. Use ``"nyquist"`` to silence the mesh warning.
 
 .. _dgtd-args-plane-wave:
 
@@ -1865,7 +1767,12 @@ on a standalone domain.
      - Standalone DGTD
      - Yee host
      - Inside subgrid
-   * - ``GmshGeometry``, ``STEPGeometry``
+   * - ``cad.Assembly``
+     - Volumes and voxelised sheets
+     - Yes
+     - Volumes and voxelised sheets
+     - Yes
+   * - ``GmshGeometry``
      - No
      - Domain only
      - No

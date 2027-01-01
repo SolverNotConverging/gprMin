@@ -74,6 +74,8 @@ def register_axes(spec, materials):
         for _, p in (spec.solid_cad or {}).get("solids", ())
         if "material_ids" in p
     ]
+    for placement in (spec.solid_cad or {}).get("step", {}).get("placements", ()):
+        combinations.extend(p["material_ids"] for p in placement["records"] if "material_ids" in p)
     combinations.extend(ids for ids in spec.materials.values() if not isinstance(ids, str))
     grid = SimpleNamespace(materials=materials)
     table = {m.ID: m for m in materials}

@@ -291,12 +291,12 @@ def test_hard_and_resistive_ports_recover_same_dc_load(port_config, conductance,
     port.prepared, port.volume, port.background_is_dispersive = True, False, False
     port.dl, port.reference_impedance = 1., 50.
     port.gap_capacitance, port.background_conductance = 1e-12, conductance
-    port._frequency_slice = slice(0, 1)
-    port._full_mesh_valid = np.array([True])
-    port._full_cells_per_wavelength = np.array([np.inf])
     for hard in (True, False):
         port.hard_source = hard
         port.aligned_samples = count if hard else count - 1
+        bins = port.aligned_samples // 2 + 1
+        port._full_mesh_valid = np.ones(bins, bool)
+        port._full_cells_per_wavelength = np.full(bins, np.inf)
         result = port.finalise(grid)
         assert result.zin[0] == pytest.approx(50.)
         assert result.zin_source[0] == pytest.approx(1 / (0.02 + conductance))

@@ -46,6 +46,11 @@ for standalone output and :ref:`dgtd-subgrid-output` for coupled output.
   Use ``Iterations`` and ``dt`` to compare simulated durations across runs.
 - ``nx_ny_nz`` is a tuple containing the number of cells in each direction of the model
 - ``dx_dy_dz`` is a tuple containing the spatial discretisation, i.e. :math:`\Delta x`, :math:`\Delta y`, :math:`\Delta z`
+- ``origin_xyz`` records the FDTD domain's lower corner in metres. Cell
+  indices start at zero there. Source and receiver coordinates use the
+  physical frame of the domain, including any negative coordinates.
+  A geometry-object file records its own lower corner in ``origin_xyz``.
+  Snapshots record the lower corner of the sampled region in ``origin``.
 - ``dt`` is the time step of the model, i.e. :math:`\Delta t`
 - ``srcsteps`` is the spatial increment used to move all sources between model runs.
 - ``rxsteps`` is the spatial increment used to move all receivers between model runs.
@@ -1185,11 +1190,10 @@ approaches zero. The independently de-embedded current result remains in
 checked. Algebraically undefined open- or short-circuit quantities are stored
 as complex NaNs and identified by their validity masks.
 
-The stored spectrum uses the native resolution :math:`\Delta f=1/T` and is
-capped automatically at the lambda/10 mesh limit of the most restrictive
-material in the model. The original ``Vinc``, ``Iinc``, ``Vtotal``, and
-``Itotal`` histories remain available for users who need to reprocess a wider
-research band.
+The port retains all non-negative FFT bins at the native resolution
+:math:`\Delta f=1/T`. The ``mesh_valid`` mask marks bins that meet the
+requested spatial resolution. A coarse mesh produces a warning in the
+excited band. Check sensitivity to mesh refinement at those frequencies.
 
 For example, the valid S11 and impedance bins can be read directly:
 
@@ -1253,8 +1257,8 @@ histories satisfy
 
     V_\mathrm{ab}=2V_\mathrm{inc}-Z_0 I_\mathrm{tot}.
 
-Set ``spectrum_limit`` directly on the magnetic-frill source when a limit
-other than the default lambda/10 band is required.
+Set ``spectrum_limit`` on the magnetic-frill source to change the
+warning threshold from its default of ten cells per wavelength.
 
 .. _network-port-output:
 
@@ -1418,12 +1422,13 @@ The principal datasets are:
 * ``incident_relative_dB`` and ``cells_per_minimum_wavelength``: diagnostics
   behind the masks.
 
-The normal output is capped by the requested cells-per-wavelength criterion.
-With ``spectrum_limit='nyquist'``, all native non-negative bins are retained
-for research, including finite values outside the recommended band, while the
-validity masks and lambda/10 advisory ceiling remain present. Algebraically
-undefined values are stored as complex NaNs; finite invalid values are not
-silently clipped.
+All port spectra retain the full non-negative FFT axis. A false
+``mesh_valid`` flag indicates a coarse mesh at that frequency.
+``MeshFrequencyLimit`` gives the last bin before the first shortfall.
+The solver warns about coarse sampling in the excited band unless
+``spectrum_limit='nyquist'`` is set. The mesh flag is independent of
+``valid_S11``, ``valid_Zin`` and ``valid_Yin``. Undefined ratios are
+stored as complex NaNs.
 
 The frequency dataset and validity mask can be plotted directly:
 
@@ -1928,14 +1933,14 @@ with the spatial step, time step, and trace length of the grid that owns it.
 mask when a modal port is present. The validity datasets should always be
 applied before plotting. The default
 gain bandwidth includes frequencies where the total incident power is
-within ``40 dB`` of the reference peak and the mesh and port reconstruction
-are valid. The reference is the larger of the peak total incident power
+within ``40 dB`` of the reference peak and the port reconstruction
+is valid. The reference is the larger of the peak total incident power
 at the requested frequencies and the highest incident power in any
 driven terminal's stored spectrum. Passive loads supply no incident power.
 This keeps a weak frequency from setting its own reference when requested
-alone. Check ``mesh_valid_per_port`` and ``terminal_valid_per_port`` to
-identify which port limits the result. Invalid derived results are stored
-as ``NaN``.
+alone. Check ``terminal_valid_per_port`` to identify a failed reconstruction.
+``mesh_valid_per_port`` flags coarse sampling without suppressing gain.
+Invalid derived results are stored as ``NaN``.
 
 When requested, ``far_field/<output_id>/fields/rcs`` contains real, linear
 bistatic radar cross section in square metres. It is not stored in dBsm. For

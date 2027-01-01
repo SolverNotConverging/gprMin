@@ -129,18 +129,34 @@ Domain
 ------
 .. autoclass:: gprMax.user_objects.cmds_singleuse.Domain
 
-If every command is supported by both solvers, replace ``Domain(p1=size)``
-with ``DGTDDomain(p1=size)``. Keep ``Discretisation`` to preserve the
+``Domain(size)`` starts at zero. ``Domain(lower, upper)`` sets both
+corners in metres. This form lets you keep a CAD model at its original
+position, including negative coordinates. The following 40 mm cube is
+centred on the origin.
+
+.. code-block:: python
+
+    lower = (-0.020, -0.020, -0.020)
+    upper = (0.020, 0.020, 0.020)
+    scene.add(gprMax.Domain(lower, upper))
+    scene.add(gprMax.Discretisation((0.0005,) * 3))
+
+Use the same axes for geometry, sources, receivers and output regions.
+The grid starts at ``lower``. Translating the entire model preserves
+its spacing, cell indices and time step.
+
+For standalone DGTD, use ``DGTDDomain(size)`` or
+``DGTDDomain(lower, upper)``. Keep ``Discretisation`` to preserve the
 physical meaning of cell counts and dipole strengths. See
-:ref:`dgtd-migration` for a runnable comparison and
-:ref:`dgtd-api-reference` for command placement and restrictions.
+:ref:`dgtd-migration` for a runnable comparison, :doc:`CAD_solvers` for
+a shared assembly and :ref:`dgtd-api-reference` for solver restrictions.
 
 Domain Mode
 -----------
 .. autoclass:: gprMax.user_objects.cmds_singleuse.DomainMode
 
-For an explicit 2D model, set one component of ``Domain.p1`` to
-``float('inf')`` and add ``DomainMode('TM')`` or ``DomainMode('TE')`` before
+For an explicit 2D model, set one component of the size or upper corner
+to ``float('inf')``. Add ``DomainMode('TM')`` or ``DomainMode('TE')`` before
 the domain is built. The infinite value identifies the invariant axis; it is
 resolved internally to the one-cell TM or two-cell TE Yee-grid thickness.
 
@@ -807,7 +823,10 @@ Geometry Objects Read
 The ``matfile`` argument is no longer supported. To reuse an old HDF5 geometry
 with text material commands, follow :ref:`legacy_geometry_conversion`, then
 use ``geofile="geometry_converted.h5", material_database="geometry_materials"``.
-The insertion coordinates and averaging option remain unchanged.
+If the file has an ``origin_xyz`` attribute, omitting ``p1`` places its
+lower corner at those coordinates. Give ``p1`` to relocate it, or when
+importing a file without a recorded origin. The grid spacing must match.
+See :doc:`CAD_voxelization` for a complete STEP example.
 
 .. include:: _includes/geometry_output_filenames.rstinc
 
@@ -1277,19 +1296,11 @@ physical resistance as the reference impedance:
     )
     scene.add(port)
 
-The default ``spectrum_limit=10`` retains frequencies having at least ten
-cells per shortest material wavelength. A research run can explicitly request
-all native non-negative FFT bins while retaining the normal validity metadata:
-
-.. code-block:: python
-
-    scene.add(gprMax.VoltageSource(
-        p1=(0.050, 0.050, 0.020),
-        polarisation='z', resistance=50,
-        waveform_id='source_wave',
-        id='feed_full',
-        spectrum_limit='nyquist',
-    ))
+The port keeps the full FFT. With ``spectrum_limit=10``, gprMax warns
+when the shortest material wavelength spans fewer than ten Yee cells
+in the excited band. Check ``mesh_valid`` and repeat the calculation on
+a finer mesh to assess the error. Setting ``spectrum_limit="nyquist"``
+silences the warning and retains the default mesh diagnostic.
 
 A hard voltage source can instead emulate an ideal MoM delta-gap excitation.
 Set the source resistance to zero. Its travelling-wave reference impedance
@@ -2603,7 +2614,7 @@ model, start with :ref:`dgtd-migration`.
 * Choose :ref:`DGTDDomain <dgtd-args-domain>` for the whole domain or add
   :ref:`SubGridDGTD <dgtd-args-subgrid>` to a Yee scene.
 * Import CAD or an existing mesh with :ref:`GmshGeometry <dgtd-args-gmsh>`
-  or :ref:`STEPGeometry <dgtd-args-step>`.
+  or :ref:`a CAD assembly <dgtd-args-step>`.
 * Set the spatial resolution with :ref:`DGTDMesh <dgtd-args-mesh>` and
   the field order and time integrator with :ref:`DGTDSolver <dgtd-args-solver>`.
   For local refinement, see :ref:`DGTDMeshRefinement <dgtd-args-refinement>`

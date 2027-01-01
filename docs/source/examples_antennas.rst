@@ -29,10 +29,9 @@ background conductance are removed from the reported terminal quantities.
 Users do not need to reconstruct S11 from voltage and current histories.
 
 The Gaussian waveform has a nominal frequency of 1 GHz. The 60 ns time window
-provides a native FFT-bin spacing of approximately 16.7 MHz. The default
-voltage-source port spectrum is limited by the model's lambda/10 mesh criterion and
-also carries per-frequency validity masks based on source bandwidth and the
-terminal reconstruction. These masks should be applied when plotting.
+provides a native FFT-bin spacing of approximately 16.7 MHz. The
+voltage-source port keeps the full FFT. Use ``valid_S11`` when plotting
+reflection and inspect ``mesh_valid`` to check the ten-cell guideline.
 
 Results
 -------

@@ -156,7 +156,7 @@ def _primitive(name, key, props):
 class GeometryHistory:
     """Model state for one project. The OCP modeller is constructed on demand."""
 
-    def __init__(self, project, saved_bodies=None):
+    def __init__(self, project, saved_bodies=None, step_files=None):
         self.project = project
         self.solids = project.solids
         self.scale = project.length_scale * 1000
@@ -168,6 +168,7 @@ class GeometryHistory:
         self._cad = None
         self.references = {}
         self.saved_bodies = saved_bodies or {}
+        self.step_files = step_files or {}
         self._lofts = {}
         self.unapplied = []
 
@@ -250,7 +251,7 @@ class GeometryHistory:
         return Solid(key, p.text("material", p.text("layer", "Vacuum")), tuple(lo), tuple(hi), extrusion_face=face)
 
     def _create(self, name, p):
-        key = p.text("component", p.text("layer")) + ":" + p.text("name")
+        key = (p.text("component", p.text("layer")) or "default") + ":" + p.text("name")
         if key in self.solids or not p.text("name") or not ({"create", "createnew", "add"} & p.fields.keys()):
             raise ValueError(f"Expected new solid {key}")
         primitive = None
@@ -374,7 +375,11 @@ class GeometryHistory:
         if name in BLOCKS:
             p = Options(args, self.number, self.scale)
             validate(name, p)
-            if name == "wire":
+            if name == "step":
+                from .step import import_embedded
+
+                import_embedded(self, p)
+            elif name == "wire":
                 self.cad.wires.apply(p)
             elif name == "face":
                 self.cad.create_face(p)

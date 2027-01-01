@@ -14,6 +14,10 @@ directory, preserving the paths used throughout the documentation.
 The examples are organised by application so that related hash-command input
 files and Python API models can be found together.
 
+``cad/``
+    Build and measure parts, import a STEP assembly and voxelise a probe-fed
+    antenna. Install ``gprMax[cad]`` to run these standalone Python scripts.
+
 ``gpr/``
     Ground-penetrating radar examples, divided into basic models, antenna
     models, materials, and subgridding applications.
@@ -26,7 +30,9 @@ files and Python API models can be found together.
 ``dgtd/``
     Standalone triangular and tetrahedral models. Start with
     `an A-scan over a buried pipe <dgtd/buried_pipe/README.md>`_ or browse the
-    `standalone cases <dgtd/README.md>`_.
+    `standalone cases <dgtd/README.md>`_. For CAD models, try the
+    `bent-wire loop <dgtd/loop_antenna/README.md>`_ and the
+    `microstrip-fed SIW slot <dgtd/siw_slot_antenna/README.md>`_.
 
 ``dgtd_subgrid/``
     Start with `two buried targets <dgtd_subgrid/buried_targets/README.md>`_

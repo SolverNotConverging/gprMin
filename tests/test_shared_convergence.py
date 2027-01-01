@@ -6,6 +6,8 @@ import h5py
 import numpy as np
 import pytest
 
+from tests.dgtd.gmsh_support import require_gmsh
+
 import gprMax as g
 from gprMax.scene_settings import SceneSettingsWarning
 from tests.updates.test_hard_source_timing_solve import BACKENDS, backend_options
@@ -142,7 +144,7 @@ def test_energy_only_default_needs_no_spectral_output(tmp_path, domain, monkeypa
     from gprMax.convergence import TransientMonitor
 
     if domain is g.DGTDDomain:
-        pytest.importorskip("gmsh")
+        require_gmsh()
     policy = g.Convergence()
     assert policy.dft_tolerance is None
     assert policy.energy_db == -30

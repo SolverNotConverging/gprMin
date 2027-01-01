@@ -171,8 +171,9 @@ def attach_virtual_guides(mesh, spec, objects):
         edges, counts = np.unique(base[:, [[0, 1], [1, 2], [0, 2]]].reshape(-1, 2), axis=0, return_counts=True)
         if np.any(counts > 2):
             raise ValueError("Nonmanifold matched port aperture")
-        rim = edges[counts == 1]
-        rim_ids = set(map(tuple, rim))
+        # A sheet crossing the aperture has a triangle on either side of
+        # its trace. Extend it through the launch section just like a rim.
+        aperture_edges = set(map(tuple, edges))
         rim_laws = defaultdict(set)
         vertices = mesh["vertices"]
         for triangle, group in zip(original_tri, original_labels):
@@ -181,8 +182,9 @@ def attach_virtual_guides(mesh, spec, objects):
                 continue
             for a, b in ((0, 1), (1, 2), (2, 0)):
                 edge = tuple(sorted((triangle[a], triangle[b])))
-                if edge in rim_ids and spec.boundaries.get(names[group], names[group]) not in ("interface", "yee"):
+                if edge in aperture_edges and spec.boundaries.get(names[group], names[group]) not in ("interface", "yee"):
                     rim_laws[edge].add(group)
+        rim = edges[(counts == 1) | np.array([tuple(edge) in rim_laws for edge in edges])]
         side_labels = []
         for edge in rim:
             labels = rim_laws[tuple(edge)]

@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 import h5py
 import numpy as np
 
+from gprMax.grid.coordinates import domain_origin
+
 from gprMax._version import __version__
 from gprMax.impedance_surfaces import surface_impedance_model_to_geometry_metadata
 from gprMax.vtkhdf_filehandlers.vtk_unstructured_grid import VtkUnstructuredGrid
@@ -198,6 +200,7 @@ class MeshOutput:
                 link = yee_grid.dgtd_geometry.link
                 vtk.add_field_data("yee_grid_size", yee_grid.size)
                 vtk.add_field_data("yee_grid_spacing", yee_grid.dl)
+                vtk.add_field_data("yee_grid_origin", domain_origin(yee_grid))
                 vtk.add_field_data("yee_subgrid_lower", link.lo)
                 vtk.add_field_data("yee_subgrid_upper", link.hi)
 

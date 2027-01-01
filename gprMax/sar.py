@@ -33,6 +33,8 @@ from typing import TYPE_CHECKING, Any
 
 import h5py
 import numpy as np
+
+from gprMax.grid.coordinates import domain_origin
 import numpy.typing as npt
 
 import gprMax.config as config
@@ -858,7 +860,6 @@ class AbsorptionReference:
             power_peak = max(incident_peak, np.max(np.abs(normalising_power[finite]), initial=0.0))
             power_defined = (
                 spectrum.terminal_valid
-                & spectrum.mesh_valid
                 & finite
                 & (normalising_power > 64 * np.finfo(self.real_dtype).eps * power_peak)
             )
@@ -1123,13 +1124,13 @@ class SARMonitor(AbsorptionReference):
         )
         if self._mpi_distributed:
             self.cell_index_frame = "main-grid"
-            self.cell_index_origin = np.zeros(3, dtype=np.float64)
+            self.cell_index_origin = domain_origin(grid).copy()
         elif hasattr(grid, "local_to_global"):
             self.cell_index_frame = "subgrid-local"
             self.cell_index_origin = np.asarray(grid.local_to_global((0, 0, 0)), dtype=np.float64)
         else:
             self.cell_index_frame = "main-grid"
-            self.cell_index_origin = np.zeros(3, dtype=np.float64)
+            self.cell_index_origin = domain_origin(grid).copy()
         self.grid = grid
         self.model = model
         self._source_samples = np.empty(0, dtype=self.real_dtype)
@@ -1630,7 +1631,7 @@ class SARMonitor(AbsorptionReference):
         self.excluded_pml_cell_count = payload.excluded_pml_cell_count
         self.grid_shape = tuple(int(value) for value in global_shape)
         self.cell_index_frame = "main-grid"
-        self.cell_index_origin = np.zeros(3, dtype=np.float64)
+        self.cell_index_origin = domain_origin(self.grid).copy()
         return self._finalise_payload(payload, self.grid_shape)
 
     def _write_material_catalogue(self, group):

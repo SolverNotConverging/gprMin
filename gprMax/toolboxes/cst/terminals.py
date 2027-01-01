@@ -10,7 +10,6 @@ from scipy.special import dawsn
 
 import gprMax as g
 from gprMax.dgtd.feed import (
-    contact_limit,
     gap_spacing_limit,
     line_dimensions,
     spacing_limit,
@@ -97,7 +96,7 @@ class Feed:
         if self.line:
             return dict(p1=self.start, p2=self.end, radius="auto")
         lo, hi = self.bounds
-        domain.add(g.Plate(p1=tuple(lo), p2=tuple(hi), tag=self.tag))
+        domain.add_sheet_gap(self.tag, lo, hi)
         return dict(gap=self.tag, polarisation="xyz"[self.axis])
 
 
@@ -108,20 +107,14 @@ def _conductor(solid, params):
 
 def _fit_line(feed, project, neighbors, frequency):
     """Use the same contact and spacing rules as the native DGTD line."""
+    from gprMax.cad.query import contact_width
+
     width, reason = 8 * feed.radius, None
     for solid in project.ordered_solids():
         material = project.materials.get(solid.material, {})
         if not _conductor(solid, material):
             continue
-        if solid.geometry or solid.inner_radius:
-            from gprMax.cad.query import contact_width
-
-            limit = contact_width(solid.cad().shape(), feed.start, feed.end, feed.axis)
-        else:
-            if solid.kind != "brick" and solid.axis != feed.axis:
-                continue
-            radius = None if solid.kind == "brick" else solid.radius
-            limit = contact_limit(feed.start, feed.end, feed.axis, solid.lo, solid.hi, radius)
+        limit = contact_width(solid.cad().shape(), feed.start, feed.end, feed.axis)
         if limit < width:
             width, reason = limit, f"contact with {solid.name}"
     for other in neighbors:
@@ -153,6 +146,8 @@ def _overlaps(a, b):
 
 def _face_feed(project, number, wire):
     """Preserve the picked sheet width and check both contacts."""
+    from gprMax.cad.query import contact_width
+
     axis = int(np.argmax(abs(np.subtract(wire.p2, wire.p1))))
     width, side = wire.face_width, wire.face_axis
     tag = f"cst_gap_{number}"
@@ -164,26 +159,12 @@ def _face_feed(project, number, wire):
         or width <= 0
     ):
         raise ValueError(f"{tag} requires a positive face width perpendicular to the port axis")
-    normal = 3 - axis - side
-    a, b = sorted((wire.p1[axis], wire.p2[axis]))
     for solid in project.ordered_solids():
         params = project.materials.get(solid.material, {})
         if not _conductor(solid, params):
             continue
-        if solid.kind != "brick":
-            from gprMax.cad.query import contact_width
-
-            limit = contact_width(solid.cad().shape(), wire.p1, wire.p2, axis, side=side, width=width)
-            if width > limit + 1e-10:
-                raise ValueError(f"{tag} picked face width extends beyond the contact on {solid.name}")
-            continue
-        lo, hi = solid.lo, solid.hi
-        if abs(hi[axis] - a) > 1e-12 and abs(lo[axis] - b) > 1e-12:
-            continue
-        clearance = np.minimum(np.subtract(wire.p1, lo), np.subtract(hi, wire.p1))
-        if min(clearance[side], clearance[normal]) < -1e-12:
-            continue
-        if width > 2 * clearance[side] + 1e-12:
+        limit = contact_width(solid.cad().shape(), wire.p1, wire.p2, axis, side=side, width=width)
+        if width > limit + 1e-10:
             raise ValueError(f"{tag} picked face width extends beyond the contact on {solid.name}")
     return Feed(tag, axis, wire.p1, wire.p2, width=width, face_axis=side)
 
@@ -192,13 +173,6 @@ def _intersects(feed, solid):
     """Check the finite feed against the actual body, including slots and bores."""
     if not _overlaps(feed.bounds, (solid.lo, solid.hi)):
         return False
-    if solid.kind == "brick":
-        if feed.sheet:
-            return True
-        point = np.asarray(feed.start)
-        offset = point - np.clip(point, solid.lo, solid.hi)
-        offset[feed.axis] = 0
-        return np.linalg.norm(offset) < feed.radius - 1e-12
     from gprMax.cad import CADGeometry, occ
 
     if feed.line:
@@ -401,10 +375,8 @@ def terminal_column(directory, project, sources, points):
                     project.discrete[source].resistance / project.discrete[number].resistance
                 )
                 labels = (number, 1) if active else (source, 1, number, 1)
+                nyquist = min(drive.attrs["NyquistFrequency"], line.attrs["NyquistFrequency"])
                 for hz, a, b in zip(frequencies, inc, reflected):
-                    valid = abs(a) >= threshold and hz <= min(
-                        drive.attrs["MeshFrequencyLimit"],
-                        line.attrs["MeshFrequencyLimit"],
-                    )
+                    valid = hz <= nyquist and abs(a) >= threshold and np.isfinite(b)
                     coeff = factor * b / a if valid else complex(np.nan, np.nan)
                     writer.writerow((hz, *labels, coeff.real, coeff.imag, int(valid), int(valid)))

@@ -13,10 +13,14 @@ for geometry-conforming models.
 Switching solvers and stopping transients
 -----------------------------------------
 
-* A standard installation includes Gmsh on x86-64 Linux and Windows
-  and on Intel and Apple Silicon Macs. Source builds on ARM Linux
-  skip Gmsh. FDTD runs without it. A standalone or
-  coupled DGTD run requires the Gmsh Python module.
+* Install ``gprMax[dgtd]`` for the Gmsh mesher on x86-64 Linux and
+  Windows and on Intel and Apple Silicon Macs. On ARM Linux, supply
+  Gmsh separately. FDTD runs without Gmsh.
+* FDTD and DGTD accept a size or two opposite domain corners. The
+  lower corner can be negative. Use ``Domain(lower, upper)`` or
+  ``DGTDDomain(lower, upper)``. FDTD output records the physical
+  origin, and ``GeometryObjectsRead`` uses the saved ``origin_xyz``
+  unless you set ``p1`` explicitly.
 * Choose ``Domain`` or ``DGTDDomain`` on a Python scene. The shared
   declarations, solver-specific settings and STEP workflows are listed
   in :ref:`dgtd-migration`. Preview the active settings with ``Scene.validate()``.
@@ -613,7 +617,7 @@ STLtoVoxel and geometry import
 
 * **STLtoVoxel cells now match the STL:** the converter fills the cells whose
   centres are inside each closed surface, on a grid whose lower corner is a
-  whole number of cells from the origin, using STEPtoVoxel's voxeliser.
+  whole number of cells from the origin, using the shared CAD voxelizer.
   Previously objects were 8--21 % too large and shifted by up to one cell
   (a 20 mm cube at 2 mm gave 1101 cells instead of 1000). Converted files
   therefore differ in cell count and grid shape; re-convert STL geometry used
@@ -641,9 +645,9 @@ STLtoVoxel and geometry import
   creating missing parent directories. The default remains beside the input
   STL. Voxelisation, placement and existing material-database contents are
   unchanged by the directory choice.
-* Imported-geometry grids from STLtoVoxel, STEPtoVoxel and GeometryImport no
+* Imported-geometry grids from STLtoVoxel, CAD and GeometryImport no
   longer gain an empty upper cell when a bound lies on a cell face.
-* **Faces on cell centres are voxelised consistently** (STEPtoVoxel and
+* **Faces on cell centres are voxelised consistently** (CAD and
   STLtoVoxel): a face lying on the plane of the cell centres, such as the top
   of 35 um copper on 70 um cells, was cut as its own triangles and could come
   out as wedges (an 8-element patch array lost 23 % of its copper, the
@@ -652,11 +656,10 @@ STLtoVoxel and geometry import
   a face square to an axis is now inside when the face is a lower side of the
   solid and outside when it is an upper side (a thin part left empty is kept by
   thin-feature preservation, as before), whatever the origin. Edges within
-  rounding of a cell centre are decided the same way. Geometry converted again
-  can therefore differ where a face or an edge lies on, or within rounding of,
-  a cell centre (``PROBE_FED`` at 0.1 mm: 394 of 263,000 cells). A sample
-  exactly on an oblique face can still be classified differently by different
-  sweep axes, as before.
+  rounding of a cell centre are decided the same way. For inclined faces,
+  the converter resolves ties in global coordinates before choosing the
+  sweep axis. Repeating a conversion can change cells whose centres lie
+  on an edge or face.
 * ``GeometryObjectsRead`` names both cell sizes when the file's resolution
   differs from the model's, and warns when ``p1`` is rounded to a cell corner.
 
@@ -709,23 +712,22 @@ Eigenmode tracking
   the other residual checks. The degeneracy and propagation-branch constraints
   still apply. See :doc:`eigenmode_tracking_theory`.
 
-STEPtoVoxel
------------
+CAD modelling and STEP exchange
+-------------------------------
 
-* STEP files can be read with OpenCascade installed by pip:
-  ``pip install "gprMax[step]"`` installs cadquery-ocp-novtk as an alternative to
-  conda's pythonocc-core. Both give the same components, names, colours and voxels.
-  See :doc:`inc_STEPtoVoxel`.
-
-* ``--rotate RX RY RZ``, ``--rotate-about`` and ``--rotate-order`` (and the
-  matching ``ConversionConfig`` fields) rotate the model before voxelisation.
-  ``convert`` also prints the ``GeometryObjectsRead`` position that keeps the
-  CAD coordinates.
-
-* Assembly parts that are not split into several solids keep their assembly
-  placement in the reported CAD bounding boxes, and in the voxels when the
-  model is rotated. With pythonocc-core, CAD colours are now read; every part
-  was previously reported grey.
+* The optional :doc:`CAD library <CAD>` supports sketches, solids, sheet
+  geometry, assemblies and file exchange. Install ``gprMax[cad]`` to
+  work with OpenCASCADE. Run the :doc:`examples <CAD_examples>` without
+  starting a solver.
+* Load STEP files with ``cad.read_step``. FDTD, DGTD and the command-line
+  converter use the same occurrence locations, rotation axes and pivots.
+  Rotations act about the global origin by default. Select ``"bbox"``
+  to rotate about the centre of the assembly bounds.
+* Use ``python -m gprMax.cad voxelize`` to write a reusable HDF5 grid or
+  add the assembly to a scene. :doc:`CAD_voxelization` describes the
+  material assignments and the coordinates of the imported port markers.
+* The CST reader exposes the resolved geometry as a CAD assembly. It can
+  read supported STEP operations embedded in saved project histories.
 
 Output processing and plotting
 ------------------------------

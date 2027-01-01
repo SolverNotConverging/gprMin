@@ -1,21 +1,42 @@
 Run a CST project with DGTD
 ===========================
 
-For CAD inspection alone, install ``gprMax[cst]`` and run
-``python -m gprMax.toolboxes.cst model.cst --geometry-only``.
+Your CST license may limit the computing resources available for a
+simulation. You can build the model in CST, run it with the gprMax DGTD
+solver on a CPU or a supported NVIDIA GPU, and inspect the results in CST.
+
+1. In CST, create a self-contained 3D **HF Frequency Domain** project
+   with a tetrahedral mesh. Define the geometry, materials, boundaries
+   and frequency band.
+2. Set up the excitation and add the field monitors you need. You can
+   use a plane wave, waveguide ports or lumped ports (called discrete
+   ports in CST).
+3. Save the project as a ``.cst`` file and close CST. Keep your own file
+   name. The examples below use ``antenna.cst``.
+4. Install ``gprMax[cst]`` for CAD import and DGTD meshing.
+   From the project directory, run the following command, replacing
+   ``antenna.cst`` with your file name.
+
+   .. code-block:: console
+
+      python -m gprMax.toolboxes.cst antenna.cst
+
+   gprMax runs the simulation with DGTD and exports the results using
+   CST's folder convention. For ``antenna.cst``, it creates an ``antenna/``
+   folder beside the project file.
+
+5. When the run finishes, reopen the same ``.cst`` file in CST. The
+   exported results appear in the navigation tree. If you chose to save
+   a numbered copy, open the file named at the end of the run instead.
+
+For CAD inspection alone, install ``gprMax[cad]`` and run
+``python -m gprMax.toolboxes.cst antenna.cst --geometry-only``.
 The reader uses Open CASCADE directly. It can rebuild solids, resolve
 overlaps and export STEP without loading Gmsh or starting CST.
+DGTD uses the same CAD geometry for every imported body, including
+bricks, spheres and hollow cylinders. A sheet port defines a terminal
+on the mesh and leaves the material in the gap unchanged.
 See `Inspect geometry before meshing`_ for folder and comparison commands.
-
-If your educational CST license limits a simulation to two CPU cores,
-you can keep modelling in CST and use the gprMax DGTD solver for the
-calculation. With a supported NVIDIA GPU, you can accelerate the solve
-using CUDA. Open the project in CST afterwards to inspect the results.
-
-Install ``gprMax[cst]`` with Gmsh and save your self-contained 3D **HF Frequency
-Domain** tetrahedral project as a ``.cst`` file. You can keep its current
-name. The examples use ``model.cst`` as a placeholder for your file name
-or path.
 
 .. important::
 
@@ -23,30 +44,32 @@ or path.
    and view results in CST. **We do not guarantee agreement between CST
    and DGTD results.**
 
-Command line
-------------
+Preview the model or use a GPU
+------------------------------
 
-Preview the model and DGTD settings with ``--inspect``. Omit this flag
-to run the simulation.
+The command above runs on the CPU. To check the imported model and DGTD
+settings without starting the solver, use ``--inspect``.
 
 .. code-block:: console
 
-   python -m gprMax.toolboxes.cst model.cst --inspect
-   python -m gprMax.toolboxes.cst model.cst
+   python -m gprMax.toolboxes.cst antenna.cst --inspect
 
-The second command runs on the CPU. For the first CUDA device, use
-``python -m gprMax.toolboxes.cst model.cst --gpu 0`` or
-``run_project("model.cst", gpu=0)`` in Python. On Windows, if CUDA
+To run on the first CUDA device, use ``--gpu 0``.
+
+.. code-block:: console
+
+   python -m gprMax.toolboxes.cst antenna.cst --gpu 0
+
+In Python, use ``run_project("antenna.cst", gpu=0)``. On Windows, if CUDA
 cannot find ``cl.exe``, run the command in Visual Studio Developer
 PowerShell with your gprMax environment active.
 
 Where to find the results
 -------------------------
 
-Open the ``.cst`` file printed at the end of the run. In Python,
-``run_project`` returns this path. CST reads results from a folder with
-the same name as the project. For example, ``antenna.cst`` uses two
-subfolders under ``antenna/``.
+The command prints the project path when the run finishes. In Python,
+``run_project`` returns this path. For ``antenna.cst``, the toolbox writes
+two subfolders under ``antenna/``.
 
 * ``Result/`` contains the files that CST reads.
 * ``DGTD/`` contains the solver files and ``convergence.json`` for
@@ -87,8 +110,8 @@ Inspect geometry before meshing
 -------------------------------
 
 Use ``python -m pip install "gprMax[cst]"`` for a packaged installation.
-The ``cst``, ``cad`` and ``step`` extras provide the same Open CASCADE
-binding. If one is installed you already have full geometry support.
+For geometry inspection alone, ``gprMax[cad]`` supplies the OpenCASCADE
+binding. The ``cst`` extra also installs Gmsh on supported platforms.
 Replaying a saved project needs no CST installation or vendor Python API.
 From a gprMax checkout, run the following commands.
 
@@ -175,6 +198,38 @@ Geometry inspection can also read supported history from projects with
 another solver or unsupported excitation settings. Check ``material_issues``
 for electrical properties that DGTD cannot reproduce. An inspectable
 model may still need changes to run with DGTD.
+
+Using the CAD assembly
+^^^^^^^^^^^^^^^^^^^^^^
+
+Read the project with ``read_geometry`` to reuse its active material
+regions. The following example inspects the parts and samples them at a
+spacing of 0.25 mm.
+
+.. code-block:: python
+
+   from gprMax.toolboxes.cst import read_geometry
+
+   project = read_geometry("antenna.cst")
+   assembly = project.as_assembly()
+   print(assembly.inspect())
+   print(project.material_issues)
+   voxels = assembly.voxelize(0.00025)
+   print(voxels.origin, voxels.materials)
+
+``project.voxelize(resolution)`` performs the same operations in one
+call. Both paths resolve overlaps before sampling. The material names
+come from CST. Use ``assembly.assigned(...)`` to map the named parts to
+material identifiers in another scene. A voxel grid contains the geometry,
+without CST sources or solver settings.
+
+For a saved ``STEP.Read`` operation, the reader uses the corresponding
+embedded STEP file and the working frame recorded in the history. It
+does not follow external paths stored in the project. Where the history
+leaves a material unresolved, the geometry remains available for
+inspection and ``material_issues`` describes the missing assignment.
+Resolve those materials before simulation. For a final STEP export, pass
+both ``step`` and ``step_materials`` to ``read_geometry`` or ``read_project``.
 
 Construction history
 ^^^^^^^^^^^^^^^^^^^^
@@ -372,6 +427,12 @@ macros, launch external CAD programs or fetch linked files.
   from a base point. ``SetBasePoint`` with a true first argument uses
   the last picked point. With false it uses the supplied coordinates
   in the active frame. Removing a constraint leaves the face in place.
+* With ``EnableInvertedFaceRemoval "True"``, an offset can eliminate
+  a bevel on a convex polyhedron or move a straight-sided boss or
+  pocket flush with its surrounding plane. The importer reconnects
+  the remaining faces and rejects an edit that would erase the whole
+  brick. More complex changes to curved or concave faces depend on
+  the CAD kernel.
 * Move a cylinder wall relative to its bore or caps, resize a round
   face, or offset a supporting plane of a filleted brick. On supported
   blends ``SetConsiderBlends "True"`` refits the fillet to the moved
@@ -413,12 +474,22 @@ edges. The importer checks the in-plane spans and the side from which
 the tool meets the surface. Reflecting a stamp about its own centre
 can change which face a subsequent numeric pick refers to.
 
+A local mirror uses the working axes at the time of the operation.
+After a Boolean union renumbers the faces, an ``EdgeCenter`` pick
+retains its parent face preference when that face and edge still meet.
+
 When a reference is missing, the reader can use the saved selection
 geometry in ``Model/3D/Model.bwc``. It checks the history step, name,
 entity type, numeric ID and rebuilt geometry. An edge or face needs a
 unique boundary match. The reader can join portions of the same arc
-split by a cylinder seam for this comparison. Saved selections from
-ACIS 23, 24 and 33 are recognised. These records are
+split by a cylinder seam for this comparison. If a planar selection
+spans adjacent coplanar faces, the reader can join them on a temporary
+copy for profile construction or workplane alignment. It accepts only
+a unique match to the full saved boundary, including holes. The source
+body keeps its original faces and IDs.
+
+Saved selections from
+ACIS 23, 24 and 29 through 35 are recognised. These records are
 optional and can be incomplete.
 A missing or ambiguous reference reports the history step and object
 where possible. When a disconnected solid is split, the saved vertex
@@ -638,6 +709,12 @@ Contact dimensions and nearby terminals can reduce it. DGTD keeps the
 radius fixed as the mesh changes. Check ``feeds`` in ``--inspect``
 or ``feeds.json`` in the run directory for the dimensions in metres.
 
+DGTD warns if a discrete port has fewer than ten polynomial intervals
+per shortest material wavelength in the excited band. The check uses
+the native FFT of the drive, which may extend beyond the CST sweep.
+The toolbox still exports S-parameters, impedance and gain. Repeat the
+run with a finer mesh to check how much the results change.
+
 DGTD settings
 -------------
 
@@ -733,13 +810,47 @@ choose either the command line or Python.
 
 .. code-block:: console
 
-   python -m gprMax.toolboxes.cst model.cst --output trial.cst --mesh fine --refinements 1
+   python -m gprMax.toolboxes.cst antenna.cst --output trial.cst --mesh fine --refinements 1
 
 .. code-block:: python
 
    from gprMax.toolboxes.cst import run_project
 
-   run_project("model.cst", target="trial.cst", mesh="fine", refinements=1)
+   run_project("antenna.cst", target="trial.cst", mesh="fine", refinements=1)
+
+One-dimensional results in CST
+------------------------------
+
+Open **1D Results** in the project tree. The available curves depend on
+the excitation and the monitors saved in the project.
+
+* **Discrete ports.** For a single driven port, **Discrete Ports** shows
+  peak voltages and currents for 1 W incident power. Positive current
+  flows into the model. **Reference Impedance** shows the port resistance.
+  **Input Impedance** shows the complex voltage-to-current ratio at the
+  driven port. Simultaneous drives give active input impedances.
+  An ideal voltage drive uses its specified voltage amplitude.
+* **Waveguide ports.** Under **Port Information**, select the port and
+  mode, for example ``2(3)`` for mode 3 of port 2. The imaginary part
+  of **Gamma** gives the phase constant in rad/m. Its real part gives
+  attenuation in Np/m. **Distance (-40 dB)** gives the distance in metres
+  for the field amplitude to fall by a factor of 100 where attenuation
+  is positive. **Effective Dielectric Constant** gives the squared
+  effective index. **Wave Impedance** comes from the transverse fields.
+  **Line Impedance** appears when DGTD also computes a terminal voltage.
+* **Plane waves.** For each far-field monitor, **Power Scattered** uses
+  the outward flux through the closed surface surrounding the scatterer,
+  normalized to a peak incident field of 1 V/m. **Cross Sections → Total
+  RCS [pw]** divides this power by the incident intensity to give the
+  scattering cross section in square metres. **Radar Cross Section**
+  contains the directional results. Absorption requires a separate
+  loss calculation.
+
+For a complete column of power-normalized S-parameters, **Balance**
+shows the square root of the outgoing power fraction. **Power** shows
+the outgoing power for a 1 W drive. **Efficiencies** shows radiation
+and total efficiencies at far-field monitor frequencies when the
+corresponding power references are available.
 
 Far fields in CST
 ------------------

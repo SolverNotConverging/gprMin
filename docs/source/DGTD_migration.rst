@@ -275,7 +275,8 @@ compare the receiver trace with the original.
 If you placed sources or receivers inside a DGTD region, move them back
 onto the scene and check the source units again. Choose a Yee spacing
 that resolves the shortest wavelength and the smallest feature of interest.
-For CAD, voxelise the original assembly with :doc:`inc_STEPtoVoxel`.
+For CAD, add the same placed assembly to the Yee scene or save a
+voxel grid for reuse. See :doc:`CAD_solvers`.
 When comparing different solvers, refine each mesh independently and
 compare a physical measurement at :ref:`common times <solver-shared-model>`.
 

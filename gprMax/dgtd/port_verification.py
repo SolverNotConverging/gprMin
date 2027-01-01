@@ -174,9 +174,8 @@ def refine_triangles(fem, points, wall_laws, geometry):
         child_geometry = np.einsum("snq,fqd->fsnd", evaluation, geometry).reshape(-1, ref.count, 2)
     laws = {}
     for midpoint, (a, b) in enumerate(edges, len(points)):
-        law = wall_laws.get((a, b))
-        if law is not None:
-            laws[a, midpoint] = laws[b, midpoint] = law
+        if (a, b) in wall_laws:
+            laws[a, midpoint] = laws[b, midpoint] = wall_laws[a, b]
 
     def tensors(frequency):
         return tuple(np.repeat(v, 4, axis=0) for v in fem.frequency_tensors(frequency))

@@ -508,6 +508,9 @@ class TestRxArrayBoundsValidation:
             np.asarray(point) / stub_grid.dl
         ).astype(int)
 
+        uip.discretise_vector.side_effect = uip.discretise_static_point.side_effect
+        uip.static_position.side_effect = lambda index: np.asarray(index) * stub_grid.dl
+
         # Mock Rx so its inner build chain does not run; we just want to
         # observe the two check_src_rx_point arguments.
         with patch.object(RxArray, "_create_uip", return_value=uip), patch(

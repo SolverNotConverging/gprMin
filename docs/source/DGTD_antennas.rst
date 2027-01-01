@@ -1,6 +1,6 @@
-*****************************************
-Dipole, monopole, patch and horn antennas
-*****************************************
+**************************
+DGTD antenna examples
+**************************
 
 Feed and radiation measurements
 ===============================
@@ -308,7 +308,7 @@ radiation pattern at 3, 4.5 and 6 GHz. Run the baseline first, then
 :ref:`refine the mesh <dgtd-monopole-refinement>` and check how much
 the reflection changes.
 
-The :ref:`standard installation <installation-pypi>` includes Gmsh for
+The ``gprMax[dgtd]`` extra installs Gmsh for
 DGTD meshing on x86-64 Linux and Windows and on Intel and Apple Silicon
 Macs. Run the baseline on the CPU from the directory containing
 ``examples/``.
@@ -783,3 +783,146 @@ and a spherical PML. Adaptive refinement at 8.4 GHz sets the mesh for
 the ten-frequency sweep. The comparison uses absolute directivity and
 the common feed reference plane. See ``examples/dgtd/horn`` for the 5°
 cuts, complex reflection, mesh checks and solve times.
+
+.. _dgtd-cad-antennas:
+
+From CAD to a radiation pattern
+===============================
+
+These two examples use :doc:`CAD` to build an antenna and pass the same
+assembly to ``g.DGTDDomain``. Each downloadable script builds the geometry,
+runs the solver and plots its own results. Install ``gprMax[cad,dgtd]``.
+Add ``--geometry-only`` to inspect the model first, or ``--gpu 0`` to
+solve on the first CUDA device. The geometry preview uses Matplotlib
+or PyVista when available.
+
+Both models use P2 fields and four levels of local time stepping.
+A closed surface in air records the fields for the
+:doc:`near-field to far-field transform <DGTD_NTFF>`.
+In the two principal planes, 0° points along *+z* and positive angles
+turn towards *+x* or *+y*. The polar plots show directivity relative
+to an isotropic radiator. The CSV files retain values below the
+−24 dBi plot limit.
+
+.. _dgtd-bent-loop:
+
+Bend a cylinder into a loop antenna
+-----------------------------------
+
+The centreline of a 2.5 mm diameter wire follows a circle of radius
+15 mm in the *xy* plane. The :doc:`bend operation <CAD_modelling>`
+turns a straight cylinder about the local *v* axis. This leaves the
+ends slightly inclined. A box cuts them back to parallel faces at
+:math:`y=\pm 1.5\,\mathrm{mm}`.
+
+.. figure:: ../../examples/dgtd/loop_antenna/geometry.png
+   :align: center
+   :width: 78%
+   :alt: Round PEC wire bent into a loop with a red line across its feed gap.
+
+   The red line joins the two intersections of the centreline with
+   the contact planes. The CAD marker records these endpoints.
+
+A 3 GHz Ricker pulse drives a 50 Ω transmission line between the
+contacts. The :ref:`regularized line <dgtd-line-theory>` has a radius
+of 0.30 mm. DGTD uses the two contact faces to limit the support of
+the source. The mesh follows the wire with quadratic elements.
+
+.. code-block:: console
+
+   python run.py
+
+:download:`Python script <../../examples/dgtd/loop_antenna/run.py>` ·
+:download:`Instructions <../../examples/dgtd/loop_antenna/README.md>` ·
+:download:`Port samples <../../examples/dgtd/loop_antenna/reflection.csv>` ·
+:download:`Angular cuts <../../examples/dgtd/loop_antenna/cuts.csv>`
+
+.. figure:: ../../examples/dgtd/loop_antenna/result.png
+   :align: center
+   :alt: Loop input impedance and reflection with xz and yz directivity at three frequencies.
+
+   The dots on the reflection curve identify the three frequencies
+   used for the angular cuts.
+
+On this mesh the lowest sampled reflection is −6.52 dB at 3.45 GHz.
+The input impedance there is 125.3 − j38.9 Ω. The loop therefore
+reflects part of the incident wave even at the bottom of the dip.
+At 3 GHz the directivity is 3.13 dBi along the loop axis and −10.71 dBi
+along *+y*.
+
+The 4 ns record contains 50,487 samples. Dropping the last 0.5 ns changes
+the plotted reflection by less than 0.001 dB. A mesh warning for the
+high-frequency tail of the pulse starts near 5 GHz, above the plotted
+band. Check the mesh separately before extending the sweep.
+
+.. _dgtd-siw-slot:
+
+Feed a slotted SIW antenna through a microstrip taper
+-----------------------------------------------------
+
+Two rows of vias connect the lid to the ground plane of a
+substrate-integrated waveguide (SIW). A third row shorts the far end.
+A 3 mm microstrip widens to 5.6 mm over a 6 mm taper. An offset slot
+in the lid interrupts transverse surface current and lets the guide
+radiate.
+
+.. figure:: ../../examples/dgtd/siw_slot_antenna/geometry.png
+   :align: center
+   :width: 85%
+   :alt: Microstrip and taper leading into a slotted lid above two rows of vias and a shorted end.
+
+   The top conductor is a single CAD sheet. An inner boundary forms the
+   9 mm by 1 mm slot, 1.8 mm from the guide centreline. The transparent
+   view reveals the 22 conducting vias.
+
+The 1.6 mm FR-4 board has :math:`\epsilon_r=4.3` and a constant
+conductivity of 0.04784 S/m. The corresponding loss tangent is 0.02
+at 10 GHz. Use measured properties for a particular laminate.
+
+A :ref:`matched waveguide port <dgtd-matched-port>` launches the fundamental
+microstrip mode along *+x*. Its reference plane lies at the board edge,
+5 mm before the taper. The aperture includes the strip, the dielectric
+and the air above it. The tangential electric field vanishes on both
+sides of the PEC strip, even though the sheet has zero thickness.
+
+.. code-block:: console
+
+   python run.py
+
+:download:`Python script <../../examples/dgtd/siw_slot_antenna/run.py>` ·
+:download:`Instructions <../../examples/dgtd/siw_slot_antenna/README.md>` ·
+:download:`Modal reflection <../../examples/dgtd/siw_slot_antenna/reflection.csv>` ·
+:download:`Angular cuts <../../examples/dgtd/siw_slot_antenna/cuts.csv>`
+
+.. figure:: ../../examples/dgtd/siw_slot_antenna/result.png
+   :align: center
+   :alt: SIW reflection, electric field of the input mode at 10 GHz and two directivity cuts.
+
+   The white line marks the microstrip. The field peaks near its edges.
+   The reflection amplitude includes the taper and the shorted guide.
+
+At 8.20 GHz the returning wave has about 4.6% of the incident
+amplitude (−26.68 dB). The directivity along *+z* is 5.28 dBi.
+At 10 GHz the reflection rises to −3.41 dB while the directivity along
+*+z* is still 4.93 dBi. The pattern alone tells you little about
+the input match.
+
+The reflection minimum is sensitive to the duration of the record.
+On the same mesh of 62,093 tetrahedra, the default −30 dB energy
+threshold stopped the run at 2.627 ns and gave −36.74 dB at 8.20 GHz.
+The example uses −50 dB and records the full 4 ns. The final energy
+is 55.3 dB below the peak. The minimum stays at the same sampled
+frequency, but its depth changes by 10.05 dB. Extend the record
+and refine the mesh before relying on the depth of this minimum.
+
+A separate refinement check at 10 GHz split each port triangle into
+four. The propagation constant changed by 0.137% and the squared field
+overlap was 98.22%. Repeating the split twice reduced the change to
+0.032% and raised the overlap to 99.56%. This still falls short of the
+99.9% overlap criterion. Resolving the field near the strip edges
+requires a finer port mesh.
+
+The lossy mode carries reactive power. Interpret
+:math:`20\log_{10}|b_1/a_1|` as an amplitude ratio. Computing a power
+balance requires the modal power matrix. The table reports the transverse
+field impedance, which differs from a circuit reference impedance.

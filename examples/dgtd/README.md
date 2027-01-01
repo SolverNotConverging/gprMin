@@ -22,11 +22,16 @@ See [DGTD subgrids](../dgtd_subgrid/) to keep a Yee grid outside the target.
 | [PEC sphere](pec_sphere/) | Compare two scattering cuts against the Mie solution. |
 | [Radiating dipole](dipole/) | Compare two DGTD feeds with a two-point CST port and cylindrical feeds in Yee FDTD and COMSOL RF. |
 | [Coax-fed monopole](coaxial_monopole/) | Read feed reflection and the radiation pattern. |
+| [Bent-wire loop](loop_antenna/) | Bend a round wire, cut the contacts and plot the 50 Ω port response. |
+| [Microstrip-fed SIW slot](siw_slot_antenna/) | Launch the microstrip mode on FR-4 and plot the reflection and directivity. |
 | [WR-90 horn](horn/) | Launch a waveguide mode and compare directivity cuts. |
 | [Microstrip patch](microstrip_patch/) | Locate the resonance of a fed patch. |
 | [Inset-fed patch](mesh_refinement/) | Inspect pilot marks and compare reflection before and after refinement. |
 
-Keep `_shared/` and the neighbouring example folders together. They provide
+The two CAD antenna scripts run independently with `gprMax[cad,dgtd]`.
+Use `--geometry-only` to inspect the model before a full run.
+
+For the other examples, keep `_shared/` and the neighbouring example folders together. They provide
 the common run, plotting and analytical routines. Put large HDF5 outputs in
 a separate run directory. The full validation studies are in
 `testing/dgtd` in the source checkout.

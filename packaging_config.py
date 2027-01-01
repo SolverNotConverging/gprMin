@@ -44,7 +44,7 @@ EXCLUDED_PACKAGE_DATA = {
     # C/Cython inputs remain in the sdist for source builds.
     "gprMax": ["config.pxd", "*.pxd"],
     "gprMax.cython": ["*.c", "*.pyx", "*.pxd", "*.jinja"],
-    "gprMax.toolboxes.STEPtoVoxel": ["examples/patch_antenna/output/*"],
+    EXAMPLES_PACKAGE: ["cad/patch_antenna/output/*"],
     "gprMax.toolboxes.STLtoVoxel": [
         "examples/bunny.vti",
         "examples/stl/Caribou_Lakes.stl",
@@ -65,6 +65,7 @@ def packaged_example_files():
         for path in EXAMPLES_SOURCE.rglob("*")
         if path.is_file()
         and "__pycache__" not in path.parts
+        and EXAMPLES_SOURCE / "cad/patch_antenna/output" not in path.parents
         and path.suffix not in {".pyc", ".pyo"}
         and not path.name.endswith("_EigenmodeExcitation.png")
         and path.name != "__init__.py"

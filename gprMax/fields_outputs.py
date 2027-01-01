@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING
 import h5py
 import numpy as np
 
+from gprMax.grid.coordinates import domain_origin, grid_origin
+
 import gprMax.config as config
 from gprMax.grid.fdtd_grid import FDTDGrid
 from gprMax.terminal_geometry import write_endpoints
@@ -310,13 +312,12 @@ def _global_position(grid, coordx: int, coordy: int, coordz: int, is_subgrid: bo
     """Converts a grid-local (x, y, z) index to a physical position in the
     global/main-grid coordinate frame.
 
-    For the main grid, local index 0 coincides with the global origin so no
-    translation is needed. For a subgrid, SubGridBaseGrid.local_to_global
-    reverses the subgrid's boundary padding and i0/j0/k0 placement offset.
+    Main-grid indices are global here, including gathered MPI output.
+    The subgrid conversion also accounts for its boundary padding.
     """
     if is_subgrid:
         return tuple(grid.local_to_global((coordx, coordy, coordz)))
-    return (coordx * grid.dx, coordy * grid.dy, coordz * grid.dz)
+    return tuple(domain_origin(grid) + (coordx * grid.dx, coordy * grid.dy, coordz * grid.dz))
 
 
 def _write_surface_impedance_metadata(basegrp, grid) -> None:
@@ -418,6 +419,7 @@ def write_hd5_data(basegrp, grid: FDTDGrid, is_subgrid: bool = False):
 
     # Write meta data for grid
     basegrp.attrs["nx_ny_nz"] = (grid.nx, grid.ny, grid.nz)
+    basegrp.attrs["origin_xyz"] = grid_origin(grid)
     basegrp.attrs["dx_dy_dz"] = (grid.dx, grid.dy, grid.dz)
     basegrp.attrs["dt"] = grid.dt
     # A reused grid keeps its original allocation and requested time window.

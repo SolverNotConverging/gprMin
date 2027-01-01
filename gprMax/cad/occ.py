@@ -47,7 +47,7 @@ try:
     from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 except ImportError as exc:
     raise ImportError(
-        "CAD construction needs cadquery-ocp-novtk. Install gprMax[cad], gprMax[step] or gprMax[cst]."
+        "CAD construction needs cadquery-ocp-novtk. Install gprMax[cad] or gprMax[cst]."
     ) from exc
 
 # OpenCASCADE's standard linear confusion tolerance, in its model units.

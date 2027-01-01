@@ -314,6 +314,29 @@ def _extrude(profile, axis, height, taper, twist, points=None, cap_u=None):
     return polygonal_extrusion(shape, points, height * axis, cap_u)
 
 
+def _extrusion_face(model, source, index, result, p):
+    """Recover a missing pick only for a uniquely matching straight extrusion."""
+    history = model.history
+    if index in source.profiles:
+        return source.profile(index)
+    if (index not in source.faces and result in history.saved_bodies
+            and not p.flag("usepicksforheight") and not p.scalar("twist") and not p.scalar("taper")):
+        target = np.asarray(history.saved_bodies[result]) * history.scale
+        tol = 10 * occ.TOL + 2 * np.finfo(np.float32).eps * np.max(np.abs(target))
+        candidates = []
+        for face in occ.parts(source.shape, "Face"):
+            try:
+                delta = p.length("height") * normal(face)
+            except ValueError:
+                continue
+            bounds = occ.bounds(face) + np.array([np.minimum(delta, 0), np.maximum(delta, 0)])
+            if np.allclose(bounds, target, atol=tol, rtol=0):
+                candidates.append(face)
+        if len(candidates) == 1:
+            source.faces[index] = candidates[0]
+    return source.find("Face", index)
+
+
 def multiple_extrusions(model, key, p):
     """CST creates one independently named extrusion per selected face."""
     from .transforms import free_name
@@ -325,8 +348,9 @@ def multiple_extrusions(model, key, p):
     height = p.length("height")
     for i, (name, index) in enumerate(selection):
         source = model.body(name)
-        profile = source.find("Face", index)
-        axis = normal(profile)
+        result = free_name(key, model.history.solids) if i else key
+        profile = _extrusion_face(model, source, index, result, p)
+        axis = normal(profile) if height or p.flag("usepicksforheight") else None
         if p.flag("usepicksforheight") and (not i or not p.flag("pickheightdeterminedbyfirstface", True)):
             height = (model.history.points[-1] - centre(profile)) @ axis
         body = _extrude(
@@ -338,7 +362,6 @@ def multiple_extrusions(model, key, p):
             source.contour(index),
             source.align_u.get(index),
         )
-        result = free_name(key, model.history.solids) if i else key
         model.put(result, p.text("material", p.text("layer", "Vacuum")), body)
     if p.flag("deletebasefacesolid"):
         for key in dict(selection):
@@ -408,17 +431,24 @@ def construct(model, name, p):
             cap_u = model.frame.axes @ plane_u(model.frame.axes.T @ axis)
     elif mode == "picks":
         selection = model.history.faces[-1:]
-        selected = [model.body(key).find("Face", i) for key, i in selection]
-        if not selected:
+        if not selection:
             raise ValueError("CST construction needs a picked face")
         key, index = selection[0]
-        points = model.body(key).contour(index)
-        cap_u = model.body(key).align_u.get(index)
-        profile = occ.compound(selected)
-        origin = centre(selected[0])
-        axis = normal(selected[0])
-        if any(np.linalg.norm(normal(f) - axis) > 1e-8 for f in selected[1:]):
-            raise ValueError("Selected faces must have matching normals")
+        source = model.body(key)
+        result = (p.text("component", p.text("layer")) or "default") + ":" + p.text("name")
+        profile = source.profile(index) if rotate else _extrusion_face(model, source, index, result, p)
+        points = source.contour(index)
+        cap_u = source.align_u.get(index)
+        origin = centre(profile)
+        # Copying a face as a sheet also works for a curved wall, which
+        # has no single extrusion direction.
+        if not rotate and not height and not p.flag("usepicksforheight"):
+            if p.flag("deletebasefacesolid"):
+                model.history.delete(key)
+            if p.flag("clearpickedface"):
+                model.history.clear()
+            return _extrude(profile, None, 0, p.scalar("taper"), p.scalar("twist"), points, cap_u)
+        axis = normal(profile)
         if rotate:
             parent_centre = occ.bounds(model.body(key).shape).mean(axis=0)
             a, b = model.history.edges[-1].points

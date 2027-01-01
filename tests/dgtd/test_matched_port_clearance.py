@@ -64,7 +64,7 @@ def test_matched_vector_mode_uses_dielectric_at_start_of_taper(tmp_path, cut, re
 
 
 @pytest.mark.skipif(
-    not (find_spec("OCP") or find_spec("OCC")), reason="requires the STEP extra"
+    not find_spec("OCP"), reason="requires the CAD extra"
 )
 @pytest.mark.parametrize("rear_depth", [0.0, 0.0005], ids=["outer-face", "air-behind"])
 def test_matched_coax_at_step_contact_plane(tmp_path, rear_depth):
@@ -80,7 +80,7 @@ def test_matched_coax_at_step_contact_plane(tmp_path, rear_depth):
     # Keep only the coax. Rotate the imported device toward -z so that the
     # solver must take both conductor rims and the filling from the lower side.
     region.add(
-        g.STEPGeometry(
+        g.cad.read_step(
             ASSEMBLY / "PROBE_FED.stp",
             materials={
                 "PATCH": None,
@@ -91,9 +91,7 @@ def test_matched_coax_at_step_contact_plane(tmp_path, rear_depth):
                 "DIE": "dielectric",
                 "port1": None,
             },
-            rotate_deg=(180, 0, 0),
-            origin=(0.002, 0.004, 0),
-        )
+        ).rotate("x", 180).translate((0.002, 0.004, 0))
     )
     region.add(g.EigenmodeBand(id="band", fmin=frequency, fmax=frequency, points=1))
     region.add(

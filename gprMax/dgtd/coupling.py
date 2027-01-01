@@ -3,6 +3,8 @@
 from itertools import chain, product
 
 import numpy as np
+
+from gprMax.grid.coordinates import domain_origin, world_position
 from numpy.polynomial.legendre import leggauss
 from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.spatial import cKDTree
@@ -478,7 +480,7 @@ class YeeCoupling:
         cubic = np.allclose(dl, dl[0], atol=0, rtol=1e-12)
         if not cubic and self.requested_profile not in ("none", "auto", "auto-scan"):
             raise ValueError(f"DGTD interface_matching={self.requested_profile!r} requires cubic Yee cells")
-        local = op.vertices / dl
+        local = (op.vertices - domain_origin(grid)) / dl
         near_integer = np.abs(local - np.rint(local)) < 1e-8
         local[near_integer] = np.rint(local[near_integer])
         used = local[np.unique(op.tets[: op.physical_count])]
@@ -710,7 +712,7 @@ class YeeCoupling:
             axes = [np.arange(lo + (off == 0), hi) for lo, hi, off in zip(self.lo, self.hi, offset)]
             coords = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
             indices.append(np.ravel_multi_index((c, *coords.T), (3, *grid.Ex.shape)))
-            points.append((coords + offset) * grid.dl)
+            points.append(world_position(grid, coords + offset))
             fields.append(np.full(len(coords), c + 3 * int(magnetic)))
         ids = np.concatenate(indices)
         shape = (len(ids), op.size)

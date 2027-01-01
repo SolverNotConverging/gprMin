@@ -25,25 +25,18 @@ def _cache_path(step, options, planar):
         digest.update(Path(description.pop("targets")).read_bytes())
     description.pop("export", None)
     digest.update(json.dumps(description, sort_keys=True, default=lambda v: v.tolist()).encode())
-    for path in dict.fromkeys(item["path"] for item in [step, *step.get("instances", [])]):
-        digest.update(hashlib.sha256(Path(path).read_bytes()).digest())
     here = Path(__file__).parent
     for source in (
         "step_mesh.py",
-        "step_brep.py",
         "step_cad.py",
-        "step_geometry.py",
+        "assembly.py",
         "gmsh_reader.py",
         "solid_cad.py",
         "planar_cad.py",
         "terrain_cad.py",
-        "../toolboxes/STEPtoVoxel/step_parser.py",
-        "../toolboxes/STEPtoVoxel/markers.py",
-        "../toolboxes/STEPtoVoxel/step_metadata.py",
-        "../toolboxes/STEPtoVoxel/_occ.py",
     ):
         digest.update((here / source).read_bytes())
-    for package in ("gmsh", "cadquery-ocp-novtk", "cadquery-ocp", "pythonocc-core"):
+    for package in ("gmsh", "cadquery-ocp-novtk", "cadquery-ocp"):
         try:
             digest.update(metadata.version(package).encode())
         except metadata.PackageNotFoundError:
@@ -94,21 +87,24 @@ def generate(options, output, *, planar):
         data["step_cache_hit"] = True
         return data
 
-    # A translated array reuses the placed BREP files. Each import into Gmsh
-    # still receives fresh entities, translated after assembly rotation.
-    exports = {}
+    # Snapshot the exact same placed geometry used by the voxelizer.
+    # Mesh workers do not re-open STEP files or apply a second transform.
+    import base64
+    import zlib
+
     prepared_parts = []
-    for i, item in enumerate([step, *step.get("instances", [])]):
-        placement = {k: v for k, v in item.items() if k != "instances"}
-        keys = ("path", "assignments", "rotate_deg", "rotate_about", "rotate_order")
-        key = json.dumps({k: placement[k] for k in keys}, sort_keys=True)
-        if key not in exports:
-            folder = directory / f"placement{i}"
-            folder.mkdir()
-            (folder / "step.json").write_text(json.dumps(placement))
-            _run(folder, ["-m", "gprMax.dgtd.step_brep", str(folder)], "assembly import")
-            exports[key] = str(folder)
-        prepared_parts.append(dict(placement, directory=exports[key]))
+    for i, item in enumerate(step["placements"]):
+        folder = directory / f"placement{i}"
+        folder.mkdir()
+        records = []
+        for uid, part in enumerate(item["records"], 1):
+            record = dict(part, uid=uid)
+            data = record.pop("brep")
+            if not record["marker"]:
+                (folder / f"{uid}.brep").write_bytes(zlib.decompress(base64.b64decode(data)))
+            records.append(record)
+        (folder / "parts.json").write_text(json.dumps(records))
+        prepared_parts.append(dict(path=item["path"], section=item["section"], directory=str(folder)))
     inputs = directory / "options.json"
     prepared = dict(cad, step=dict(step, directory=str(directory), placements=prepared_parts))
     request = dict(options, solid_cad=prepared)
