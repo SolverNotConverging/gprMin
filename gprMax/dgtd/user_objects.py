@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..cad import CADGeometry
 from ..convergence import Convergence
 from . import (
     MAX_FIELD_ORDER,
@@ -21,7 +22,7 @@ from . import (
     _validate_receiver_trace,
 )
 
-from .step_geometry import STEPGeometry
+from .step_geometry import STEPGeometry, scale_to_mm
 
 # (elements per material wavelength, interface/bulk ratio, growth, points/circle).
 # Preset resolution is calibrated for P2 and is held fixed for polynomial-order studies.
@@ -458,6 +459,7 @@ def _frequency(objects, convergence=None):
 
 
 _SOLIDS = {
+    "CADGeometry",
     "Box",
     "Cylinder",
     "CylindricalSector",
@@ -484,6 +486,7 @@ def _solid_definition(obj):
         if (
             "material_id" in kwargs
             or kind in ("Plate", "ThinWire")
+            or (kind == "CADGeometry" and kwargs["dimension"] == 2)
             or (kind == "Triangle" and not kwargs["thickness"])
         ):
             raise ValueError(
@@ -637,6 +640,9 @@ class _Region:
                 self._declarations.add(name)
                 setattr(self, name, obj)
                 return
+        if isinstance(obj, CADGeometry):
+            self.solids.extend(_solid_definition(part) for part in obj.parts())
+            return
         if isinstance(obj, GeometryUserObject):
             self.solids.append(_solid_definition(obj))
             return
@@ -727,6 +733,9 @@ class _Region:
         solids = solids or scene_solids
         if plane is None:
             solids = [_volume_shape(kind, params) for kind, params in solids]
+        has_brep = any(kind == "CADGeometry" for kind, _ in solids)
+        if has_brep and plane is not None:
+            raise ValueError("CADGeometry requires 3D DGTD")
         if bounds is not None:
             axes = [i for i in range(3) if plane is None or i != plane.invariant_axis]
             for kind, params in solids:
@@ -874,6 +883,8 @@ class _Region:
         embed_slabs(port_objects, cad, plane)
         if step is not None:
             step.configure(cad, plane, self.step_instances)
+        elif has_brep:
+            scale_to_mm(cad)
         if geo is None and cad is None:
             raise ValueError(f"DGTD region {self.id!r} requires GmshGeometry")
         imported = geo is not None and Path(geo.path).suffix.lower() == ".msh"
@@ -915,7 +926,7 @@ class _Region:
         return _RegionSpec(
             geometry=geo.path if geo else None,
             solid_cad=cad,
-            length_scale=geo.length_scale if geo else (0.001 if step is not None else 1.0),
+            length_scale=geo.length_scale if geo else (0.001 if step is not None or has_brep else 1.0),
             origin=geo.origin if geo else (0.0, 0.0, 0.0),
             materials=geo.materials if geo else tags,
             boundaries=geo.boundaries if geo else {},

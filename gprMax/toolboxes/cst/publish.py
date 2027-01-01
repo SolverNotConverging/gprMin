@@ -68,18 +68,19 @@ def _excitation(model, solution, curves):
     return str(port) if model.ports[port].modes == 1 else f"{port},{mode}"
 
 
-def publish(project, target=None, *, modes=None, solution=None, scattering=(), active=False):
+def publish(project, target=None, *, modes=None, solution=None, scattering=(), active=False, step=None, step_materials=None):
     """Write CST results beside project, or create a separate copy at target."""
     output = check_target(project, target)
     return _publish(
-        project, output, modes=modes, solution=solution, scattering=scattering, active=active
+        project, output, modes=modes, solution=solution, scattering=scattering, active=active,
+        step=step, step_materials=step_materials,
     )
 
 
-def _publish(project, target, *, modes=None, solution=None, scattering=(), active=False):
+def _publish(project, target, *, modes=None, solution=None, scattering=(), active=False, step=None, step_materials=None):
     """Publish to a checked destination whose DGTD directory may now exist."""
     project = Path(project)
-    model = read_project(project)
+    model = read_project(project, step=step, step_materials=step_materials)
     solutions = (
         []
         if solution is None

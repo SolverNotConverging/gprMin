@@ -24,6 +24,8 @@ def run_project(
     target=None,
     *,
     modes_only=False,
+    step=None,
+    step_materials=None,
     gpu=None,
     refinements=0,
     mesh=DEFAULT_MESH,
@@ -39,7 +41,8 @@ def run_project(
     to disable early stopping. Mesh presets and the PML target in dB apply
     to every selected channel.
     """
-    model = read_project(project)
+    geometry = dict(step=step, step_materials=step_materials)
+    model = read_project(project, **geometry)
     target = check_target(project, target, run=True)
     if modes_only and (not model.ports or refinements):
         raise ValueError("Modes preview requires waveguide ports and no refinement")
@@ -60,11 +63,11 @@ def run_project(
             )
         if case["kind"] == "combination":
             print(f"Solving saved excitation combination {case['label']!r} in {output}")
-        _run_case(project, model, output, case, modes_only, gpu, settings)
+        _run_case(project, model, output, case, modes_only, gpu, settings, geometry)
     return target
 
 
-def _run_case(project, model, target, case, modes_only, gpu, settings):
+def _run_case(project, model, target, case, modes_only, gpu, settings, geometry):
     root = target.with_suffix("") / "DGTD"
     plane = case["kind"] == "plane_wave"
     drives = combination_drives(case) if "drives" in case else None
@@ -100,7 +103,7 @@ def _run_case(project, model, target, case, modes_only, gpu, settings):
                 ports = [channel[0]] if channel else [p for p, m in drives]
                 terminal_column(directory, model, ports, model.sweep_points)
             write_array_pattern(model, directory)
-    if read_project(project) != model:
+    if read_project(project, **geometry) != model:
         raise ValueError("The CST input changed during the simulation")
     suffix = "simulation_active_sparameters.csv" if active else "simulation_sparameters.csv"
     scattering = (
@@ -116,6 +119,7 @@ def _run_case(project, model, target, case, modes_only, gpu, settings):
                 modes=folder / "cst.modes.h5",
                 solution=solution,
                 scattering=[csv],
+                **geometry,
             )
         solutions = []
         print("Independent meshes. Open fields.cst under each channel for volume fields.")
@@ -126,4 +130,5 @@ def _run_case(project, model, target, case, modes_only, gpu, settings):
         solution=solutions,
         scattering=scattering,
         active=active,
+        **geometry,
     )

@@ -101,17 +101,27 @@ class Feed:
         return dict(gap=self.tag, polarisation="xyz"[self.axis])
 
 
+def _conductor(solid, params):
+    return (solid.material.lower() == "pec" or params.get("boundary") == "pec"
+            or "conductivity" in params or "resistance" in params)
+
+
 def _fit_line(feed, project, neighbors, frequency):
     """Use the same contact and spacing rules as the native DGTD line."""
     width, reason = 8 * feed.radius, None
-    for solid in project.solids.values():
+    for solid in project.ordered_solids():
         material = project.materials.get(solid.material, {})
-        if solid.material.lower() != "pec" and not ({"conductivity", "resistance"} & material.keys()):
+        if not _conductor(solid, material):
             continue
-        if solid.kind != "brick" and solid.axis != feed.axis:
-            continue
-        radius = None if solid.kind == "brick" else solid.radius
-        limit = contact_limit(feed.start, feed.end, feed.axis, solid.lo, solid.hi, radius)
+        if solid.geometry or solid.inner_radius:
+            from gprMax.cad.query import contact_width
+
+            limit = contact_width(solid.cad().shape(), feed.start, feed.end, feed.axis)
+        else:
+            if solid.kind != "brick" and solid.axis != feed.axis:
+                continue
+            radius = None if solid.kind == "brick" else solid.radius
+            limit = contact_limit(feed.start, feed.end, feed.axis, solid.lo, solid.hi, radius)
         if limit < width:
             width, reason = limit, f"contact with {solid.name}"
     for other in neighbors:
@@ -156,8 +166,16 @@ def _face_feed(project, number, wire):
         raise ValueError(f"{tag} requires a positive face width perpendicular to the port axis")
     normal = 3 - axis - side
     a, b = sorted((wire.p1[axis], wire.p2[axis]))
-    for solid in project.solids.values():
-        if solid.kind != "brick" or solid.material.lower() != "pec":
+    for solid in project.ordered_solids():
+        params = project.materials.get(solid.material, {})
+        if not _conductor(solid, params):
+            continue
+        if solid.kind != "brick":
+            from gprMax.cad.query import contact_width
+
+            limit = contact_width(solid.cad().shape(), wire.p1, wire.p2, axis, side=side, width=width)
+            if width > limit + 1e-10:
+                raise ValueError(f"{tag} picked face width extends beyond the contact on {solid.name}")
             continue
         lo, hi = solid.lo, solid.hi
         if abs(hi[axis] - a) > 1e-12 and abs(lo[axis] - b) > 1e-12:
@@ -168,6 +186,29 @@ def _face_feed(project, number, wire):
         if width > 2 * clearance[side] + 1e-12:
             raise ValueError(f"{tag} picked face width extends beyond the contact on {solid.name}")
     return Feed(tag, axis, wire.p1, wire.p2, width=width, face_axis=side)
+
+
+def _intersects(feed, solid):
+    """Check the finite feed against the actual body, including slots and bores."""
+    if not _overlaps(feed.bounds, (solid.lo, solid.hi)):
+        return False
+    if solid.kind == "brick":
+        if feed.sheet:
+            return True
+        point = np.asarray(feed.start)
+        offset = point - np.clip(point, solid.lo, solid.hi)
+        offset[feed.axis] = 0
+        return np.linalg.norm(offset) < feed.radius - 1e-12
+    from gprMax.cad import CADGeometry, occ
+
+    if feed.line:
+        gap = CADGeometry.cylinder(feed.start, feed.end, feed.radius)
+    else:
+        lo, hi = feed.bounds
+        delta = np.eye(3)[feed.axis] * (hi - lo)
+        gap = CADGeometry.polygon([lo, lo + delta, hi, hi - delta])
+    common = occ.boolean("intersect", gap.shape(), [solid.cad().shape()], simplify=False).Shape()
+    return occ.dimension(common) == min(solid.dimension, gap.dimension)
 
 
 def resolve_feeds(project):
@@ -194,12 +235,9 @@ def resolve_feeds(project):
         tag = feed.tag
         bounds = feed.bounds
 
-        # Bounds are conservative for round CAD.
-        for solid in project.solids.values():
-            if solid.material.lower() != "vacuum" and _overlaps(bounds, (solid.lo, solid.hi)):
-                raise ValueError(
-                    f"{tag} overlaps the bounds of {solid.name}. Check feed dimensions."
-                )
+        for solid in project.ordered_solids():
+            if solid.material.lower() != "vacuum" and _intersects(feed, solid):
+                raise ValueError(f"{tag} overlaps {solid.name}. Check feed dimensions.")
         for other in feeds.values():
             if _overlaps(bounds, other.bounds):
                 raise ValueError(

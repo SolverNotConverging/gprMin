@@ -103,9 +103,15 @@ def _assert_only_wheel_payload_is_installed() -> None:
     assert not list(cython_dir.glob("*.pyx"))
     assert not list(cython_dir.glob("*.c"))
     assert not list(package.rglob("*.pxd"))
-    # CUDA and Metal compile these files at run time.
+    # Runtime resources include CAD reference tables and kernel sources.
     resources = {
         "": ("convergence_metal.metal",),
+        "toolboxes/cst": (
+            "brick_ids.csv", "mirror_brick_ids.csv", "imprint_brick_ids.csv", "mirror_imprint_brick_ids.csv",
+            "sheet_ids.csv", "mirror_sheet_ids.csv", "mixed_sheet_ids.csv",
+            "edge_ids.csv", "mirror_edge_ids.csv", "edge_edit_ids.csv", "mirror_edge_edit_ids.csv",
+            "edge_mirror_edit_ids.csv", "mirror_edge_mirror_edit_ids.csv",
+        ),
         "subgrids": ("metal_hsg.metal",),
         "updates": (
             "convergence64.metal", "metal64.metal", "metal_impedance.metal",
@@ -251,6 +257,7 @@ def _run_tiny_cpu_model(output: Path) -> None:
 
 def main() -> None:
     assert "gmsh" not in sys.modules, "FDTD import must not load Gmsh"
+    assert "OCP" not in sys.modules, "FDTD import must not load Open CASCADE"
     _assert_mesher_platforms()
     _assert_compiled_extensions_load()
     _assert_only_wheel_payload_is_installed()

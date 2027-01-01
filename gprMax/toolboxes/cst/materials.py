@@ -356,8 +356,8 @@ def resolve(block, project, units):
     kind = props.get("type", "").lower()
     if "settabulatedsurfaceimpedancemodel" in props:
         return _surface(props, number, unit, project.band)
-    if kind == "pec":
-        return dict(boundary="pec")
+    if kind in ("pec", "pmc"):
+        return dict(boundary=kind)
     if kind == "lossy metal":
         sigma = number(props.get("sigma", props.get("kappa", "0")))
         mr = number(props.get("mu", props.get("mue", "1")))
@@ -387,12 +387,14 @@ def resolve(block, project, units):
         return dict(resistance=resistance)
     if kind not in ("normal", "anisotropic"):
         raise ValueError(f"Unsupported CST material type {kind!r}")
-    if kind == "anisotropic" and (
-        props.get("referencecoordsystem", "global").lower() != "global"
-        or props.get("coordsystemtype", "cartesian").lower() != "cartesian"
-    ):
-        raise ValueError("DGTD anisotropy requires global Cartesian axes")
     if kind == "anisotropic":
+        reference = props.get("referencecoordsystem", "global").lower()
+        representation = props.get("coordsystemtype", "cartesian").lower()
+        if reference not in ("global", "solid") or representation not in ("cartesian", "cylindrical", "spherical"):
+            raise ValueError("Unknown CST anisotropic material coordinates")
+        local = reference != "global" or representation != "cartesian"
+        if local and project.solver != "HF Frequency Domain":
+            raise ValueError("Local material coordinates require a known CST HF frequency-domain solver")
         axes = []
         for axis in "xyz":
             try:
@@ -400,6 +402,11 @@ def resolve(block, project, units):
             except ValueError as exc:
                 raise ValueError(f"{axis} axis: {exc}") from exc
         params = dict(axes=axes)
+        if local:
+            # CST 2024.5 uses the local representation for low-frequency
+            # tetrahedra. HF scattering follows the global diagonal even
+            # when the selected solid frame exchanges the first two axes.
+            params["coordinates"] = dict(reference=reference, representation=representation, applied="global Cartesian")
     else:
         params = _bulk(props, "", number, unit, project.band)
     density = number(props.get("rho", "0"))
@@ -410,8 +417,8 @@ def resolve(block, project, units):
     return params
 
 
-def add_materials(domain, project, *, wall_band=None):
-    """Build each law once and return the keyword arguments for every solid."""
+def material_assignments(project):
+    """Use the same material IDs for meshing and the returned CST mesh groups."""
     assignments = {}
     reserved = set(project.materials) | {"pec", "pmc", "free_space"}
 
@@ -422,6 +429,21 @@ def add_materials(domain, project, *, wall_band=None):
             key += "_"
         reserved.add(key)
         return key
+
+    for name, params in project.materials.items():
+        if "boundary" in params:
+            assignments[name] = dict(material_id=params["boundary"])
+        elif "axes" in params:
+            assignments[name] = dict(material_ids=[unique(f"{name}_{axis}") for axis in "xyz"])
+        else:
+            key = unique(name) if "/" in name or "+" in name or name in ("pec", "pmc", "free_space") else name
+            assignments[name] = dict(material_id=key)
+    return assignments
+
+
+def add_materials(domain, project, *, wall_band=None):
+    """Build each law once and return the keyword arguments for every solid."""
+    assignments = material_assignments(project)
 
     def bulk(name, params):
         domain.add(
@@ -437,21 +459,11 @@ def add_materials(domain, project, *, wall_band=None):
             domain.add(command(material_ids=[name], **data))
 
     for name, params in project.materials.items():
-        if "boundary" in params:
-            assignments[name] = dict(material_id=params["boundary"])
-        elif "axes" in params:
-            ids = []
-            for axis, component in zip("xyz", params["axes"]):
-                key = unique(f"{name}_{axis}")
+        if "axes" in params:
+            for key, component in zip(assignments[name]["material_ids"], params["axes"]):
                 bulk(key, component)
-                ids.append(key)
-            assignments[name] = dict(material_ids=ids)
-        else:
-            key = (
-                unique(name)
-                if "/" in name or "+" in name or name in ("pec", "pmc", "free_space")
-                else name
-            )
+        elif "boundary" not in params:
+            key = assignments[name]["material_id"]
             if "conductivity" in params:
                 domain.add(
                     g.SurfaceImpedance(
@@ -462,7 +474,6 @@ def add_materials(domain, project, *, wall_band=None):
                 domain.add(g.SurfaceImpedance(id=key, **params))
             else:
                 bulk(key, params)
-            assignments[name] = dict(material_id=key)
         if "density" in params:
             assignment = assignments[name]
             names = (

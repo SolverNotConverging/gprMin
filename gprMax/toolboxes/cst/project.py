@@ -3,22 +3,21 @@
 import csv
 import math
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from . import materials
-from .archive import evaluate, read_history
+from .archive import LENGTH_UNITS, evaluate, read_history
+from .geometry import GeometryHistory, Solid as Solid
+from .history import statements
+from .history_values import arguments, split_fields
+from .methods import BLOCKS, NAMESPACES, TRANSFORM_ACTIONS, WIRE_COMMANDS
 from .terminals import Terminal
 
 AXES = "xyz"
 FACES = tuple(axis + side for side in ("min", "max") for axis in AXES)
-_LENGTH = {"m": 1, "cm": 1e-2, "mm": 1e-3, "um": 1e-6}
 _FREQUENCY = {"hz": 1, "khz": 1e3, "mhz": 1e6, "ghz": 1e9, "thz": 1e12, "phz": 1e15}
 _SETTINGS = {"units", "background", "boundary", "solver"}
 _OBJECTS = {
-    "brick",
-    "sphere",
-    "cylinder",
-    "extrude",
     "material",
     "port",
     "monitor",
@@ -32,11 +31,62 @@ _OBJECTS = {
 }
 _IGNORE = {
     "mesh",
-    "meshsettings",
+    "layer",
     "meshadaption3d",
     "discretizer",
     "iesolver",
     "farfieldplot",
+}
+# Other CST solvers often add their own With blocks to otherwise portable
+# model histories. Keep the solver path strict and never skip unknown CAD.
+_OTHER_SOLVERS = {
+    "tdsolver",
+    "eigensolver",
+    "eigenmodesolver",
+    "asymptoticsolver",
+    "mssolver",
+    "essolver",
+    "lftdsolver",
+    "lffssolver",
+    "lffsolver",
+    "thermalsolver",
+    "mechanicalsolver",
+    "picsolver",
+    "trackingsolver",
+    "particlesolver",
+    "multilayersolver",
+}
+# Operations which may be replaced by an explicitly supplied final STEP
+# model. Unrecognised solver declarations still fail during simulation import.
+_CAD_IMPORTS = {
+    "step",
+    "sat",
+    "iges",
+    "stl",
+    "dxf",
+    "dwg",
+    "catia",
+    "parasolid",
+    "import",
+    "bending",
+    "bend",
+    "align",
+    "pull",
+    "blend",
+    "blendcurve",
+    "chamfercurve",
+    "trimcurve",
+    "projectcurve",
+    "analyticalface",
+    "spiral",
+    "helix",
+    "localmodification",
+}
+_STEP_SETTINGS = {
+    "pick.addedge",
+    "pick.clearallpicks",
+    "solid.setuseforsimulation",
+    "solid.setsolidlocalmeshproperties",
 }
 _FACE_PORT_OPTIONS = {
     "reset",
@@ -63,22 +113,6 @@ _FACE_PORT_OPTIONS = {
     "voltageportimpedance",
     "currentportadmittance",
 }
-
-
-@dataclass(frozen=True)
-class Solid:
-    name: str
-    material: str
-    lo: tuple
-    hi: tuple
-    kind: str = "brick"
-    axis: int | None = None
-    radius: float = 0
-    inner_radius: float = 0
-
-    @property
-    def centre(self):
-        return tuple((a + b) / 2 for a, b in zip(self.lo, self.hi))
 
 
 @dataclass(frozen=True)
@@ -115,6 +149,65 @@ class Project:
     version: str = ""
     solver: str = ""
     settings: dict = field(default_factory=dict)
+    operations: dict = field(default_factory=dict)
+    wires: dict = field(default_factory=dict)
+    construction_faces: dict = field(default_factory=dict)
+    anchor_points: dict = field(default_factory=dict)
+    priority_scheme: str = "DefaultHF"
+    overlaps: list = field(default_factory=list)
+    material_order: list = field(default_factory=list)
+    solid_order: list = field(default_factory=list)
+    material_types: dict = field(default_factory=dict)
+    material_issues: dict = field(default_factory=dict)
+    geometry_source: str = "history"
+    saved_body_check: dict = field(default_factory=dict)
+
+    def ordered_solids(self):
+        """Yield low priority first. A hybrid has one volume and one sheet entry."""
+        if set(self.solid_order) != {s.name for s in self.solids.values() if s.active}:
+            for solid in self.solids.values():
+                if solid.active:
+                    yield from solid.parts()
+            return
+        hybrids = {}
+        for name in self.solid_order:
+            solid = self.solids[name]
+            if solid.hybrid:
+                # Volume groups always precede sheet groups.
+                if name not in hybrids:
+                    hybrids[name] = solid.parts()
+                solid = next(hybrids[name])
+            yield solid
+
+    def material_at(self, point):
+        """Return the owning material at one global point in metres."""
+        from .priority import material_at
+
+        return material_at(self, point)
+
+    def owners_at(self, points):
+        """Return one qualified solid name per xyz point in metres, or None in the background."""
+        from .priority import owners_at
+
+        return owners_at(self, points)
+
+    def materials_at(self, points):
+        """Return material names for a batch of global xyz points in metres, including background."""
+        from .priority import materials_for
+
+        return materials_for(self, self.owners_at(points))
+
+    def resolved_solids(self):
+        """Produce disjoint CAD regions, retaining the raw post-history solids."""
+        from .priority import regions
+
+        return regions(self)
+
+    def write_step(self, path, *, resolved=False):
+        """Write a named STEP model and its material map to two unused paths."""
+        from .step import write_step
+
+        return write_step(self, path, resolved=resolved)
 
     @property
     def voltage_port(self):
@@ -202,13 +295,52 @@ def excitation_plan(project):
 
 
 def _args(text):
-    text = text.strip()
-    return _arguments(text[1:-1] if text.startswith("(") and text.endswith(")") else text)
+    text = re.sub(r'"\s+,', '",', arguments(text))
+    if "(" not in text:
+        return _arguments(text)
+    return tuple(_arguments(arg)[0] if arg.startswith('"') else arg for arg in split_fields(text))
 
 
-def _commands(lines):
+def _action(name, method):
+    if name == "projection":
+        return method == "project"
+    if name == "bending":
+        return method in ("flexbend", "bend", "wrap")
+    if name == "trimcurves":
+        return method == "trim"
+    if name == "transform":
+        return method in TRANSFORM_ACTIONS
+    if name == "align":
+        return method == "align"
+    return method in ("create", "createnew") or (name == "wire" and method in ("add", "converttosolidshape"))
+
+
+def _geometry_call(name, properties, method, args):
+    if name == "wire" and method in WIRE_COMMANDS or name == "face" and method in ("delete", "rename"):
+        if properties == [("reset", ())]:
+            properties.clear()
+        yield f"{name}.{method}", _args(args)
+        return
+    if method == "reset":
+        properties.clear()
+    properties.append((method, _args(args)))
+    if _action(name, method):
+        yield name, properties.copy()
+
+
+def _finish(name, properties):
+    # LocalModification methods act directly on the selection. Most other
+    # objects require a final action, even in the direct Brick.Create syntax.
+    if properties and not _action(name, properties[-1][0]):
+        yield name, properties
+
+
+def _commands(lines, *, final_step=False, geometry_only=False):
     """Group With blocks and direct commands. Never interpret procedural VBA."""
     stack = []
+    direct = {}
+    material = {}
+    ignored = _IGNORE | _OTHER_SOLVERS if geometry_only else _IGNORE
     for raw in lines:
         line = raw.strip()
         if not line or line.startswith("'"):
@@ -216,38 +348,66 @@ def _commands(lines):
         lower = line.lower()
         if lower.startswith("with "):
             name = lower.split()[1]
+            if final_step and (
+                name in (BLOCKS | NAMESPACES | _CAD_IMPORTS) - {"pick", "solid", "wire", "transform"}
+                or stack
+                and stack[-1][0] == "cadimport"
+            ):
+                stack.append(("cadimport", {}))
+                continue
             if stack and (name == "discretefaceport" or stack[0][0] == "discretefaceport"):
                 raise ValueError("Nested CST face port blocks are unsupported")
-            if not stack and name not in _SETTINGS | _OBJECTS | _IGNORE | {"wcs"}:
+            if not stack and name not in _SETTINGS | _OBJECTS | ignored | BLOCKS | NAMESPACES | {"meshsettings"}:
                 raise ValueError(f"Unsupported CST block {name}")
-            stack.append((name, {}))
+            if stack and stack[0][0] in BLOCKS | NAMESPACES:
+                raise ValueError(f"Nested CST geometry block {name}")
+            stack.append((name, [] if name in BLOCKS else {}))
         elif lower == "end with":
             if not stack:
                 raise ValueError("Unmatched CST End With")
             name, properties = stack.pop()
-            if not stack and name not in _IGNORE:
-                yield name, properties
+            if name == "material" and not properties:
+                continue
+            if not stack and name not in ignored | NAMESPACES | {"meshsettings", "cadimport"}:
+                if name in BLOCKS:
+                    yield from _finish(name, properties)
+                else:
+                    yield name, properties
         elif stack:
             name, properties = stack[-1]
-            if stack[0][0] in _IGNORE:
+            if stack[0][0] in ignored or name == "cadimport":
                 continue
             match = re.fullmatch(r"(\.\w+)\s*(.*)", line)
             if not match:
                 raise ValueError(f"Unsupported CST statement {line}")
             key, args = match.groups()
             key = key[1:].lower()
+            if len(stack) == 1 and name in NAMESPACES:
+                if not final_step or f"{name}.{key}" in _STEP_SETTINGS:
+                    yield f"{name}.{key}", _args(args)
+                continue
+            if name == "meshsettings":
+                if key == "set" and args.lower().startswith('"prioritizationscheme"'):
+                    yield "meshsettings.set", _args(args)
+                continue
+            if name in BLOCKS:
+                yield from _geometry_call(name, properties, key, args)
+                continue
             if name == "material":
                 # Material tables can have tab-separated quoted fields and
                 # spaces before commas. Keep quoted decimal commas intact.
                 args = re.sub(r'"\s+,', '",', args.replace("\t", " "))
                 materials.record(properties, key, _args(args))
+                if key == "create":
+                    yield name, properties
+                    stack[-1] = (name, {})
                 continue
             if name == "background" and key in ("reset", "resetbackground"):
                 # Drop earlier assignments in this block as well as saved
                 # settings from preceding history entries.
                 properties.clear()
                 key = "reset"
-            if name == "discretefaceport":
+            if name == "discretefaceport" and not geometry_only:
                 if key not in _FACE_PORT_OPTIONS:
                     raise ValueError(f"Unsupported CST face port option {key}")
                 if key in properties or "create" in properties or (key == "reset" and properties):
@@ -277,33 +437,61 @@ def _commands(lines):
                 ):
                     yield f"fdsolver.{key}", _args(args)
                 continue
-            if name == "wcs" and not key.startswith("setworkplane"):
-                raise ValueError("Local working coordinates are unsupported")
-            properties[key] = (
-                args[1:-1] if args.startswith("(") and args.endswith(")") else args.strip()
-            )
+            properties[key] = arguments(args)
         else:
             command = re.match(r"([\w.]+)\s*(.*)", line)
             if not command:
                 raise ValueError(f"Unsupported CST statement {line}")
             key, args = command.groups()
             key = key.lower()
-            if key == "solid.setmeshstepwidthtet" or key.startswith(
+            namespace, _, method = key.partition(".")
+            if namespace in ignored and method:
+                continue
+            if (
+                final_step
+                and namespace not in ("wire", "transform")
+                and namespace in BLOCKS | NAMESPACES | _CAD_IMPORTS
+            ):
+                if key not in _STEP_SETTINGS:
+                    continue
+            if namespace in BLOCKS and method:
+                yield from _geometry_call(namespace, direct.setdefault(namespace, []), method, args)
+                continue
+            if namespace in ("background", "boundary", "units") and method:
+                if namespace == "background" and method == "resetbackground":
+                    method = "reset"
+                yield namespace, {method: arguments(args)}
+                continue
+            if namespace == "material" and method and method != "setunitinmaterial":
+                materials.record(material, method, _args(args))
+                if method in ("create", "changebackgroundmaterial"):
+                    yield namespace, material
+                    material = {}
+                continue
+            if key in ("solid.setmeshstepwidthtet", "resulttree.enabletreeupdate") or key.startswith(
                 (
                     "mesh.",
                     "meshadaption3d.",
                     "plot.",
                     "group.",
-                    "solid.setsolid",
                     "postprocess1d.",
                     "material.setunitinmaterial",
                     "component.new",
+                    "solid.setmeshproperties",
+                    "solid.setautomesh",
+                    "discretizer.",
+                    "meshsettings.setmeshtype",
+                    "thermalsolver.ambienttemperature",
                 )
             ):
                 continue
             yield key, _args(args)
     if stack:
         raise ValueError("Unclosed CST history block")
+    for name, properties in direct.items():
+        yield from _finish(name, properties)
+    if material:
+        yield "material", material
 
 
 def _scalar(block, key, default=""):
@@ -345,38 +533,96 @@ def _face_dimensions(props, edges, ends, axis):
         if (
             _segment_axis(a, b) != width_axis
             or not math.isclose(abs(a[width_axis] - b[width_axis]), width, rel_tol=1e-12)
-            or any(
-                not math.isclose((u + v) / 2, c, rel_tol=1e-12, abs_tol=1e-15)
-                for u, v, c in zip(a, b, centre)
-            )
+            or any(not math.isclose((u + v) / 2, c, rel_tol=1e-12, abs_tol=1e-15) for u, v, c in zip(a, b, centre))
         ):
-            raise ValueError(
-                "CST face port requires equal transverse edges centred on SetP1 and SetP2"
-            )
+            raise ValueError("CST face port requires equal transverse edges centred on SetP1 and SetP2")
     return width_axis, width
 
 
-def _extrusion(picked, solids, props, number, length):
-    """Extrude a planar end face of a CST brick along its outward normal."""
-    if not picked or _scalar(props, "mode").lower() != "picks":
-        raise ValueError("Extrude needs a single picked face")
-    name, face = picked
-    if face not in ("1", "2"):
-        raise ValueError("Only top and bottom brick picks are supported")
-    _disabled(props, "usepicksforheight", "deletebasefacesolid")
-    if any(number(_scalar(props, k, "0")) for k in ("twist", "taper")):
-        raise ValueError("Twisted or tapered extrusions are unsupported")
-    height = length * number(_scalar(props, "height"))
-    if height <= 0:
-        raise ValueError("Expected a positive extrusion height")
-    box = solids[name]
-    if box.kind != "brick":
-        raise ValueError("Only brick faces support extrusion")
-    z = box.hi[2] if face == "1" else box.lo[2] - height
-    return (*box.lo[:2], z), (*box.hi[:2], z + height)
+def _replay(model, history, geometry_only, *, final_activity=False, saved_picks=None):
+    """Replay all shape edits before consuming the next solver declaration."""
+    project = model.project
+    for index, entry in enumerate(history, 1):
+        model.references = saved_picks.get(index, {}) if saved_picks else {}
+        name = "statement"
+        if entry["type"] != "vba":
+            raise ValueError(f"Unsupported CST history entry type at step {index}")
+        lines = entry.get("code", [])
+        if any("execute macro: CreateMagusBoundaryAnchorPoints" in line for line in lines):
+            if any(re.match(r"\s*(With |Solid\.|Material\.|Solver\.)", line, re.I) for line in lines):
+                raise ValueError("Unexpected model operation in anchor macro")
+            continue
+        try:
+            commands = statements(lines, project.parameters, project.length_scale, project.frequency_scale)
+            for name, props in _commands(
+                commands, final_step=project.geometry_source == "step", geometry_only=geometry_only
+            ):
+                if final_activity and name in ("solid.setuseforsimulation", "solid.setsolidlocalmeshproperties"):
+                    continue
+                if project.geometry_source == "step" and geometry_only and name.startswith("pick."):
+                    continue
+                if project.geometry_source == "step" and name == "transform":
+                    # STEP.WriteAll omits separate wires. Follow their names
+                    # through copies and conversions, ignoring completed CAD.
+                    if not any(
+                        method in ("translatewire", "rotatewire", "mirrorwire", "scalewire")
+                        or method == "transform"
+                        and args
+                        and args[0].lower() == "wire"
+                        or method in ("name", "addname")
+                        and args
+                        and args[0].lower().startswith(("wire$", "wireitem$"))
+                        for method, args in props
+                    ):
+                        continue
+                if model.port_edges and name not in ("discretefaceport", "pick.addedge", "pick.clearallpicks"):
+                    # A recorded AddEdge may also define an explicit axis for
+                    # modelling. Keep ordinary topology picks out of face ports.
+                    if name.startswith("wcs.alignwcswithselected") or name in (
+                        "rotate",
+                        "transform",
+                        "align",
+                        "pick.moveedge",
+                        "pick.deleteedge",
+                        "pick.meanedge",
+                        "pick.pickfacefromid",
+                        "pick.pickfacefrompoint",
+                        "pick.moveedgeinplane",
+                    ):
+                        model.use_explicit_edges()
+                    else:
+                        raise ValueError("Expected a CST face port or edge operation after Pick.AddEdge")
+                if name == "meshsettings.set":
+                    if props[0].lower() == "prioritizationscheme":
+                        project.priority_scheme = props[1]
+                    continue
+                if model.apply(name, props):
+                    continue
+                if geometry_only:
+                    if name in ("port", "discreteport", "discretefaceport", "lumpedelement"):
+                        model.clear()
+                        continue
+                    if name in ("monitor", "planewave", "combineresults", "farfieldarray", "fdsolver") or (
+                        name.startswith(("fdsolver.", "solver.")) and name != "solver.frequencyrange"
+                    ):
+                        continue
+                yield name, props
+        except (ArithmeticError, KeyError, IndexError, ValueError, RuntimeError, csv.Error) as exc:
+            caption = entry.get("caption", "")
+            raise ValueError(f"CST history step {index} {caption!r}, {name}: {exc}") from exc
 
 
-def _apply(project, history, length, frequency):
+def _apply(
+    project,
+    history,
+    length,
+    frequency,
+    *,
+    geometry_only=False,
+    final_activity=False,
+    saved_picks=None,
+    saved_bodies=None,
+):
     def number(expression):
         return evaluate(expression, project.parameters)
 
@@ -386,339 +632,225 @@ def _apply(project, history, length, frequency):
             raise ValueError("Expected two coordinates per range")
         return tuple(zip(*(sorted(length * number(x) for x in pair) for pair in values)))
 
-    picked = None
-    point_picked = False
-    edges = []
+    model = GeometryHistory(project, saved_bodies)
+    edges = model.port_edges
     stimulation = None
     active = {}
     material_blocks = {}
-    for entry in history:
-        if entry["type"] != "vba":
-            raise ValueError("Unsupported history entry type")
-        lines = entry.get("code", [])
-        # Antenna Magus temporarily changes the boundaries to place reference
-        # points. It restores them at the end and adds no model objects.
-        if any("execute macro: CreateMagusBoundaryAnchorPoints" in line for line in lines):
-            if any(
-                re.match(r"\s*(With |Solid\.|Material\.|Solver\.)", line, re.I) for line in lines
+    for name, props in _replay(model, history, geometry_only, final_activity=final_activity, saved_picks=saved_picks):
+        if name in _SETTINGS:
+            settings = project.settings.setdefault(name, {})
+            if "reset" in props:
+                settings.clear()
+            settings.update(props)
+        elif name == "combineresults":
+            if (
+                _scalar(props, "setmonitortype", "frequency").lower() != "frequency"
+                or not ("run" in props or "addtoexcitationlist" in props)
+                or _scalar(props, "setoffsettype", "phase").lower() != "phase"
             ):
-                raise ValueError("Unexpected model operation in anchor macro")
-            continue
-        for name, props in _commands(lines):
-            if edges and name not in ("pick.addedge", "pick.clearallpicks", "discretefaceport"):
-                raise ValueError("Expected a CST face port after Pick.AddEdge")
-            if name in _SETTINGS:
-                settings = project.settings.setdefault(name, {})
-                if "reset" in props:
-                    settings.clear()
-                settings.update(props)
-            elif name == "combineresults":
-                if (
-                    _scalar(props, "setmonitortype", "frequency").lower() != "frequency"
-                    or not ("run" in props or "addtoexcitationlist" in props)
-                    or _scalar(props, "setoffsettype", "phase").lower() != "phase"
-                ):
-                    raise ValueError(
-                        "Expected a frequency-domain CombineResults definition with phase offsets"
-                    )
-                channels = []
-                for kind, port, mode, amp, phase in props.get("channels", []):
-                    if kind.lower() != "port":
-                        raise ValueError("Only CST port combinations are supported")
-                    amplitude = number(amp)
-                    if amplitude < 0:
-                        raise ValueError(
-                            "Use nonnegative array amplitudes and specify phase separately"
-                        )
-                    if amplitude:
-                        channels.append((int(port), int(mode or 1), amplitude, number(phase)))
-                if not channels or len({c[:2] for c in channels}) != len(channels):
-                    raise ValueError("Expected distinct nonzero CST array drives")
-                project.combinations.append(
+                raise ValueError("Expected a frequency-domain CombineResults definition with phase offsets")
+            channels = []
+            for kind, port, mode, amp, phase in props.get("channels", []):
+                if kind.lower() != "port":
+                    raise ValueError("Only CST port combinations are supported")
+                amplitude = number(amp)
+                if amplitude < 0:
+                    raise ValueError("Use nonnegative array amplitudes and specify phase separately")
+                if amplitude:
+                    channels.append((int(port), int(mode or 1), amplitude, number(phase)))
+            if not channels or len({c[:2] for c in channels}) != len(channels):
+                raise ValueError("Expected distinct nonzero CST array drives")
+            project.combinations.append(
+                (
+                    _scalar(props, "setlabel", f"Array{len(project.combinations) + 1}"),
+                    channels,
+                )
+            )
+        elif name == "farfieldarray":
+            if "reset" in props:
+                project.array.clear()
+            if "deletelist" in props:
+                project.array.pop("elements", None)
+            if "elements" in props:
+                project.array.setdefault("elements", []).extend(props.pop("elements"))
+            project.array.update(props)
+        elif name == "fdsolver.setmethod":
+            if props[0].lower() != "tetrahedral":
+                raise ValueError("Only tetrahedral CST frequency-domain projects are supported")
+        elif name == "fdsolver.resetsampleintervals":
+            project.sample_intervals.clear()
+        elif name == "fdsolver.addsampleinterval":
+            if len(props) >= 4 and props[3].lower() == "equidistant":
+                lo, hi, n, kind = props[:4]
+                project.sample_intervals.append(
                     (
-                        _scalar(props, "setlabel", f"Array{len(project.combinations) + 1}"),
-                        channels,
+                        frequency * number(lo),
+                        frequency * number(hi),
+                        int(number(n)),
+                        kind.lower(),
                     )
                 )
-            elif name == "farfieldarray":
-                if "reset" in props:
-                    project.array.clear()
-                if "deletelist" in props:
-                    project.array.pop("elements", None)
-                if "elements" in props:
-                    project.array.setdefault("elements", []).extend(props.pop("elements"))
-                project.array.update(props)
-            elif name == "fdsolver.setmethod":
-                if props[0].lower() != "tetrahedral":
-                    raise ValueError("Only tetrahedral CST frequency-domain projects are supported")
-            elif name == "fdsolver.resetsampleintervals":
+        elif name == "solver.resetexcitationmodes":
+            active.clear()
+        elif name in ("solver.activateexcitation", "solver.addtoexcitationlist"):
+            if len(props) != (4 if name == "solver.activateexcitation" else 3):
+                raise ValueError("Expected CST excitation type, label and mode")
+            kind, label, mode = props[:3]
+            key = (kind.lower(), label, mode)
+            if len(props) == 4 and props[3].lower() in ("false", "0"):
+                active.pop(key, None)
+            else:
+                if kind.lower() == "simultaneous":
+                    active[key] = (kind, label)
+                elif kind.lower() == "portmode":
+                    active[key] = (label, mode)
+                else:
+                    active[key] = (kind, mode)
+        elif name == "fdsolver.stimulation":
+            if not 1 <= len(props) <= 2 or not props[0]:
+                raise ValueError("Expected a CST stimulation port and mode")
+            stimulation = (props[0], props[1] if len(props) == 2 and props[1] else "all")
+        elif name == "fdsolver.addtoexcitationlist":
+            if len(props) != 2:
+                raise ValueError("CST excitation requires a port and mode list")
+            project.excitations.append(props)
+        elif name in ("fdsolver.reset", "fdsolver.resetexcitationlist"):
+            project.excitations.clear()
+            if name == "fdsolver.reset":
+                stimulation = None
                 project.sample_intervals.clear()
-            elif name == "fdsolver.addsampleinterval":
-                if len(props) >= 4 and props[3].lower() == "equidistant":
-                    lo, hi, n, kind = props[:4]
-                    project.sample_intervals.append(
-                        (
-                            frequency * number(lo),
-                            frequency * number(hi),
-                            int(number(n)),
-                            kind.lower(),
-                        )
-                    )
-            elif name == "solver.resetexcitationmodes":
-                active.clear()
-            elif name in ("solver.activateexcitation", "solver.addtoexcitationlist"):
-                if len(props) != (4 if name == "solver.activateexcitation" else 3):
-                    raise ValueError("Expected CST excitation type, label and mode")
-                kind, label, mode = props[:3]
-                key = (kind.lower(), label, mode)
-                if len(props) == 4 and props[3].lower() in ("false", "0"):
-                    active.pop(key, None)
-                else:
-                    if kind.lower() == "simultaneous":
-                        active[key] = (kind, label)
-                    elif kind.lower() == "portmode":
-                        active[key] = (label, mode)
-                    else:
-                        active[key] = (kind, mode)
-            elif name == "fdsolver.stimulation":
-                if not 1 <= len(props) <= 2 or not props[0]:
-                    raise ValueError("Expected a CST stimulation port and mode")
-                stimulation = (props[0], props[1] if len(props) == 2 and props[1] else "all")
-            elif name == "fdsolver.addtoexcitationlist":
-                if len(props) != 2:
-                    raise ValueError("CST excitation requires a port and mode list")
-                project.excitations.append(props)
-            elif name in ("fdsolver.reset", "fdsolver.resetexcitationlist"):
-                project.excitations.clear()
-                if name == "fdsolver.reset":
-                    stimulation = None
-                    project.sample_intervals.clear()
-            elif name == "fdsolver" or name.startswith("fdsolver."):
+        elif name == "fdsolver" or name.startswith("fdsolver."):
+            continue
+        elif name == "planewave":
+            if "delete" in props:
+                project.plane_wave = None
                 continue
-            elif name == "planewave":
-                if "delete" in props:
-                    project.plane_wave = None
-                    continue
-                if (
-                    "store" not in props
-                    or _scalar(props, "polarization", "Linear").lower() != "linear"
-                ):
-                    raise ValueError("CST requires a stored linearly polarized plane wave")
-                _disabled(props, "setusermirrorplane")
-                project.plane_wave = tuple(
-                    tuple(number(v) for v in _args(props.get(key, default)))
-                    for key, default in (("normal", "0,0,1"), ("evector", "1,0,0"))
+            if "store" not in props or _scalar(props, "polarization", "Linear").lower() != "linear":
+                raise ValueError("CST requires a stored linearly polarized plane wave")
+            _disabled(props, "setusermirrorplane")
+            project.plane_wave = tuple(
+                tuple(number(v) for v in _args(props.get(key, default)))
+                for key, default in (("normal", "0,0,1"), ("evector", "1,0,0"))
+            )
+        elif name in ("changesolvertype", "changesolverandmeshtype"):
+            project.solver = props[0]
+        elif name == "solver.frequencyrange":
+            project.band = tuple(frequency * number(x) for x in props)
+        elif name in (
+            "solver.removeallstopcriteria",
+            "solver.addstopcriterion",
+            "solver.addstopcriterionwithtargetfrequency",
+            "solver.steadystatelimit",
+            "solver.numberofpulsewidths",
+            "solver.steadystatedurationtype",
+        ):
+            continue
+        elif name == "material":
+            hf = {**props.get("all", {}), **props.get("hf", {})}
+            if "changebackgroundmaterial" in hf:
+                background = project.settings.setdefault("background", {})
+                background.update(
+                    {k: v for k, v in hf.items() if k in ("type", "epsilon", "mu", "mue", "sigma", "kappa")}
                 )
-            elif name in ("changesolvertype", "changesolverandmeshtype"):
-                project.solver = props[0]
-            elif name == "solver.frequencyrange":
-                project.band = tuple(frequency * number(x) for x in props)
-            elif name in (
-                "solver.removeallstopcriteria",
-                "solver.addstopcriterion",
-                "solver.addstopcriterionwithtargetfrequency",
-                "solver.steadystatelimit",
-                "solver.numberofpulsewidths",
-                "solver.steadystatedurationtype",
+            elif "changecolour" not in props:
+                label = props.get("name")
+                if not label:
+                    raise ValueError("Expected a named CST material")
+                folder = props.get("folder")
+                material_blocks[f"{folder}/{label}" if folder else label] = props
+        elif name in ("discreteport", "discretefaceport", "lumpedelement"):
+            _disabled(props, "localcoordinates")
+            is_face = name == "discretefaceport"
+            if (
+                "create" not in props
+                or number(_scalar(props, "radius", "0"))
+                or number(_scalar(props, "setradius", "0"))
             ):
-                continue
-            elif name == "material":
-                if "changecolour" not in props:
-                    label = props.get("name")
-                    if not label:
-                        raise ValueError("Expected a named CST material")
-                    folder = props.get("folder")
-                    material_blocks[f"{folder}/{label}" if folder else label] = props
-            elif name in (
-                "pick.nextpick",
-                "pick.nextpicktodatabase",
-                "pick.pickendpoint",
-                "pick.pickendpointfromid",
-            ):
-                # Saved endpoint selections can be cleared without creating a
-                # model object. They cannot supply the two edges of a face port.
-                point_picked = True
-            elif name == "pick.addedge":
-                if picked or point_picked or len(edges) >= 2 or len(props) != 6:
-                    raise ValueError("Expected two Pick.AddEdge selections of six coordinates each")
-                xyz = tuple(length * number(value) for value in props)
-                edges.append((xyz[:3], xyz[3:]))
-            elif name == "pick.pickfacefromid":
-                if picked:
-                    raise ValueError("Multiple picked faces are unsupported")
-                picked = props
-            elif name == "pick.clearallpicks":
-                picked = None
-                point_picked = False
-                edges.clear()
-            elif name in ("cylinder", "sphere"):
-                key = _scalar(props, "component") + ":" + _scalar(props, "name")
-                if key in project.solids or "create" not in props:
-                    raise ValueError(f"Expected new solid {key}")
-                if any(
-                    number(_scalar(props, k, "0"))
-                    for k in ("segments", "topradius", "bottomradius")
-                ):
-                    raise ValueError(
-                        "Expected a smooth sphere or cylinder without truncation"
-                    )
-                radius = length * number(
-                    _scalar(props, "centerradius" if name == "sphere" else "outerradius")
-                )
-                if radius <= 0:
-                    raise ValueError("CST radius must be positive")
-                inner = length * number(_scalar(props, "innerradius", "0"))
-                if inner and (name != "cylinder" or not 0 < inner < radius):
-                    raise ValueError("A CST bore requires a cylinder with a smaller positive inner radius")
-                axis = None
-                if name == "sphere":
-                    values = _arguments(props.get("center", "0,0,0"))
-                    if len(values) != 3:
-                        raise ValueError("Expected three sphere centre coordinates")
-                    center = [length * number(v) for v in values]
-                else:
-                    direction = _scalar(props, "axis", "z").lower()
-                    axis = AXES.index(direction)
-                    center = [length * number(_scalar(props, a + "center", "0")) for a in AXES]
-                lower = [v - radius for v in center]
-                upper = [v + radius for v in center]
-                if axis is not None:
-                    lower[axis], upper[axis] = sorted(
-                        length * number(x) for x in _arguments(props[direction + "range"])
-                    )
-                    if lower[axis] == upper[axis]:
-                        raise ValueError("Cylinder length must be positive")
-                project.solids[key] = Solid(
-                    key,
-                    _scalar(props, "material", "Vacuum"),
-                    tuple(lower),
-                    tuple(upper),
-                    name,
-                    axis,
-                    radius,
-                    inner,
-                )
-            elif name in ("brick", "extrude"):
-                key = _scalar(props, "component") + ":" + _scalar(props, "name")
-                if key in project.solids or "create" not in props:
-                    raise ValueError(f"Expected new solid {key}")
-                if name == "brick":
-                    lo, hi = ranges(props)
-                    if any(a == b for a, b in zip(lo, hi)):
-                        raise ValueError(f"Zero-thickness CST brick {key} needs a sheet model")
-                else:
-                    lo, hi = _extrusion(picked, project.solids, props, number, length)
-                    picked = None
-                project.solids[key] = Solid(key, _scalar(props, "material"), lo, hi)
-            elif name == "solid.changematerial":
-                key, material = props
-                project.solids[key] = replace(project.solids[key], material=material)
-            elif name == "solid.rename":
-                old, new = props
-                key = old.split(":")[0] + ":" + new
-                if old not in project.solids or key in project.solids:
-                    raise ValueError(f"Cannot rename solid {old} to {key}")
-                project.solids = {
-                    key if k == old else k: replace(v, name=key) if k == old else v
-                    for k, v in project.solids.items()
-                }
-            elif name in ("discreteport", "discretefaceport", "lumpedelement"):
-                _disabled(props, "localcoordinates")
-                is_face = name == "discretefaceport"
-                if (
-                    "create" not in props
-                    or number(_scalar(props, "radius", "0"))
-                    or number(_scalar(props, "setradius", "0"))
-                ):
-                    raise ValueError("Expected a new zero-radius CST terminal")
-                ends = []
-                for key in ("setp1", "setp2"):
-                    values = _args(props.get(key, ""))
-                    if is_face:
-                        if len(values) != 4 or values[0].lower() not in ("true", "1"):
-                            raise ValueError("Expected picked SetP1 and SetP2 for a CST face port")
-                    elif len(values) != 4 or values[0].lower() not in ("false", "0"):
-                        raise ValueError("Use explicit coordinates for CST terminals")
-                    ends.append(tuple(length * number(v) for v in values[1:]))
-                axis = _segment_axis(*ends)
+                raise ValueError("Expected a new zero-radius CST terminal")
+            ends = []
+            for key in ("setp1", "setp2"):
+                values = _args(props.get(key, ""))
                 if is_face:
-                    width_axis, width = _face_dimensions(props, edges, ends, axis)
-                    edges.clear()
-                invert = _scalar(props, "invertdirection", "false").lower()
-                if invert in ("true", "1"):
-                    ends.reverse()
-                elif invert not in ("false", "0"):
-                    raise ValueError("Invalid CST InvertDirection flag")
-                if name != "lumpedelement":
-                    kind = _scalar(props, "type", "SParameter").lower()
-                    if is_face and kind != "sparameter":
-                        raise ValueError("Expected an S-parameter CST face port")
-                    if kind not in ("sparameter", "voltage"):
-                        raise ValueError("Expected a discrete S-parameter or voltage port")
-                    voltage = number(_scalar(props, "voltage", "1")) if kind == "voltage" else None
-                    if voltage == 0:
-                        raise ValueError("An ideal voltage drive requires a nonzero amplitude")
-                    index = int(_scalar(props, "portnumber"))
-                    resistance = number(_scalar(props, "impedance", "50"))
-                    if index < 1 or index in project.discrete or resistance <= 0:
-                        raise ValueError("Invalid discrete port number or impedance")
-                    if is_face:
-                        project.discrete[index] = Terminal(
-                            *ends, resistance, face_axis=width_axis, face_width=width
-                        )
-                    else:
-                        project.discrete[index] = Terminal(*ends, resistance, voltage=voltage)
-                else:
-                    kind = _scalar(props, "settype", "rlcparallel").lower()
-                    if kind not in ("rlcparallel", "rlcserial"):
-                        raise ValueError(f"Unsupported lumped element {kind}")
-                    values = [number(_scalar(props, "set" + a, "0")) for a in "rlc"]
-                    project.loads.append(Terminal(*ends, *values, series=kind == "rlcserial"))
-            elif name == "port":
-                _disabled(
-                    props,
-                    "adjustpolarization",
-                    "portonbound",
-                    "clippickedporttobound",
-                    "singleended",
-                )
-                if (
-                    _scalar(props, "coordinates").lower() != "free"
-                    or number(_scalar(props, "referenceplanedistance", "0"))
-                    or any(
-                        number(x) for a in AXES for x in _arguments(props.get(a + "rangeadd", "0"))
-                    )
-                ):
-                    raise ValueError("Expected a free-coordinate port without offsets")
-                face = _scalar(props, "orientation").lower()
-                lo, hi = ranges(props)
-                if face not in FACES or [a for a, b, c in zip(AXES, lo, hi) if b == c] != [face[0]]:
-                    raise ValueError("Port orientation must match the planar aperture")
+                    if len(values) != 4 or values[0].lower() not in ("true", "1"):
+                        raise ValueError("Expected picked SetP1 and SetP2 for a CST face port")
+                elif len(values) != 4 or values[0].lower() not in ("false", "0"):
+                    raise ValueError("Use explicit coordinates for CST terminals")
+                ends.append(tuple(length * number(v) for v in values[1:]))
+            axis = _segment_axis(*ends)
+            if is_face:
+                width_axis, width = _face_dimensions(props, edges, ends, axis)
+                edges.clear()
+            invert = _scalar(props, "invertdirection", "false").lower()
+            if invert in ("true", "1"):
+                ends.reverse()
+            elif invert not in ("false", "0"):
+                raise ValueError("Invalid CST InvertDirection flag")
+            if name != "lumpedelement":
+                kind = _scalar(props, "type", "SParameter").lower()
+                if is_face and kind != "sparameter":
+                    raise ValueError("Expected an S-parameter CST face port")
+                if kind not in ("sparameter", "voltage"):
+                    raise ValueError("Expected a discrete S-parameter or voltage port")
+                voltage = number(_scalar(props, "voltage", "1")) if kind == "voltage" else None
+                if voltage == 0:
+                    raise ValueError("An ideal voltage drive requires a nonzero amplitude")
                 index = int(_scalar(props, "portnumber"))
-                modes = int(_scalar(props, "numberofmodes"))
-                if index < 1 or modes < 1:
-                    raise ValueError("Expected positive port number and mode count")
-                project.ports[index] = Port(index, modes, face, lo, hi)
-            elif name == "monitor":
-                _disabled(props, "usesubvolume")
-                kind = _scalar(props, "fieldtype").lower()
-                if _scalar(props, "domain").lower() != "frequency" or kind not in (
-                    "farfield",
-                    "efield",
-                    "hfield",
-                ):
-                    raise ValueError(f"Unsupported CST monitor {kind}")
-                hz = number(_scalar(props, "frequency")) * frequency
-                project.monitors[_scalar(props, "name")] = kind, hz
-            elif name in ("solid.add", "solid.subtract", "solid.intersect", "solid.insert"):
-                raise ValueError(
-                    f"Unsupported CST command {name}. Export the finished solids as a STEP "
-                    "assembly and map the parts with gprMax STEPGeometry in Python."
-                )
-            elif name != "wcs":
-                raise ValueError(f"Unsupported CST command {name}")
+                resistance = number(_scalar(props, "impedance", "50"))
+                if index < 1 or index in project.discrete or resistance <= 0:
+                    raise ValueError("Invalid discrete port number or impedance")
+                if is_face:
+                    project.discrete[index] = Terminal(*ends, resistance, face_axis=width_axis, face_width=width)
+                else:
+                    project.discrete[index] = Terminal(*ends, resistance, voltage=voltage)
+            else:
+                kind = _scalar(props, "settype", "rlcparallel").lower()
+                if kind not in ("rlcparallel", "rlcserial"):
+                    raise ValueError(f"Unsupported lumped element {kind}")
+                values = [number(_scalar(props, "set" + a, "0")) for a in "rlc"]
+                project.loads.append(Terminal(*ends, *values, series=kind == "rlcserial"))
+        elif name == "port":
+            model.clear()
+            _disabled(
+                props,
+                "adjustpolarization",
+                "portonbound",
+                "clippickedporttobound",
+                "singleended",
+            )
+            if (
+                _scalar(props, "coordinates").lower() != "free"
+                or number(_scalar(props, "referenceplanedistance", "0"))
+                or any(number(x) for a in AXES for x in _arguments(props.get(a + "rangeadd", "0")))
+            ):
+                raise ValueError("Expected a free-coordinate port without offsets")
+            face = _scalar(props, "orientation").lower()
+            lo, hi = ranges(props)
+            if face not in FACES or [a for a, b, c in zip(AXES, lo, hi) if b == c] != [face[0]]:
+                raise ValueError("Port orientation must match the planar aperture")
+            index = int(_scalar(props, "portnumber"))
+            modes = int(_scalar(props, "numberofmodes"))
+            if index < 1 or modes < 1:
+                raise ValueError("Expected positive port number and mode count")
+            project.ports[index] = Port(index, modes, face, lo, hi)
+        elif name == "monitor":
+            _disabled(props, "usesubvolume")
+            kind = _scalar(props, "fieldtype").lower()
+            if _scalar(props, "domain").lower() != "frequency" or kind not in (
+                "farfield",
+                "efield",
+                "hfield",
+            ):
+                raise ValueError(f"Unsupported CST monitor {kind}")
+            hz = number(_scalar(props, "frequency")) * frequency
+            project.monitors[_scalar(props, "name")] = kind, hz
+        else:
+            raise ValueError(f"Unsupported CST command {name}")
     if edges:
         raise ValueError("Unused Pick.AddEdge selections at end of CST history")
+    model.finish()
+    if geometry_only:
+        return material_blocks
     # Stimulation and the editable list are separate CST settings. A reset of
     # the list often follows an explicit single-channel stimulation.
     if stimulation is not None:
@@ -735,20 +867,84 @@ def _apply(project, history, length, frequency):
     return material_blocks
 
 
-def parse_project(parameters, history):
+def parse_project(
+    parameters, history, *, geometry_only=False, step=None, step_materials=None, saved_picks=None, saved_bodies=None
+):
     """Resolve final project state, preserving ordering and late overrides."""
     general = history["general"]
-    length = _LENGTH[general["length"].lower()]
-    band = general["frequency"]
-    unit = _FREQUENCY[band["unit"].lower()]
+    try:
+        length = LENGTH_UNITS[general["length"].lower()]
+        band = general.get("frequency", {}) if geometry_only else general["frequency"]
+        unit = _FREQUENCY[band.get("unit", "Hz").lower() if geometry_only else band["unit"].lower()]
+        frequencies = tuple(
+            float(band.get(key, 0) if geometry_only else band[key]) * unit for key in ("minimum", "maximum")
+        )
+    except KeyError as exc:
+        raise ValueError(f"Missing or unsupported CST unit or frequency field {exc}") from exc
     project = Project(
-        parameters,
-        (float(band["minimum"]) * unit, float(band["maximum"]) * unit),
+        dict(parameters),
+        frequencies,
         version=str(general.get("version", "")),
         length_scale=length,
         frequency_scale=unit,
     )
-    material_blocks = _apply(project, history["history"], length, unit)
+    final_activity = False
+    if step is not None or step_materials is not None:
+        if step is None or step_materials is None:
+            raise ValueError("A final STEP export needs both step and step_materials")
+        from .step import read_step_selection
+
+        project.solids, final_activity = read_step_selection(step, step_materials)
+        project.geometry_source = "step"
+    material_blocks = _apply(
+        project,
+        history["history"],
+        length,
+        unit,
+        geometry_only=geometry_only,
+        final_activity=final_activity,
+        saved_picks=saved_picks,
+        saved_bodies=saved_bodies if step is None else None,
+    )
+    if step is not None and project.wires:
+        # CST's STEP.WriteAll omits separate wires, including solid wire
+        # models. Rebuild only surviving wires absent from the supplied
+        # bodies. Explicitly converted wires are ordinary STEP solids.
+        missing = [name for name, wire in project.wires.items() if wire.get("solid_name") not in project.solids]
+        if missing:
+            try:
+                source = parse_project(
+                    parameters, history, geometry_only=True, saved_picks=saved_picks, saved_bodies=saved_bodies
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    f"CST STEP excludes wires {missing}. Could not rebuild them from history. "
+                    "Convert the solid wires to named shapes in CST before exporting."
+                ) from exc
+            for name in missing:
+                wire = source.wires[name]
+                project.wires[name] = wire
+                if wire["solid"]:
+                    key = wire["solid_name"]
+                    project.solids[key] = source.solids[key]
+    if geometry_only:
+        from .priority import resolve
+
+        for name, block in material_blocks.items():
+            try:
+                project.materials[name] = materials.resolve(block, project, _FREQUENCY)
+            except (KeyError, ValueError, ArithmeticError) as exc:
+                project.material_issues[name] = str(exc)
+        resolve(project, material_blocks)
+        return project
+    check = project.saved_body_check
+    if check.get("extra") or check.get("missing"):
+        raise ValueError(
+            f"CST saved body list differs from history replay. Missing {check['missing']}, extra {check['extra']}. "
+            "Check the geometry or supply the final STEP export."
+        )
+    if any(not wire["solid"] and wire.get("active", True) for wire in project.wires.values()):
+        raise ValueError("CST thin-wire models need a solid wire for DGTD. Use read_geometry to inspect the wires.")
     if project.solver != "HF Frequency Domain":
         raise ValueError(f"Expected a CST HF Frequency Domain project, found {project.solver!r}")
     if project.plane_wave and (project.ports or project.discrete):
@@ -768,10 +964,9 @@ def parse_project(parameters, history):
             project.materials[name] = materials.resolve(block, project, _FREQUENCY)
         except (KeyError, ValueError, ArithmeticError) as exc:
             raise ValueError(f"CST material {name!r}: {exc}") from exc
-    # Contact placement also needs to recognise named PEC materials.
-    for key, solid in project.solids.items():
-        if project.materials.get(solid.material, {}).get("boundary") == "pec":
-            project.solids[key] = replace(solid, material="PEC")
+    from .priority import resolve
+
+    resolve(project, material_blocks, for_solver=True)
     solver = project.settings.get("solver", {})
     factor = evaluate(_scalar(solver, "setmodefreqfactor", "0.5"), parameters)
     if not 0 <= factor <= 1:
@@ -780,6 +975,23 @@ def parse_project(parameters, history):
     return project
 
 
-def read_project(path):
-    """Read a saved CST HF Frequency Domain project into SI model data."""
-    return parse_project(*read_history(path))
+def _read(path, step, step_materials, geometry_only):
+    picks, boxes = {}, {}
+    return parse_project(
+        *read_history(path, picks=picks, saved_bodies=boxes),
+        geometry_only=geometry_only,
+        step=step,
+        step_materials=step_materials,
+        saved_picks=picks,
+        saved_bodies=boxes,
+    )
+
+
+def read_project(path, *, step=None, step_materials=None):
+    """Read a saved CST HF project in SI, optionally using a final STEP and material map."""
+    return _read(path, step, step_materials, False)
+
+
+def read_geometry(path, *, step=None, step_materials=None):
+    """Read geometry without requiring supported solver, material laws, boundaries or ports."""
+    return _read(path, step, step_materials, True)

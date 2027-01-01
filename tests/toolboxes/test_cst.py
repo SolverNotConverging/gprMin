@@ -4,6 +4,7 @@ import json
 import sqlite3
 import struct
 import zlib
+from importlib.util import find_spec
 from xml.etree import ElementTree as xml
 
 import h5py
@@ -12,8 +13,8 @@ import pytest
 from scipy.constants import mu_0
 
 from gprMax import DGTDMesh, DGTDVolumeDFT, EigenmodePort
-from gprMax.toolboxes.cst import build_scene, publish, read_project
-from gprMax.toolboxes.cst.archive import evaluate
+from gprMax.toolboxes.cst import build_scene, publish, read_geometry, read_project
+from gprMax.toolboxes.cst.archive import evaluate, read_history
 from gprMax.toolboxes.cst.farfield import _deposit, display_mesh, farfield_entries
 
 HISTORY = """
@@ -123,7 +124,7 @@ End With
 
 
 def _record(name, payload, method):
-    raw = json.dumps(payload).encode("ascii")
+    raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("ascii")
     data = zlib.compress(raw)[2:-4] if method == 8 else raw
     header = struct.pack(
         "<2xHH5IHH", 0, method, 0, 0, zlib.crc32(raw), len(data), len(raw), len(name), 0
@@ -147,6 +148,61 @@ def _project(tmp_path, commands=HISTORY):
         + b"DE\x01\x02"
     )
     return path
+
+
+def _text_history(commands, minimum="1"):
+    return f"""'# MWS Version: Version 2015.3 - May 15 2015 -
+'# length = mm
+'# frequency = GHz
+'# time = ns
+'# frequency range: fmin = {minimum} fmax = 3.5
+
+'@ construct café
+
+'[VERSION]2015.3|24.0.2|20150515[/VERSION]
+{commands}
+""".replace("\n", "\r\n").encode("cp1252")
+
+
+@pytest.mark.parametrize("parameters", [False, True])
+def test_text_model_history_without_json(tmp_path, parameters):
+    from tests.toolboxes._cst_models import box
+
+    commands = box().strip() + '\nResulttree.EnableTreeUpdate(False)\nSolid.Rename "part:body","part:lid"'
+    if parameters:
+        params = _record(b"Model/Parameters.json", {"parameters": [{"name": "F", "value": 3}]}, 0)
+    else:
+        params = _record(b"Model/3D/Model.par", b"", 8)
+    path = tmp_path / "source.cst"
+    text = _text_history(commands, minimum="0.5 * f" if parameters else "1.5")
+    path.write_bytes(params + _record(b"Model/3D/Model.mod", text, 8) + b"DE\x01\x02")
+    _, history = read_history(path)
+    (step,) = history["history"]
+    assert step["version"] == "2015.3|24.0.2|20150515"
+    assert step["caption"] == "construct café"
+    assert step["code"] == commands.splitlines()
+    project = read_geometry(path)
+    assert project.band == (1.5e9, 3.5e9)
+    assert list(project.solids) == ["part:lid"]
+    assert project.solids["part:lid"].volume == pytest.approx(48e-9)
+
+
+def test_text_model_history_validation_and_json_precedence(tmp_path):
+    path = _project(tmp_path)
+    modern = path.read_bytes()
+    invalid = _record(b"Model/3D/Model.mod", b"\0", 0)
+    path.write_bytes(invalid + modern)
+    assert read_project(path).band == (2e9, 3e9)
+    legacy = _record(b"Model/3D/Model.mod", _text_history(""), 0)
+    for record, params, message in [
+        (invalid, b"", "text CST Model.mod"),
+        (legacy, b"unknown", "Model.par parameters"),
+        (legacy[:-1] + b"!", b"", "integrity check"),
+        (_record(b"Model/3D/Model.mod", b"Solid.DeleteAll\n", 8), b"", "outside a named history step"),
+    ]:
+        path.write_bytes(record + _record(b"Model/3D/Model.par", params, 0) + b"DE\x01\x02")
+        with pytest.raises(ValueError, match=message):
+            read_history(path)
 
 
 def test_history_to_scene(tmp_path):
@@ -496,9 +552,10 @@ def test_refuse_unknown_operations_and_corrupted_records(tmp_path):
     with pytest.raises(ValueError, match="Unsupported CST expression"):
         evaluate("__import__('os')", {})
     for operation in ("Add", "Subtract", "Intersect", "Insert"):
-        with pytest.raises(ValueError, match="Unsupported CST command.*STEPGeometry"):
+        with pytest.raises(ValueError, match="Unknown CST solid.*foo"):
             read_project(_project(tmp_path, HISTORY + f'Solid.{operation} "foo", "bar"'))
-    with pytest.raises(ValueError, match="Zero-thickness"):
+    error = (ValueError, "Zero-thickness") if find_spec("OCP") else (ImportError, "gprMax.*step")
+    with pytest.raises(error[0], match=error[1]):
         read_project(_project(tmp_path, HISTORY.replace('"1.6"', '"0"')))
     with pytest.raises(ValueError, match="usesubvolume"):
         read_project(
@@ -1206,8 +1263,13 @@ End With
     points, triangles = _round_surface(solid)
     a, b, c = (points[triangles] - solid.centre).transpose(1, 0, 2)
     assert np.all((np.cross(b - a, c - a) * a).sum(axis=1) > 0)
-    with pytest.raises(ValueError, match="smooth"):
-        read_project(_project(tmp_path, commands.replace('Segments "0"', 'Segments "10"')))
+    if find_spec("OCP"):
+        faceted = read_project(_project(tmp_path, commands.replace('Segments "0"', 'Segments "10"')))
+        prism = next(iter(faceted.solids.values()))
+        assert prism.kind == "cad"
+        assert 0 < prism.volume < solid.volume
+        with pytest.raises(ValueError, match="segment count"):
+            read_project(_project(tmp_path, commands.replace('Segments "0"', 'Segments "2"')))
 
 
 def test_voltage_is_not_a_power_wave(tmp_path):

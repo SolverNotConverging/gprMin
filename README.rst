@@ -398,11 +398,23 @@ Install only the optional features you need, into the same selected Python:
     $ python -m pip install "gprMax[cuda]"
     $ python -m pip install "gprMax[opencl]"
     $ python -m pip install "gprMax[metal]"
-    $ python -m pip install "gprMax[step]"
 
-The ``step`` extra installs OpenCascade for the FDTD STEPtoVoxel toolbox
-and direct STEP geometry import in DGTD. The other extras install Python
-bindings only. MPI, CUDA, OpenCL, and Metal still
+For CAD geometry, choose one of these equivalent installation commands.
+
+.. code-block:: console
+
+    $ python -m pip install "gprMax[cad]"
+    $ python -m pip install "gprMax[step]"
+    $ python -m pip install "gprMax[cst]"
+
+Use ``cad`` for ``CADGeometry`` and local workplanes, ``step`` for
+STEPtoVoxel or DGTD STEP import, and ``cst`` for replaying saved CST
+projects. Each installs the same optional Open CASCADE binding
+(``cadquery-ocp-novtk``). One installation enables all three workflows.
+The CST toolbox ships with gprMax. CST Studio Suite and its automation
+API are separate vendor software.
+
+The other extras install Python bindings only. MPI, CUDA, OpenCL, and Metal still
 require compatible system runtimes and hardware as described below and in
 the `accelerator documentation
 <https://docs.gprmax.com/en/latest/accelerators.html>`_.

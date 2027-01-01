@@ -20,8 +20,8 @@ from .native import (
 )
 
 
-def _surfaces(project, vertices, cells, volumes):
-    """Assign the actual oriented boundary and material facets to CAD box faces."""
+def _surfaces(project, vertices, cells, volumes, sheets=None):
+    """Assign oriented exterior and material interface facets to the original bodies."""
     # Positive orientation. Keep just one copy of each material interface.
     faces = cells[:, [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]]].reshape(-1, 3)
     _, first, owner, count = np.unique(
@@ -33,23 +33,48 @@ def _surfaces(project, vertices, cells, volumes):
     )
     last = np.zeros(len(first), int)
     np.maximum.at(last, owner.ravel(), np.arange(len(faces)))
-    faces = faces[first[(count == 1) | (volumes[first // 4] != volumes[last // 4])]]
+    selected = first[(count == 1) | (volumes[first // 4] != volumes[last // 4])]
+    adjacent = volumes[selected // 4]
+    faces = faces[selected]
+    if sheets is not None and len(sheets):
+        # Sheet triangles can have the same dielectric on both sides.
+        faces = np.vstack([faces, sheets])
+        adjacent = np.r_[adjacent, np.zeros(len(sheets), dtype=int)]
+        _, unique = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)
+        faces, adjacent = faces[unique], adjacent[unique]
     xyz = vertices[faces]
     centres = xyz.mean(axis=1)
     normals = np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0])
     ids = np.zeros(len(faces), int)
     reverse = np.zeros(len(faces), bool)
-    for i, box in enumerate(project.solids.values()):
+    indices = {name: i for i, name in enumerate(project.solids)}
+    for box in project.ordered_solids():
+        i = indices[box.name]
         inside = (
             (centres >= np.array(box.lo) - 1e-10) & (centres <= np.array(box.hi) + 1e-10)
         ).all(1)
+        if box.geometry:
+            indices_in_box = np.flatnonzero(inside)
+            if len(indices_in_box):
+                vertices_in_box, inverse = np.unique(faces[inside], return_inverse=True)
+                on = box.geometry.contains(vertices[vertices_in_box], surface=True, tolerance=1e-9)
+                match = indices_in_box[on[inverse.reshape(-1, 3)].all(axis=1)]
+                ids[match] = 6 * i + 1
+                uid = 6 * len(project.solids) + i + 2
+                reverse[match] = adjacent[match] != uid
+            continue
         if box.kind != "brick":
             radial = xyz - box.centre
             if box.axis is not None:
                 radial[:, :, box.axis] = 0
-            match = inside & (abs(np.linalg.norm(radial, axis=2) - box.radius) < 1e-9).all(axis=1)
-            ids[match] = 6 * i + 1 + (0 if box.axis != 0 else 2)
-            reverse[match] = (normals[match] * radial[match].mean(axis=1)).sum(axis=1) < 0
+            radii = np.linalg.norm(radial, axis=2)
+            for r, sign in ((box.radius, 1), (box.inner_radius, -1)):
+                if r:
+                    match = inside & (abs(radii - r) < 1e-9).all(axis=1)
+                    ids[match] = 6 * i + 1 + (0 if box.axis != 0 else 2)
+                    reverse[match] = sign * (normals[match] * radial[match].mean(axis=1)).sum(axis=1) < 0
+            if box.axis is not None:
+                inside &= ((radii <= box.radius + 1e-9) & (radii >= box.inner_radius - 1e-9)).all(axis=1)
         for j in range(3):
             if box.kind != "brick" and box.axis != j:
                 continue
@@ -167,15 +192,41 @@ def write_tetrahedra(directory, project, dgtd):
     volumes = np.full(n, background)
     gex = xml.parse(directory / "model.gex").getroot()
     shapes = gex.find("Components")
-    for i, (box, shape) in enumerate(zip(project.solids.values(), shapes), 1):
-        match = (names == box.material) & (centre >= box.lo).all(1) & (centre <= box.hi).all(1)
-        if match.any():
-            uid = background + i
-            volumes[match] = uid
+    from gprMax.dgtd.bulk import axis_ids
+    from .materials import material_assignments
+
+    assignments = material_assignments(project)
+    groups = {name: i for i, name in enumerate(project.solids)}
+    for box in project.ordered_solids():
+        if box.dimension < 3:
+            continue
+        i = groups[box.name]
+        material = assignments.get(box.material, {})
+        label = material.get("material_id", "free_space" if box.material.lower() == "vacuum" else box.material)
+        if "material_ids" in material:
+            label = axis_ids(material["material_ids"])
+        match = (names == label) & (centre >= box.lo).all(1) & (centre <= box.hi).all(1)
+        if box.geometry and match.any():
+            match[match] = box.geometry.contains(centre[match])
+        elif box.kind in ("cylinder", "sphere"):
+            delta = centre - box.centre
+            if box.axis is not None:
+                delta[:, box.axis] = 0
+            r = np.linalg.norm(delta, axis=1)
+            match &= (r <= box.radius) & (r >= box.inner_radius)
+        volumes[match] = background + i + 1
+    for i, shape in enumerate(shapes, 1):
+        uid = background + i
+        if np.any(volumes == uid):
             shape.find("MeshGroup3D").set("list", str(uid))
     if np.any(volumes == background):
         _background(gex, background)
-    faces, groups = _surfaces(project, vertices, cells, volumes)
+    sheets = None
+    if "tri" in dgtd and any(s.dimension == 2 or s.hybrid for s in project.solids.values()):
+        tris = dgtd["tri"][:]
+        valid = np.isin(tris, indices).all(axis=1)
+        sheets = np.searchsorted(indices, tris[valid])
+    faces, groups = _surfaces(project, vertices, cells, volumes, sheets)
     _slim(directory / "3d.slim", vertices / scale, faces, groups, cells, volumes)
     _mesh_info(directory / "meshrelated.info", 6 * len(project.solids), 1 + len(project.solids))
     gex.find("GeometryFile").set("filename", "3d.slim")

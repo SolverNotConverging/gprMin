@@ -1,12 +1,18 @@
 Run a CST project with DGTD
 ===========================
 
+For CAD inspection alone, install ``gprMax[cst]`` and run
+``python -m gprMax.toolboxes.cst model.cst --geometry-only``.
+The reader uses Open CASCADE directly. It can rebuild solids, resolve
+overlaps and export STEP without loading Gmsh or starting CST.
+See `Inspect geometry before meshing`_ for folder and comparison commands.
+
 If your educational CST license limits a simulation to two CPU cores,
 you can keep modelling in CST and use the gprMax DGTD solver for the
 calculation. With a supported NVIDIA GPU, you can accelerate the solve
 using CUDA. Open the project in CST afterwards to inspect the results.
 
-Install gprMax with Gmsh and save your self-contained 3D **HF Frequency
+Install ``gprMax[cst]`` with Gmsh and save your self-contained 3D **HF Frequency
 Domain** tetrahedral project as a ``.cst`` file. You can keep its current
 name. The examples use ``model.cst`` as a placeholder for your file name
 or path.
@@ -47,6 +53,518 @@ the following two subfolders.
 If either folder already exists, the run stops before meshing. Use
 ``--output trial.cst`` or ``target="trial.cst"`` in Python to create a
 separate copy with results in ``trial/``. Choose an unused name.
+
+Inspect geometry before meshing
+-------------------------------
+
+Use ``python -m pip install "gprMax[cst]"`` for a packaged installation.
+The ``cst``, ``cad`` and ``step`` extras provide the same Open CASCADE
+binding. If one is installed you already have full geometry support.
+Replaying a saved project needs no CST installation or vendor Python API.
+From a gprMax checkout, run the following commands.
+
+.. code-block:: console
+
+   python -m pip install -e ".[cst]"
+   python -m gprMax.toolboxes.cst model.cst --geometry-only --resolved
+   python -m gprMax.toolboxes.cst model.cst --geometry-only --probe 0.001 0.002 0.003
+   python -m gprMax.toolboxes.cst model.cst --geometry-only --export-step design.step
+   python -m gprMax.toolboxes.cst model.cst --geometry-only --resolved --export-step regions.step
+   python -m gprMax.toolboxes.cst model.cst --geometry-only --compare-mesh model/Result
+
+These commands read the saved model without launching CST, running VBA,
+writing results or starting the solver. Use global **metres** for each
+``--probe X Y Z``. Repeat the option for more points. Probe inside a region
+to distinguish adjacent volumes. A probe on a sheet tests the sheet itself.
+The JSON output includes the operation counts, final names and materials,
+world bounds, volume in m³, mesh priority order, and intersecting pairs.
+``--resolved`` adds the area and volume of each surviving material region
+after overlap resolution. Use ``--inspect`` for the additional solver checks.
+With ``--export-step`` you also get a STEP model and a matching
+``.materials.json`` file containing that selection of bodies. Both names
+must be unused.
+
+For a collection of projects, pass the directory instead of a file.
+This inspects each saved project in the directory and its subdirectories.
+
+.. code-block:: console
+
+   python -m gprMax.toolboxes.cst "my projects" --geometry-only --resolved > geometry.json
+
+The report groups projects by relative path. The command continues after
+an import error and returns a nonzero exit code if any project fails or
+its body names disagree with the saved list. Check each ``error`` field
+and ``saved_body_check``, including any unapplied lofts. Successful
+replay alone does not establish agreement with CST. For a dimension and
+material check, compare individual projects with independent exports
+as described below. To export and compare many trusted projects in
+one batch, see ``testing/other_codes/cst/geometry/README.rst``.
+
+If you have already meshed the project in CST, ``--compare-mesh``
+reads ``model.gex`` and the binary ``3d.slim`` mesh in the CST
+``Result`` directory. It compares the owning solid at each tetrahedron
+centre and each uniquely labelled wall triangle centre. A flat triangle
+across a bore can have its centre in air. When all three corners lie on
+the same curved CAD face, the checker looks for a unique projection of
+the centre onto the face. It checks ownership at the projected point,
+independently of the label. The report includes the projection count,
+largest displacement and original linear mismatch count when applicable.
+Each category gives up to three mismatching coordinates in metres.
+An excluded metal can have boundary triangles without any interior
+tetrahedra.
+
+.. code-block:: python
+
+   from gprMax.toolboxes.cst import compare_mesh, read_geometry
+
+   model = read_geometry("model.cst")
+   for name, solid in model.solids.items():
+       print(name, solid.material, solid.lo, solid.hi, solid.volume)
+   print(model.material_at((0.001, 0.002, 0.003)))
+   points = [(0.001, 0.002, 0.003), (0.0012, 0.002, 0.003)]
+   print(model.owners_at(points), model.materials_at(points))
+   print(compare_mesh(model, "model/Result"))  # Requires a saved CST tetrahedral mesh
+   print(model.overlaps)
+   print(model.saved_body_check)
+   print(model.wires)
+   regions = model.resolved_solids()
+   design, assignments = model.write_step("design.step")
+   partition, active_regions = model.write_step("regions.step", resolved=True)
+
+``solids`` contains the surviving design objects. It retains the original
+shape and material of each object involved in a remaining overlap.
+``resolved_solids()`` cuts each lower-priority body with all its higher
+owners in one operation. This accounts for three-way intersections without
+subtracting a common region twice. A fully covered object disappears from
+the returned dictionary. A disabled object remains in ``solids`` with
+``active=False`` and is excluded from the simulation. Copies inherit the
+simulation flag at the time of the transform. Outside the solids,
+``material_at`` returns ``Vacuum``, ``PEC``, ``PMC`` or ``Background`` for
+a background with other constitutive properties.
+
+Geometry inspection can also read supported history from projects with
+another solver or unsupported excitation settings. Check ``material_issues``
+for electrical properties that DGTD cannot reproduce. An inspectable
+model may still need changes to run with DGTD.
+
+Construction history
+^^^^^^^^^^^^^^^^^^^^
+
+The reader prefers ``Model/3D/ModelHistory.json``. It can also read
+captioned steps in an older ``Model/3D/Model.mod`` history, including its
+project units and frequency expressions. These projects need either
+``Model/Parameters.json`` or an empty ``Model/3D/Model.par``. Resave in
+CST if parameters are stored only in a nonempty legacy parameter file.
+
+The reader evaluates saved parameters, scalar arithmetic, common maths
+functions, bounded loops, simple string concatenation and conditional
+blocks. A sketch can read a local table of coordinates. Use ``Dim``,
+``Array``, ``ReDim Preserve``, ``LBound`` and ``UBound`` with integer
+indices. ``For Each`` accepts one-dimensional local arrays. Array
+allocation and loop execution are bounded per history entry.
+Each modelling step sees the objects and selections
+created by preceding steps. It keeps curve points and relative line
+segments in their recorded order. The reader does not execute arbitrary
+macros, launch external CAD programs or fetch linked files.
+
+* Build bricks, rectangular sheets, circular and elliptical cylinders,
+  tubes, cones, truncated spheres and tori. A positive segment count
+  creates the specified facets on supported round primitives.
+* Place objects in global or local working coordinate systems (WCS).
+  Move, rotate, store and restore frames. Align them to picked points,
+  edges or faces. Translate, rotate, mirror, scale, apply a matrix and
+  create repeated copies. Align groups of solids to supported planar
+  faces or rotate them about a picked face by a specified or measured
+  angle. A solid's attached coordinate system is available as
+  ``solid.frame``, with a global origin in metres and basis vectors in
+  columns. CST's three angle values form a rotation
+  vector in degrees. The direction gives the axis and the length gives
+  the angle. For an individual solid, ``ShapeCenter`` uses the centre
+  of its global bounding box. In a rotated WCS, ``CommonCenter`` uses
+  the bounding box parallel to the working axes. CST rejects
+  ``CommonCenter`` on a mixed selection.
+  A nonuniform stretch or shear preserves the plane of a polygonal
+  face and the end caps of tubes, including their inner loops.
+  A later extrusion follows the transformed face normal.
+* Save an independent placement frame with ``Anchorpoint.Store``, update
+  it with ``UpdateToCurrentWCS`` and return to it with ``Restore``. In
+  ``Anchorpoint.Define`` the optional flag after the name selects local
+  coordinates when true. The next nine values specify the origin,
+  normal and u direction. The default is global. Anchor points can be
+  transformed, copied, renamed and organised into folders. Look up
+  ``project.anchor_points[name]`` for the resulting global origin in
+  metres and the u, v and w directions as columns of the basis.
+  To build more geometry on that workplane, use
+  ``plane = g.CADGeometry.WCS.from_frame(project.anchor_points[name])``
+  and pass ``wcs=plane`` to ``g.CADGeometry.polygon``, ``.box`` or
+  ``.cylinder``. These are ordinary Python calls with lengths in metres.
+* Align a WCS with a curved face at the point nearest its current
+  origin. A planar face uses its area centroid. On a curved edge
+  ``Edge`` takes a tangent while ``EdgeCenter`` also uses the local
+  normal of an adjacent face. Select an edge and a face explicitly
+  with ``EdgeAndFace`` to choose which surface supplies the normal.
+  ``RotationEdge`` requires a straight line.
+* Select the connected faces of a part, a rim on a chosen face or
+  a chain of free sheet edges. Move a directed edge in the plane of
+  a picked face. Reversing its direction reverses the offset. The
+  membership of a chain follows its topology. A sequence of later
+  edits that relies on the selection order after several cuts can
+  need explicit picks or a final STEP export.
+* Join line, arc, rectangle, circle, ellipse, polygon, spline and analytical
+  curve items in a curve folder. Copy picked solid edges to a curve,
+  round or chamfer the corners of straight segments and draw traces with
+  a specified width, signed thickness, join style and optional rounded
+  ends. A zero-thickness trace becomes a sheet.
+* Split two items in the same curve folder with ``TrimCurves.Trim``.
+  ``DeleteEdges1`` and ``DeleteEdges2`` list the segment IDs to discard
+  after the split. Surviving segments keep their pick IDs. For example,
+  trimming a circle with a line can leave an arc and a chord that
+  ``ExtrudeCurve`` follows as a closed contour. The parameter seam of
+  the circle does not introduce a third edge.
+* Project sketch items onto a planar or cylindrical face with
+  ``Projection.Project``. A projected polygon can reverse direction,
+  changing the side on which a positive thickness builds a new solid.
+  With ``EmbedInTarget`` enabled, the target keeps its material and a
+  closed outline cuts out a new face. The source curves stay in their
+  original positions unless ``DeleteCurve`` is enabled. Reversing the
+  sketch can exchange the new and retained face IDs. Use coordinate
+  picks on projected polygons with more than ten sides and on curved
+  targets where a fitted surface can introduce extra edges at its seams.
+* Create a sheet, extrude a point list, picked face or closed contour,
+  revolve a profile, sweep along a path or loft between sections.
+  Taper offsets straight and curved edges along their normals. A positive
+  taper widens the exterior and narrows holes for either sign of height.
+  In a picked extrusion, twist rotates the whole section, including
+  off-centre cut-outs, about the face centroid. Twisted profiles and continuous helical revolutions
+  use interpolated sections. Analytical curves and faces are sampled
+  adaptively. The approximations in a CST export and the importer can
+  differ even for the same equation. Check curved features against STEP
+  if their placement is critical.
+* Sweep a planar section along lines, arcs, splines, analytical paths
+  and tangent joins. A sketch partway along a smooth path fixes the
+  section there. The importer measures taper and twist by distance along
+  the guide in both directions from that reference. With
+  ``ProjectProfileToPathAdvanced`` it rotates the sketch about its centre
+  before locating the crossing. An unprojected oblique sketch keeps its
+  starting plane. The far end is cut perpendicular to the guide.
+  On an inclined straight line the taper depends on the direction of
+  each side. Twisted sides and inclined circular profiles use fitted
+  curves. Check tight bends, oblique end cuts and self-intersections
+  against a final export.
+* For a sharp corner in a polyline the adjacent runs meet on the angle
+  bisector. The twist rate includes the extensions used to mitre the
+  preceding bend. Combining twist with taper at a sharp corner, placing
+  a displaced sketch across a corner or applying a taper that collapses
+  a side can require a final STEP export.
+* With ``SetSimplifyActive`` enabled, a point-list extrusion or rotation
+  can replace short chords with circular arcs. The arc angle is in
+  degrees and the radius tolerance is a percentage. A complete circle
+  can also qualify when the required number of chords meet the radius
+  tolerance at their midpoints. Check the fit against STEP for noisy
+  data, especially near a tangent or the specified tolerance.
+* For helical rotation, ``RadiusRatio`` controls radial travel and
+  ``Height`` controls axial travel. A picked section uses the centre of
+  its parent's bounding box. Off-centre holes follow the same path
+  as the outer loop. The picked axis is projected into the section
+  plane. ``NSteps`` specifies the number of facets per turn. Enabling
+  ``SegmentedProfile`` on a faceted rotation divides side panels into
+  triangles and locates the section by its average vertex. CST does
+  not support faceted rotation of a perforated face.
+* Loft two picked faces with a specified tangency, or connect two closed
+  curve profiles using a guide path. For a guided loft the path must
+  cross each profile plane once. The direction and length of the
+  crossing segment determine the tangent at each end. A smooth loft
+  between picked faces uses the normal to each face and the distance
+  between corresponding points along the two rims.
+* Create curve wires and spline, JEDEC4 and JEDEC5 bond wires. A solid
+  wire model sweeps a circular section along the path. Natural ends
+  stop perpendicular to the path, rounded ends use hemispheres and
+  extended bond wires are trimmed at the two contact planes. For a
+  curve wire the extended end depends on the last slope in the active
+  working plane. Check this end carefully when the path rises away
+  from the contact. CST can keep just the cap.
+* Translate, mirror, rotate or scale a wire alone or together with
+  solids and curves. A mixed selection uses global names such as
+  ``wire$link``, ``curveitem$sketch:rim`` and ``solid$part:pad``. For a
+  wire, the first scale factor applies to the whole path and radius.
+  The pivot for a solid wire includes the swept section in the active
+  frame. Spline bounds can differ slightly between modelling kernels.
+  In a test with an 8 mm span the pivot differed by 22 micrometres.
+* Keep auxiliary ``Face`` objects from picked surfaces, covered loops
+  or extrusions in ``model.construction_faces``. Each entry is CAD
+  geometry in metres. These surfaces have no material assignment and
+  stay out of the simulation and whole-model STEP export. Offsets on
+  picked faces follow the individual outward normals.
+* Bend a stack of named layers with ``Bending.FlexBend``. The active WCS
+  defines the plane of the flat board. The bend runs along positive u
+  about an axis parallel to v. ``Centralized`` extends it to both sides of
+  the origin. Give a signed angle or a positive radius. ``ULength`` limits
+  the curved section and the ends stay tangent to it. Holes, slots and
+  copper traces follow the same bend as the substrate.
+* Apply ``Bending.Bend`` to sheets or layers touching a complete cylindrical
+  face. ``FlexBending`` stretches the outer layers so their boundaries stay
+  aligned. Turning it off preserves each layer's inner arc length.
+  ``Bending.Wrap`` supports tangent sheets and sketch curves with an
+  aligned WCS. It follows the short chords used by CST to measure
+  distances and projects back onto the cylinder. This spacing was
+  calibrated for CST 2024.5. On a 12 mm radius, 2 m long cylinder, a
+  fitted midpoint differed from the CST pick by 5.3 micrometres.
+  Check critical wrap dimensions against the final export.
+  For a skewed and displaced wrap, bends over several faces,
+  branching boards that require connectivity detection, material folders
+  or a self-intersection, inspect the final assembly in CST and use STEP.
+* Slice or split shapes, create sheets from faces, thicken sheets, shell
+  solids, fillet or chamfer selected edges and move, offset, resize or
+  remove supported faces. Fill the unoccupied part of a domain with
+  ``Solid.FillUpSpaceAdvanced``. A solid's ``use_for_bounds`` flag determines
+  whether it contributes to the extent of that domain. The separate
+  ``active`` flag controls its participation in the simulation.
+  Keep parts separate with ``Insert`` or ``Imprint`` when they need
+  distinct material assignments.
+  ``SliceShape`` keeps the positive W half under the existing name.
+  Disconnected pieces on the same side form a single named body.
+  ``SplitShape`` assigns separate names to disconnected volumes.
+* Copying the complete boundary of a volume with ``CreateShapeFromFaces``
+  creates another volume. A partial selection can be a sheet with
+  several faces. Copies from a single body retain their original face,
+  edge and vertex numbers. When several bodies supply the faces, each
+  reserves its full range of numbers in selection order.
+  Thickening follows local face normals, closes the free
+  edges and intersects offset faces at creases. ``Outside``, ``Inside``
+  and ``Centered`` use the orientation of the selected sheet, including
+  any reversal. A thickened rectangular sheet has new pick numbers
+  in the frame of the wall. A blended brick can retain the supporting planes of
+  tangent fillets even after its source is deleted.
+* Apply ``LocalModification`` plane and point distance constraints to
+  selected flat faces. For a plane distance, CST moves the reference
+  point to the requested signed coordinate on the chosen WCS axis
+  (X/U, Y/V or Z/W). Each face moves by the normal component of this
+  displacement. A point distance is signed along the outward normal
+  from a base point. ``SetBasePoint`` with a true first argument uses
+  the last picked point. With false it uses the supplied coordinates
+  in the active frame. Removing a constraint leaves the face in place.
+* Move a cylinder wall relative to its bore or caps, resize a round
+  face, or offset a supporting plane of a filleted brick. On supported
+  blends ``SetConsiderBlends "True"`` refits the fillet to the moved
+  plane. The default can leave a step at the tangent edge.
+* Open a solid with ``Solid.UnhookSelectedFaces`` or
+  ``Solid.DeleteFacesForSelectedEdge``. The remaining sheet keeps its
+  material. Reverse individual faces, split a free edge at an interior
+  point or fill a planar opening with ``Solid.CoverSelectedEdges``.
+  For two boundary edges, the reader also supports skinning, an
+  unconstrained loft and sweeping the first edge along a connected
+  second edge. A closed shell becomes a volume again. A sheet left
+  open needs a wall material for a DGTD solve.
+
+CST topology IDs can change after a cut or a curve edit. The reader tracks
+primitive IDs and identifiable descendants. The brick Boolean and
+drilling rules include new faces, edges, corners and rim start points.
+After a circular imprint, a coincident end keeps its original rim
+start point. A new perpendicular section starts on the opposite side.
+The same rule applies to a band imprinted on the side of a cylinder.
+For a tilted drill, the two ends of a major axis on the elliptical cut
+can exchange roles as the cutter turns about its own axis.
+
+For constant-radius fillets and chamfers on an uncut brick, the
+reader checks the incidence of vertices on faces and edges against
+CST measurements. The measurements cover every choice of one, two or
+three edges and some larger groups at 45°. For an angled chamfer,
+the specified depth lies on the reference face. A true direction
+switch transfers the depth to the other face. Use a common reference
+face when cutting several edges together. A separate check covers offsets
+after a single edge treatment. Direct ``Solid`` edits and
+``LocalModification`` can assign different vertex IDs to the same shape.
+The importer tracks reflections before and after the edge treatment.
+The tables contain identifiers only. The CAD kernel builds and measures
+each new shape. Check a long sequence of dependent edits with STEP.
+
+For rectangular sheets, a Boolean between coplanar faces and a stamp
+touching the boundary of a solid can assign different IDs to equivalent
+edges. The importer checks the in-plane spans and the side from which
+the tool meets the surface. Reflecting a stamp about its own centre
+can change which face a subsequent numeric pick refers to.
+
+When a reference is missing, the reader can use the saved selection
+geometry in ``Model/3D/Model.bwc``. It checks the history step, name,
+entity type, numeric ID and rebuilt geometry. An edge or face needs a
+unique boundary match. The reader can join portions of the same arc
+split by a cylinder seam for this comparison. Saved selections from
+ACIS 23, 24 and 33 are recognised. These records are
+optional and can be incomplete.
+A missing or ambiguous reference reports the history step and object
+where possible. When a disconnected solid is split, the saved vertex
+sequence can identify which part keeps the original name and which
+parts receive numbered suffixes. For a complex edit, a coordinate
+pick on a unique face or edge can avoid a
+version-specific ID. General CAD healing, arbitrary face constraints,
+lofts between perforated faces and some compound sweeps require an
+export of the final model.
+
+When the saved solid lists in ``Model.fct`` and ``Model.alc`` agree, the
+reader compares the names with the result of replay. The preview
+contains boxes. It can identify split pieces when every box matches
+exactly one piece. It cannot define a solid's detailed shape.
+``model.saved_body_check`` reports missing and extra names. Either
+discrepancy stops a solver import. CST sometimes saves ``Loft.CreateNew``
+without creating the requested body. The reader lists omitted
+perforated or high-tangency lofts under ``unapplied_lofts``. An empty
+check dictionary means there was no compatible pair of lists.
+
+Separate wires are available in ``model.wires``. Lengths, radii and
+endpoints are in metres. Length is measured along the reconstructed
+path, so CST's numerical estimate for a spline can differ slightly.
+Each unconverted solid wire also appears in ``model.solids`` under
+``Wires:name`` or ``Wires/folder:name``. Converting a wire creates a
+named solid with the wire's material unless the conversion specifies
+another material. ``KeepWire`` controls whether the wire survives.
+DGTD requires a solid wire model for each active wire. A thin wire
+with only a centreline can be inspected with ``read_geometry``.
+``Wire.SetUseForSimulation`` controls the ``active`` flag.
+
+Materials after an operation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Operation
+     - Surviving objects
+   * - ``Add(A, B)``, ``Intersect(A, B)``, ``Subtract(A, B)``
+     - The result keeps A's name and material. B is consumed. An empty result removes A.
+   * - ``Insert(A, B)``
+     - A loses the common region. B survives with its own material.
+   * - ``Imprint(A, B)``
+     - The intersection subdivides the boundary of A. B remains intact. Both objects keep their material and extent.
+   * - Transform
+     - In-place movement preserves the material. Copies inherit it unless a new material is specified.
+   * - New extrusion
+     - The extrusion has its own material, with Vacuum as the default even when the selected face belongs to PEC.
+
+A zero-thickness sheet can share a name with a volume after a Boolean.
+The reader retains both portions. For example, subtracting a sheet may
+create an internal cut without changing volume. Sheet area is counted
+once in the CAD measurements. CST's ``Solid.GetArea`` counts both sides.
+
+An imprint can change the faces available to later picks even when
+neither area nor volume changes. For example, placing a smaller brick
+on the top face of a larger one and calling ``Solid.Imprint`` with the
+larger brick first creates a separate patch on its top. The patch can
+then be picked and extruded. A sheet that crosses the entire top face
+but ends halfway down the sides divides only the top. Two solids with
+disjoint boundaries cannot imprint one another, even if one strictly
+contains the other.
+
+Material priority in the mesh
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The following rules were measured in **CST Studio Suite 2024.5, HF
+Frequency Domain, tetrahedral mesh**. A Boolean changes the design before
+these rules apply. Mesh priority acts on the remaining intersections.
+
+* For volumes, PEC wins over lossy metal, including an opaque tabulated
+  surface impedance (SIBC). Both win over a normal dielectric or Vacuum.
+* With ``DefaultHF``, the lexically later fully qualified solid name won
+  within each tested class. For example, ``part:rib2`` won over
+  ``part:rib10``. Reversing the creation order or changing individual
+  automesh priorities kept the same winner in the dielectric tests.
+* With ``ElectricConductivity``, a higher conductivity wins among normal
+  bulk materials. Equal ranks prefer the lexically earlier material name.
+  The tested lossy metals were ordered by material name within their class.
+* For coincident sheets, a lossy or resistive sheet won over a PEC sheet.
+  A sheet can cover a volume boundary or cut through a dielectric. The
+  part strictly buried within an excluded PEC or lossy-metal volume
+  does not become an interior DGTD wall.
+
+These rules are specific to the tested solver and mesh settings. In
+particular, the general FIT time-domain priority dialog can describe a
+different order. Check the reported ``priority_scheme`` and probe critical
+intersections before relying on a model from another configuration.
+Use a surface impedance on a wall or sheet. A finite-thickness volume
+assigned the CST Ohmic Sheet type has no equivalent bulk law in DGTD.
+The solver adapter warns when it represents such a volume by resistive
+walls on the exterior.
+
+Compare or substitute a final STEP model
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+To inspect the result of replay in a CAD viewer, call
+``model.write_step("design.step")``. The companion
+``design.materials.json`` records the material, simulation flag and
+measurements for each body. The writer checks the exported names, bounds
+and measurements by reading both files back. Use two unused paths.
+With ``resolved=True``, the export only contains active regions that
+survive priority resolution. These exports describe the importer output.
+Use a separate export directly from CST as the independent reference.
+
+Export **all** final shapes in global coordinates with STEP attributes
+enabled. Each manifold body or sheet needs its CST name, such as
+``part|body``. A flat export can contain several pieces for the same
+object. The importer refuses missing names, ambiguous assemblies and
+incomplete name-to-material mappings.
+
+.. code-block:: console
+
+   python -m gprMax.toolboxes.cst model.cst --geometry-only --compare-step final.step --compare-materials final.materials.json
+   python -m gprMax.toolboxes.cst model.cst --geometry-only --step final.step --step-materials final.materials.json
+
+The first command compares replay and STEP per body using bounds,
+centroids, volumes, surface areas and counts of faces, edges and vertices.
+Different counts can reveal a missing imprint even at identical volume.
+Check them alongside the other measurements because a STEP exporter
+may split a curved face at its seam. The optional ``--compare-materials``
+map adds the expected material and any recorded CST measurements,
+activity flags and material frames. It leaves the replayed model unchanged.
+In Python, pass the map or its path as ``materials=`` to ``compare_step``.
+
+To compare the occupied regions
+as well, add ``--intersection-tolerance-m 0`` to that command or call
+``compare_step(model, "final.step", intersection=True)``.
+For two nearly coincident fitted surfaces, the CAD kernel may return a
+spurious empty intersection. Compare the bounds, centroid and mass
+measurements first. To repeat the intersection with an explicit extra
+tolerance, pass ``intersection_tolerance=1e-7`` for 0.1 µm, for example.
+The tolerance applies to this check alone and is included in the report.
+Keep it below the scale of any feature you need to distinguish.
+
+The second command substitutes the final STEP geometry. It still reads
+the electrical materials and, for a solve, the solver declarations
+from the CST project. The same pair of options is available for
+``--inspect``, a solver run, and as ``step=`` and ``step_materials=`` on
+the Python entry points.
+
+CST's ``STEP.WriteAll`` can omit separate wires, including solid wire
+models. The reader restores missing wires from construction history.
+If that history requires unsupported operations, convert the wires to
+named solids in CST and export again.
+
+STEP does not contain the CST electrical laws. Supply a JSON object
+keyed by final CST names. Each value can be a material name alone or a
+record with independent measurements from CST.
+
+.. code-block:: json
+
+   {
+     "part:body": {"material": "PEC", "volume_m3": 0.000006, "cst_area_m2": 0.003},
+     "part:core": "FR4"
+   }
+
+``area_m2`` denotes single-sided CAD area. ``cst_area_m2`` uses CST's
+two-sided convention. A measured field that differs by more than 0.2%
+stops STEP substitution. A zero volume requires a sheet. Prefer measured
+records, since a visually plausible STEP export can enclose the wrong
+region. If every record has an ``active`` boolean, the reader takes
+the final simulation selection from the map. Otherwise it reads the
+recorded simulation switches from history. Provide the explicit final
+selection when disabled objects were subsequently renamed or copied.
+The importer's STEP export includes each attached coordinate system
+in the companion JSON. The optional ``frame`` object has a three-element
+``origin`` in metres and a 3 by 3 ``basis`` whose columns are the local
+axis vectors in global coordinates. STEP itself stores the final shape
+in global coordinates.
+The scripts in ``testing/other_codes/cst/geometry`` generate
+attributed exports and measured material maps and compare them with
+the importer. Use only trusted project files with the CST export script.
 
 Ports and excitations
 ---------------------
@@ -227,11 +745,11 @@ Supported inputs and limits
      - Supported
      - Unsupported
    * - Project
-     - Saved parameters and declarative history for a 3D tetrahedral frequency-domain project
+     - Saved parameters and supported modelling history for a 3D tetrahedral frequency-domain solve
      - Time-domain or hexahedral models, live sweeps, VBA execution and 2D models
    * - Geometry
-     - Bricks, straight picked Z-face extrusions, solid spheres and axis-aligned circular cylinders or tubes
-     - General CAD import, Boolean operations and tapered or twisted extrusions
+     - Local frames, transforms, Boolean operations, primitive and swept solids, sheets, selected face edits and attributed STEP exports
+     - Arbitrary CAD macros, unresolved topology IDs, unlabelled STEP and general assembly imports through this toolbox
    * - Materials
      - Vacuum, PEC, isotropic or diagonal media, density, conductivity, Debye, Lorentz or Drude electric dispersion and impedance walls
      - Rotated tensors, magnetic dispersion, rough and coated conductors
@@ -250,7 +768,15 @@ Checking imported materials
 
 Open ``materials.json`` in each DGTD run directory to check the properties
 used in the solve. Diagonal media use the global Cartesian axes in x, y, z
-order. The importer reads supported electric poles directly. For sampled
+order. In CST 2024.5 HF frequency-domain tests, attaching a rotated
+solid frame or specifying cylindrical or spherical coordinates left
+the response consistent with the global diagonal. For these settings
+``project.materials[name]["coordinates"]`` records the requested reference,
+representation and applied axes. Local material coordinates require a
+known HF frequency-domain project. Do not extend this interpretation to
+low-frequency solvers.
+
+The importer reads supported electric poles directly. For sampled
 data, enter loss as a positive value in CST. Magnetic fits can use only
 constant permeability and magnetic conductivity.
 

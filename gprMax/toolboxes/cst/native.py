@@ -128,7 +128,7 @@ def geometry(directory, project, axes):
             "Shape",
             name="Components\\" + box.name,
             id=i,
-            visible=1,
+            visible=int(box.active),
             material=box.material,
             line_material="",
         )
@@ -142,7 +142,7 @@ def geometry(directory, project, axes):
         element(shape, "MeshGroup3D", list="")
         first = len(points)
         if box.kind != "brick":
-            vertices, triangles = _round_surface(box)
+            vertices, triangles = box.geometry.tessellate() if box.geometry else _round_surface(box)
             points.extend(vertices)
             faces.extend(triangles + first)
             ids.extend([groups[0]] * len(triangles))
@@ -163,7 +163,9 @@ def geometry(directory, project, axes):
             ids.extend([uid, uid])
     write_slim(directory / "3d.slm", np.asarray(points) / scale, faces, ids)
     materials = element(gex, "Materials")
-    for i, name in enumerate(dict.fromkeys(b.material for b in project.solids.values()), 1):
+    names = [b.material for b in project.ordered_solids()]
+    names.extend(b.material for b in project.solids.values() if not b.active)
+    for i, name in enumerate(dict.fromkeys(names), 1):
         material = element(materials, "Material", name=name, priority=i)
         colour = "0.8 0.8 0.8" if name.lower() == "pec" else "1 0.5 0"
         element(material, "Drawstyle", color=colour, transparency=0, linestrength=1)

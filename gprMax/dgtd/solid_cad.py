@@ -98,8 +98,25 @@ def check_intersections(model, ancestry, declared, dimension):
                 for entity in inside:
                     faces.update(model.mesh.getEmbedded(*entity))
             support = faces
-        if support.isdisjoint(ancestry[i]):
+        indices = i if isinstance(i, tuple) else (i,)
+        if all(support.isdisjoint(ancestry[index]) for index in indices):
             raise ValueError(f"DGTD {kind} has no intersection with the domain")
+
+
+def _brep(occ, record):
+    """Load the placed boundary representation in this worker's OCC instance."""
+    import base64
+    import tempfile
+    import zlib
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "shape.brep"
+        path.write_bytes(zlib.decompress(base64.b64decode(record["brep"])))
+        entities = occ.importShapes(str(path))
+    if not entities or any(dim != record["dimension"] for dim, _ in entities):
+        raise ValueError("CADGeometry did not transfer to Gmsh at its original dimension")
+    return entities
 
 
 def build(gmsh, bounds, solids, planes, outer, impedance_walls=(), step=None):
@@ -112,6 +129,17 @@ def build(gmsh, bounds, solids, planes, outer, impedance_walls=(), step=None):
     for kind, p in solids:
         start = np.asarray(p["p1"], dtype=float) if "p1" in p else None
         dim = 3
+        if kind == "CADGeometry":
+            name = p["material_id"]
+            if p["dimension"] == 2 and name not in ("pec", "pmc", *impedance_walls):
+                raise ValueError("A CAD sheet requires a PEC, PMC or impedance boundary")
+            entities = _brep(occ, p)
+            # A disconnected body may be only partly inside a subgrid.
+            indices = tuple(range(len(labels), len(labels) + len(entities)))
+            declared[indices] = (kind, p["dimension"])
+            tools.extend(entities)
+            labels.extend([name] * len(entities))
+            continue
         if kind == "FractalBox":
             dim, tag = step_module("terrain_cad").build(occ, p, polygon)
         elif kind == "Grass":

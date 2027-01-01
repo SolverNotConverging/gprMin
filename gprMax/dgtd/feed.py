@@ -48,6 +48,12 @@ def _contact_width(solids, a, b, axis, width, impedance_walls=()):
     """Reserve space for neighbouring volumes and the edges of known conductor caps."""
     transverse = np.arange(3) != axis
     for kind, solid in solids:
+        if kind == "CADGeometry" and solid.get("material_id") in ("pec", *impedance_walls):
+            from gprMax.cad import decode_shape
+            from gprMax.cad.query import contact_width
+
+            width = min(width, contact_width(decode_shape(solid["brep"]), a, b, axis))
+            continue
         if kind not in ("Box", "Plate", "Cylinder", "ThinWire"):
             continue
         start, stop = np.asarray(solid["p1"]), np.asarray(solid["p2"])

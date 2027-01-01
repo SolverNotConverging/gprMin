@@ -11,6 +11,7 @@ from gprMax.eigenmode_config import EigenmodeBandpassWaveform
 
 from .archive import evaluate
 from .materials import add_materials
+from .priority import background_material
 from .project import AXES, FACES, _scalar, excitation_plan
 from .terminals import add_terminals, resolve_feeds
 
@@ -36,18 +37,15 @@ def _bounds(project, feeds):
     def value(settings, key, default):
         return evaluate(_scalar(settings, key, default), project.parameters)
 
-    if (
-        _scalar(bg, "type").lower() != "normal"
-        or value(bg, "epsilon", "1") != 1
-        or value(bg, "mu", _scalar(bg, "mue", "1")) != 1
-    ):
+    if background_material(project) != "Vacuum":
         raise ValueError("Expected a vacuum background")
     if set(project.boundaries.values()) != {"expanded open"}:
         raise ValueError("The CST adapter currently requires expanded open exterior boundaries")
-    if not project.solids:
+    active = [b for b in project.solids.values() if b.active]
+    if not active:
         raise ValueError("Expected at least one solid to determine the CST domain")
-    lo = np.min([b.lo for b in project.solids.values()], axis=0)
-    hi = np.max([b.hi for b in project.solids.values()], axis=0)
+    lo = np.min([b.lo for b in active], axis=0)
+    hi = np.max([b.hi for b in active], axis=0)
     for port in project.ports.values():
         lo = np.minimum(lo, port.lo)
         hi = np.maximum(hi, port.hi)
@@ -112,7 +110,7 @@ def _reference_pulse(low, high, duration=np.inf):
 def _travel_index(project):
     """Estimate a slow bulk speed from the materials assigned to solids."""
     index = 1.0
-    for name in {solid.material for solid in project.solids.values()}:
+    for name in {solid.material for solid in project.solids.values() if solid.active}:
         material = project.materials.get(name, {})
         axes = material.get("axes", [material])
         # PEC and impedance boundaries have no bulk propagation distance.
@@ -284,6 +282,17 @@ def build_scene(
     elif not scattering and (source is not None or not drives):
         raise ValueError("Specify either a source or a nonempty array of drives")
     feeds = resolve_feeds(project)
+    sheet_volumes = [
+        s.name for s in project.solids.values()
+        if s.active and s.dimension == 3 and project.material_types.get(s.material) == "ohmic sheet"
+    ]
+    if sheet_volumes:
+        warnings.warn(
+            "DGTD approximates finite volumes assigned an Ohmic Sheet material by resistive walls "
+            f"on their exterior ({', '.join(sheet_volumes)}). Check the intended thickness and material.",
+            UserWarning,
+            stacklevel=2,
+        )
     lines = ", ".join(gap.description for gap in feeds.values() if gap.line)
     if lines:
         warnings.warn(
@@ -362,12 +371,12 @@ def build_scene(
         pulse = _reference_pulse(*project.band, duration)
         wall_band = (0.95 * pulse.lower_stop, 1.05 * pulse.upper_stop)
     assignments = add_materials(domain, project, wall_band=wall_band)
-    for box in project.solids.values():
+    for box in project.ordered_solids():
         lower = clip(box.lo)
-        if np.any(np.asarray(box.hi) <= lower):
+        if any(box.hi[i] <= plane and box.lo[i] < plane for i, plane in planes.items()):
             continue
-        name = {"vacuum": "free_space", "pec": "pec"}.get(box.material.lower(), box.material)
-        if name in ("free_space", "pec"):
+        name = {"vacuum": "free_space", "pec": "pec", "pmc": "pmc"}.get(box.material.lower(), box.material)
+        if name in ("free_space", "pec", "pmc"):
             material = dict(material_id=name)
         elif name in assignments:
             material = assignments[name]
@@ -375,8 +384,10 @@ def build_scene(
             raise ValueError(f"Unresolved material {name} on {box.name}")
         if box.kind == "brick":
             domain.add(g.Box(p1=lower, p2=box.hi, **material))
-        elif lower != box.lo:
-            raise ValueError("Use a full model for round solids cut by symmetry planes")
+        elif box.geometry or lower != box.lo or (box.inner_radius and len(project.solids) > 1):
+            # A vacuum cylinder used to clear a bore would also erase any
+            # other material threaded through the opening.
+            domain.add(box.cad().assigned(**material))
         elif box.kind == "sphere":
             domain.add(g.Sphere(p1=box.centre, r=box.radius, **material))
         else:

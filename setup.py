@@ -58,6 +58,11 @@ packaged_example_files = _packaging_config.packaged_example_files
 # and the compatibility matrix in ``.github/workflows/tests.yml``.
 MIN_PYTHON_VERSION = (3, 11)
 MAX_PYTHON_VERSION = (3, 14)
+
+# All three entry points use the same optional Open CASCADE Python binding.
+# CST project replay is bundled with gprMax and uses no vendor Python API.
+CAD_REQUIREMENTS = ["cadquery-ocp-novtk>=7.9"]
+
 if not MIN_PYTHON_VERSION <= sys.version_info[:2] < MAX_PYTHON_VERSION:
     sys.exit(
         f"\nExited: Requires Python {MIN_PYTHON_VERSION[0]}.{MIN_PYTHON_VERSION[1]} through "
@@ -284,7 +289,9 @@ def main():
                 "mpi": ["mpi4py"],
                 "mpi-fractals": ["mpi4py", "mpi4py-fft"],
                 "marimo": ["marimo>=0.23.8", "plotly>=6.1.1", "kaleido>=1.0"],
-                "step": ["cadquery-ocp-novtk>=7.9"],
+                "cad": CAD_REQUIREMENTS,
+                "step": CAD_REQUIREMENTS,
+                "cst": CAD_REQUIREMENTS,
             },
             ext_modules=extensions,
             packages=distribution_packages(),

@@ -166,42 +166,47 @@ class STEPGeometry:
             if len(caches) > 1:
                 raise ValueError("Use one STEP cache_dir per DGTD mesh")
             step.update(instances=others, cache_dir=next(iter(caches), None))
-        cad["bounds"] = (np.asarray(cad["bounds"]) * 1000).tolist()
-        cad["planes"] = (np.asarray(cad["planes"]) * 1000).tolist()
-        lengths = {
-            "p1",
-            "p2",
-            "p3",
-            "r",
-            "r1",
-            "r2",
-            "xr",
-            "yr",
-            "zr",
-            "thickness",
-            "radius",
-            "ctr1",
-            "ctr2",
-            "extent1",
-            "extent2",
-            "coil_radius",
-            "wire_radius",
-            "pitch",
-            "limits",
-            "depth",
-        }
-        cad["solids"] = [
-            (
-                kind,
-                {
-                    k: (np.asarray(v) * 1000).tolist() if k in lengths and v is not None else v
-                    for k, v in p.items()
-                },
+        scale_to_mm(cad)
+
+
+def scale_to_mm(cad):
+    """Convert native entities to the millimetre frame of STEP and BRep imports."""
+    cad["bounds"] = (np.asarray(cad["bounds"]) * 1000).tolist()
+    cad["planes"] = (np.asarray(cad["planes"]) * 1000).tolist()
+    lengths = {
+        "p1",
+        "p2",
+        "p3",
+        "r",
+        "r1",
+        "r2",
+        "xr",
+        "yr",
+        "zr",
+        "thickness",
+        "radius",
+        "ctr1",
+        "ctr2",
+        "extent1",
+        "extent2",
+        "coil_radius",
+        "wire_radius",
+        "pitch",
+        "limits",
+        "depth",
+    }
+    cad["solids"] = [
+        (
+            kind,
+            {
+                k: (np.asarray(v) * 1000).tolist() if k in lengths and v is not None else v
+                for k, v in p.items()
+            },
+        )
+        for kind, p in cad["solids"]
+    ]
+    for kind, params in cad["solids"]:
+        if kind == "Grass" and params["rough"]:
+            params["rough"] = dict(
+                params["rough"], limits=(np.asarray(params["rough"]["limits"]) * 1000).tolist()
             )
-            for kind, p in cad["solids"]
-        ]
-        for kind, params in cad["solids"]:
-            if kind == "Grass" and params["rough"]:
-                params["rough"] = dict(
-                    params["rough"], limits=(np.asarray(params["rough"]["limits"]) * 1000).tolist()
-                )

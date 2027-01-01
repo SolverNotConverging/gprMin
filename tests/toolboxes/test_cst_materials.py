@@ -310,7 +310,8 @@ def test_wall_laws(tmp_path):
     "props,message",
     [
         ('.DispModelMu "Drude"', "magnetic pole"),
-        ('.Type "Anisotropic"\n.ReferenceCoordSystem "Solid"', "global Cartesian"),
+        ('.Type "Anisotropic"\n.ReferenceCoordSystem "Unknown"', "material coordinates"),
+        ('.Type "Anisotropic"\n.CoordSystemType "Unknown"', "material coordinates"),
         ('.Type "Nonlinear"', "material type"),
         ('.Type "Lossy Metal"\n.Kappa "5e7"\n.LossyMetalSIRoughness "1"', "roughness"),
         ('.TanDGiven "True"\n.TanD "0.03"', "tandfreq"),

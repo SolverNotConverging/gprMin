@@ -78,7 +78,14 @@ class MeshOutput:
             "impedance_sha256": json.dumps(wall_hashes),
         }
         if spec.solid_cad is not None:
-            self.metadata["cad_model"] = json.dumps(spec.solid_cad)
+            # Keep large boundary representations out of HDF5 attributes.
+            cad = spec.solid_cad
+            if any(kind == "CADGeometry" for kind, _ in cad.get("solids", ())):
+                cad = dict(cad, solids=[
+                    (kind, {k: v for k, v in params.items() if k != "brep"})
+                    for kind, params in cad["solids"]
+                ])
+            self.metadata["cad_model"] = json.dumps(cad)
         if "step_assembly" in mesh:
             self.metadata.update(
                 step_assembly=str(mesh["step_assembly"]),
