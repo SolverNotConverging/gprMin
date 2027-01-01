@@ -855,6 +855,36 @@ the plotted reflection by less than 0.001 dB. A mesh warning for the
 high-frequency tail of the pulse starts near 5 GHz, above the plotted
 band. Check the mesh separately before extending the sweep.
 
+Compare the tuned loop with COMSOL RF
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Scaling the wire, bend and gap by 1.104 moves the reflection minimum
+towards the centre of the 2–4.25 GHz band. The bend radius is 16.56 mm
+and the gap is 3.312 mm. Both models use a 50 Ω reference and a nominal
+feed radius of 0.3312 mm. DGTD uses a regularized line and a 2.6 ns record.
+COMSOL drives a cylindrical current volume and averages the electric field
+over it to obtain the gap voltage.
+
+DGTD reaches −6.54 dB at 3.130 GHz. COMSOL reaches −6.33 dB at 3.125 GHz.
+These are the lowest sampled reflections. The loop still has capacitive
+reactance there. The samples are 5 MHz apart in DGTD and 62.5 MHz apart
+in COMSOL, so the 5 MHz difference does not resolve a resonance shift.
+
+.. figure:: ../../examples/dgtd/loop_antenna/comparison.png
+   :align: center
+   :alt: DGTD and COMSOL reflection for the tuned split loop
+
+   The dashed line connects COMSOL samples. The dotted line marks the band centre.
+
+Run ``python run.py --comparison`` to obtain the tuned DGTD trace.
+The instructions above include commands for plotting the saved samples
+and repeating the quadratic Nédélec solve with COMSOL RF 6.4 and MPh.
+
+:download:`DGTD sweep <../../examples/dgtd/loop_antenna/dgtd_tuned.csv>` ·
+:download:`COMSOL sweep <../../examples/dgtd/loop_antenna/comsol_tuned.csv>` ·
+:download:`COMSOL script <../../examples/dgtd/_shared/antenna_comsol.py>` ·
+:download:`Plot script <../../examples/dgtd/_shared/plot_antenna_comparison.py>`
+
 .. _dgtd-siw-slot:
 
 Feed a slotted SIW antenna through a microstrip taper
@@ -926,3 +956,38 @@ The lossy mode carries reactive power. Interpret
 :math:`20\log_{10}|b_1/a_1|` as an amplitude ratio. Computing a power
 balance requires the modal power matrix. The table reports the transverse
 field impedance, which differs from a circuit reference impedance.
+
+Compare the tuned SIW with COMSOL RF
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Scaling the antenna and port aperture by 0.82 moves the reflection dip
+towards 10 GHz. The slot measures 7.38 × 0.82 mm and the board is 1.312 mm
+thick. Both models keep the same FR-4 conductivity and excite the fundamental
+microstrip mode at the board edge. DGTD uses a matched guide. COMSOL uses
+a numerical port with a PEC backing and solves the mode at each frequency.
+
+DGTD reaches −18.86 dB at 10.00 GHz. The COMSOL sweep reaches −14.26 dB
+at 10.18 GHz. The 180 MHz difference remains unexplained. The dotted line
+marks the band centre. Neither curve has been shifted.
+
+A separate COMSOL check used two adaptively refined meshes with 142,462
+and 157,649 tetrahedra. Recomputing the port mode on each mesh gave
+−14.46 and −14.47 dB at 10.18 GHz. The change in complex reflection
+relative to the finer mesh stayed below 0.53% at 10.00 GHz and from
+10.16 to 10.20 GHz in 10 MHz steps. This check covers six frequencies.
+
+.. figure:: ../../examples/dgtd/siw_slot_antenna/comparison.png
+   :align: center
+   :alt: DGTD and COMSOL reflection for the tuned SIW slot antenna
+
+   The dashed line connects COMSOL samples. The dotted line marks the band centre.
+
+Run ``python run.py --comparison`` to obtain the tuned DGTD trace.
+The instructions above include commands for plotting the saved samples
+and repeating the quadratic Nédélec solve with COMSOL RF 6.4 and MPh.
+
+:download:`DGTD sweep <../../examples/dgtd/siw_slot_antenna/dgtd_tuned.csv>` ·
+:download:`COMSOL sweep <../../examples/dgtd/siw_slot_antenna/comsol_tuned.csv>` ·
+:download:`COMSOL script <../../examples/dgtd/_shared/antenna_comsol.py>` ·
+:download:`Plot script <../../examples/dgtd/_shared/plot_antenna_comparison.py>` ·
+:download:`Mesh check <../../examples/dgtd/siw_slot_antenna/comsol_convergence.csv>`

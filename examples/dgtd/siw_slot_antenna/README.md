@@ -87,3 +87,48 @@ to change it. Keep `siw_slot_antenna.h5` and `microstrip.modes.h5` together
 to regenerate the plots with `--plot-only`. For a design study, check the
 port window, strip edges, via discretization and record length under
 refinement.
+
+## Compare the tuned SIW with COMSOL RF
+
+Scaling the antenna and port aperture by 0.82 moves the reflection dip
+towards 10 GHz. The slot measures 7.38 × 0.82 mm and the board is 1.312 mm
+thick. Both models keep the same FR-4 conductivity and excite the fundamental
+microstrip mode at the board edge. DGTD uses a matched guide. COMSOL uses
+a numerical port with a PEC backing and solves the mode at each frequency.
+
+DGTD reaches −18.86 dB at 10.00 GHz. The COMSOL sweep reaches −14.26 dB
+at 10.18 GHz. The 180 MHz difference remains unexplained. The dotted line
+marks the band centre. Neither curve has been shifted.
+
+A separate COMSOL check used two adaptively refined meshes with 142,462
+and 157,649 tetrahedra. Recomputing the port mode on each mesh gave
+−14.46 and −14.47 dB at 10.18 GHz. The change in complex reflection
+relative to the finer mesh stayed below 0.53% at 10.00 GHz and from
+10.16 to 10.20 GHz in 10 MHz steps. This check covers six frequencies.
+
+![DGTD and COMSOL reflection for the tuned SIW slot antenna](comparison.png)
+
+From the repository root, redraw the plot from the saved
+[DGTD](dgtd_tuned.csv) and [COMSOL](comsol_tuned.csv) samples.
+
+```console
+python -m examples.dgtd._shared.plot_antenna_comparison siw_slot_antenna
+```
+
+To repeat the comparison, run the following commands from the same directory.
+The COMSOL step requires MPh and a licensed COMSOL RF installation. The
+reference run used COMSOL 6.4 with quadratic Nédélec elements. Choose a
+new output file for each COMSOL run. Append `--gpu 0` to the DGTD command
+to use CUDA.
+
+```console
+python -m examples.dgtd.siw_slot_antenna.run --comparison
+python -m examples.dgtd._shared.antenna_comsol siw_slot_antenna runs/siw_slot_antenna/comparison/comsol.csv
+python -m examples.dgtd._shared.plot_antenna_comparison siw_slot_antenna --dgtd runs/siw_slot_antenna/comparison/reflection.csv --comsol runs/siw_slot_antenna/comparison/comsol.csv
+```
+
+To repeat the [local convergence check](comsol_convergence.csv), run
+
+```console
+python -m examples.dgtd._shared.antenna_comsol siw_slot_antenna runs/siw_slot_antenna/comparison/check.csv --adaptive
+```

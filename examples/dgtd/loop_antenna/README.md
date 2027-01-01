@@ -63,3 +63,38 @@ change it and `--plot-only` to reuse `loop_antenna.h5`. The saved
 [reflection and impedance](reflection.csv) and [directivity cuts](cuts.csv)
 are from this mesh. Refine the wire and feed region before using the
 numbers for a design.
+
+## Compare the tuned loop with COMSOL RF
+
+Scaling the wire, bend and gap by 1.104 moves the reflection minimum
+towards the centre of the 2–4.25 GHz band. The bend radius is 16.56 mm
+and the gap is 3.312 mm. Both models use a 50 Ω reference and a nominal
+feed radius of 0.3312 mm. DGTD uses a regularized line and a 2.6 ns record.
+COMSOL drives a cylindrical current volume and averages the electric field
+over it to obtain the gap voltage.
+
+DGTD reaches −6.54 dB at 3.130 GHz. COMSOL reaches −6.33 dB at 3.125 GHz.
+These are the lowest sampled reflections. The loop still has capacitive
+reactance there. The samples are 5 MHz apart in DGTD and 62.5 MHz apart
+in COMSOL, so the 5 MHz difference does not resolve a resonance shift.
+
+![DGTD and COMSOL reflection for the tuned split loop](comparison.png)
+
+From the repository root, redraw the plot from the saved
+[DGTD](dgtd_tuned.csv) and [COMSOL](comsol_tuned.csv) samples.
+
+```console
+python -m examples.dgtd._shared.plot_antenna_comparison loop_antenna
+```
+
+To repeat the comparison, run the following commands from the same directory.
+The COMSOL step requires MPh and a licensed COMSOL RF installation. The
+reference run used COMSOL 6.4 with quadratic Nédélec elements. Choose a
+new output file for each COMSOL run. Append `--gpu 0` to the DGTD command
+to use CUDA.
+
+```console
+python -m examples.dgtd.loop_antenna.run --comparison
+python -m examples.dgtd._shared.antenna_comsol loop_antenna runs/loop_antenna/comparison/comsol.csv
+python -m examples.dgtd._shared.plot_antenna_comparison loop_antenna --dgtd runs/loop_antenna/comparison/reflection.csv --comsol runs/loop_antenna/comparison/comsol.csv
+```

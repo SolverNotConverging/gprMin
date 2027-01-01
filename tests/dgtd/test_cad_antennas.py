@@ -28,6 +28,9 @@ def test_antenna_downloads_and_samples(name):
         "geometry.png",
         "reflection.csv",
         "cuts.csv",
+        "comparison.png",
+        "dgtd_tuned.csv",
+        "comsol_tuned.csv",
     ):
         assert (folder / filename).stat().st_size > 0
         assert f"../../examples/dgtd/{name}/{filename}" in guide
@@ -77,3 +80,26 @@ def test_download_builds_without_other_example_files(name, tmp_path, monkeypatch
             assert len(index) >= 81
             assert np.all((1 < index.real) & (index.real < np.sqrt(4.3)))
             assert np.all(index.imag < 0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ANTENNAS)
+def test_tuned_comparison(name, tmp_path, monkeypatch):
+    folder = ROOT / "examples" / "dgtd" / name
+    for solver in ("dgtd", "comsol"):
+        samples = np.genfromtxt(folder / f"{solver}_tuned.csv", delimiter=",", names=True)
+        freq = samples["frequency_hz"]
+        assert np.all(np.diff(freq) > 0)
+        s = samples["S11_real"] + 1j * samples["S11_imag"]
+        assert np.isfinite(s).all()
+        if name == "loop_antenna":
+            z = samples["R_ohm"] + 1j * samples["X_ohm"]
+            np.testing.assert_allclose(s, (z - 50) / (z + 50), atol=1e-8)
+        else:
+            assert np.max(np.abs(freq - 10e9)) == 2e9
+        assert abs(freq[np.argmin(abs(s))] - np.mean(freq[[0, -1]])) < 0.05 * np.ptp(freq)
+    script = folder.parent / "_shared" / "plot_antenna_comparison.py"
+    output = tmp_path / "comparison.png"
+    monkeypatch.setattr(sys, "argv", [str(script), name, "--output", str(output)])
+    runpy.run_path(str(script))
+    assert output.read_bytes().startswith(b"\x89PNG")

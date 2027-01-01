@@ -17,10 +17,16 @@ mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--geometry-only", action="store_true", help="Stop after meshing")
 mode.add_argument("--plot-only", action="store_true", help="Reuse the HDF5 results")
 parser.add_argument("--output", type=Path, default=Path("runs/siw_slot_antenna"))
+parser.add_argument(
+    "--comparison", action="store_true", help="Use the tuned COMSOL comparison geometry and save reflection only"
+)
 args = parser.parse_args()
+if args.comparison:
+    args.output = args.output / "comparison"
 args.output.mkdir(parents=True, exist_ok=True)
 stem = args.output / "siw_slot_antenna"
-mm = 1e-3
+# Scale the antenna drawing and local sizes, keeping the outer air box fixed.
+mm = (0.82 if args.comparison else 1.0) * 1e-3
 
 # Model FR-4 with constant conductivity, matched to tan(delta) = 0.02 at 10 GHz.
 er = 4.3
@@ -65,19 +71,20 @@ for i, (x, y) in enumerate(via_centres):
 # The input reference plane is the end of the uniform microstrip.
 port_lo = (-17 * mm, -6 * mm, 0)
 port_hi = (-17 * mm, 6 * mm, 6 * mm)
-frequencies = (8.2e9, 10e9, 11e9)
+frequencies = (9e9 if args.comparison else 8.2e9, 10e9, 11e9)
 
-cad.save_preview(
-    antenna,
-    args.output / "geometry.png",
-    "Microstrip-fed SIW slot",
-    "Microstrip input at left   •   Offset slot and 22 vias through FR-4",
-    camera=(-0.60, -1.45, 1.5),
-    opacity={"ground": 0.2, "substrate": 0.44, "slotted_lid_and_taper": 0.77},
-)
+if not args.comparison:
+    cad.save_preview(
+        antenna,
+        args.output / "geometry.png",
+        "Microstrip-fed SIW slot",
+        "Microstrip input at left   •   Offset slot and 22 vias through FR-4",
+        camera=(-0.60, -1.45, 1.5),
+        opacity={"ground": 0.2, "substrate": 0.44, "slotted_lid_and_taper": 0.77},
+    )
 
 scene = g.Scene()
-scene.add(g.TimeWindow(time=4e-9))
+scene.add(g.TimeWindow(time=(4.6e-9 if args.comparison else 4e-9)))
 # The late field still affects the deep reflection minimum at 8.2 GHz.
 scene.add(g.Convergence(energy_db=-50))
 scene.add(g.OMPThreads(n=3))
@@ -97,13 +104,13 @@ domain.add(g.PMLThickness(thickness_m=6 * mm))
 domain.add(g.Material(er=er, se=sigma, mr=1, sm=0, id="FR4"))
 
 # Partition the air outside the transform surface to keep its neighbours clear of PML.
-domain.add(
-    g.Box(p1=(-0.023, -0.013, -0.007), p2=(0.019, 0.013, 0.010), material_id="free_space")
-)
+domain.add(g.Box(p1=(-0.023, -0.013, -0.007), p2=(0.019, 0.013, 0.010), material_id="free_space"))
 domain.add(antenna)
 
 # Launch the fundamental microstrip mode in the +x direction.
-domain.add(g.EigenmodeBand(id="band", fmin=8e9, fmax=12e9, points=81, frequencies=frequencies))
+domain.add(
+    g.EigenmodeBand(id="band", fmin=8e9, fmax=12e9, points=201 if args.comparison else 81, frequencies=frequencies)
+)
 domain.add(
     g.EigenmodePort(
         port=1,
@@ -116,26 +123,23 @@ domain.add(
 )
 domain.add(g.EigenmodeExcitation(port=1, mode=1, waveform="auto"))
 domain.add(g.EigenmodeFieldOutput(filename="microstrip", ports=(1,)))
-domain.add(
-    g.NTFFSurface(
-        id="box", p1=(-0.021, -0.011, -0.005), p2=(0.017, 0.011, 0.008), origin=(0, 0, 0)
-    )
-)
+if not args.comparison:
+    domain.add(g.NTFFSurface(id="box", p1=(-0.021, -0.011, -0.005), p2=(0.017, 0.011, 0.008), origin=(0, 0, 0)))
 
-# Two complete principal-plane cuts. Negative angles view the opposite azimuth.
-angle = np.arange(-180, 181, 3)
-theta = np.tile(abs(angle), 2)
-phi = np.concatenate([np.where(angle < 0, 180, 0), np.where(angle < 0, 270, 90)])
-domain.add(g.NTFFFrequencyTransform("box", "ff", frequencies, save_surface_dft=False))
-domain.add(
-    g.NTFFFarField(
-        id="cuts",
-        transform_id="ff",
-        theta=theta,
-        phi=phi,
-        outputs=("directivity_dbi", "Etheta", "Ephi"),
+    # Two complete principal-plane cuts. Negative angles view the opposite azimuth.
+    angle = np.arange(-180, 181, 3)
+    theta = np.tile(abs(angle), 2)
+    phi = np.concatenate([np.where(angle < 0, 180, 0), np.where(angle < 0, 270, 90)])
+    domain.add(g.NTFFFrequencyTransform("box", "ff", frequencies, save_surface_dft=False))
+    domain.add(
+        g.NTFFFarField(
+            id="cuts",
+            transform_id="ff",
+            theta=theta,
+            phi=phi,
+            outputs=("directivity_dbi", "Etheta", "Ephi"),
+        )
     )
-)
 scene.add(domain)
 
 if not args.plot_only:
@@ -157,7 +161,8 @@ with h5py.File(stem.with_suffix(".h5")) as f:
         raise ValueError("Check the incident spectrum and port diagnostics before plotting.")
     s11 = port["S"][0]
     impedance = port["mode_impedance"][0]
-    directivity = f["ntff/box/frequency/ff/far_field/cuts/fields/directivity_dbi"][:]
+    if not args.comparison:
+        directivity = f["ntff/box/frequency/ff/far_field/cuts/fields/directivity_dbi"][:]
 
 np.savetxt(
     args.output / "reflection.csv",
@@ -167,6 +172,9 @@ np.savetxt(
     comments="",
     fmt="%.10g",
 )
+
+if args.comparison:
+    raise SystemExit(0)
 
 # Keep all angular samples, including values below the polar plot floor.
 xz, yz = np.split(directivity, 2, axis=1)
@@ -209,9 +217,7 @@ db = 20 * np.log10(abs(s11))
 ax.plot(freq / 1e9, db, color=ink, lw=1.9)
 for hz, colour in zip(frequencies, colours):
     ax.scatter(hz / 1e9, np.interp(hz, freq, db), color=colour, s=38, zorder=3)
-ax.set(
-    xlabel="Frequency (GHz)", ylabel=r"$|S_{11}|$ (dB)", xlim=(freq[0] / 1e9, freq[-1] / 1e9)
-)
+ax.set(xlabel="Frequency (GHz)", ylabel=r"$|S_{11}|$ (dB)", xlim=(freq[0] / 1e9, freq[-1] / 1e9))
 ax.grid(color="#dce5e9")
 
 # Display the six P2 samples on each aperture triangle separately so a
@@ -224,9 +230,7 @@ with h5py.File(args.output / "microstrip.modes.h5") as f:
     electric = np.array([mode[f"fields/E{axis}/values"][j, 0] for axis in "xyz"])
 
 nodes = samples.reshape(-1, 3) / mm
-faces = 6 * np.arange(len(triangles))[:, None, None] + np.array(
-    [[0, 1, 2], [1, 3, 4], [2, 4, 5], [1, 4, 2]]
-)
+faces = 6 * np.arange(len(triangles))[:, None, None] + np.array([[0, 1, 2], [1, 3, 4], [2, 4, 5], [1, 4, 2]])
 strength = np.linalg.norm(electric, axis=0).ravel()
 level = 20 * np.log10(np.maximum(strength / strength.max(), 1e-3))
 ax = fig.add_subplot(grid[0, 1])
@@ -250,9 +254,7 @@ for j, (name, cut) in enumerate([("xz", xz), ("yz", yz)]):
     ax.set_title(f"{name} directivity (dBi)", color=ink, weight="bold", pad=16)
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
-    ax.set_thetagrids(
-        np.arange(0, 360, 45), ["0°", "45°", "90°", "135°", "180°", "−135°", "−90°", "−45°"]
-    )
+    ax.set_thetagrids(np.arange(0, 360, 45), ["0°", "45°", "90°", "135°", "180°", "−135°", "−90°", "−45°"])
     ax.set_rlim(-24, 8)
     ax.set_rticks([-16, -8, 0])
     ax.tick_params(labelsize=9)
