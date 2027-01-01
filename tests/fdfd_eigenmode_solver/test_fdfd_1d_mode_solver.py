@@ -439,3 +439,22 @@ def test_artificial_rim_is_not_a_physical_tm_enclosure(enclosed):
     assert _physical_enclosure(solver) is enclosed
     assert np.all(solver.pec_a_mask[[0, -1]])
     assert _physical_enclosure(_refined_solver(solver)) is enclosed
+
+
+def test_scalar_ritz_cutoff_keeps_finite_shape_without_power():
+    from gprMax.eigenmode_ritz_yee import _reconstruct
+
+    def guide(hz):
+        return _solver("TM", n=40, frequency=hz, pec_a_mask=np.isin(np.arange(41), [0, 40]))
+
+    low, high = guide(6e9), guide(10e9)
+    low.solve()
+    high.solve()
+    fc = low.c * np.sin(np.pi/80) / (np.pi * low.dt)
+    for offset in (-1e6, 0, 1e6):
+        trial = guide(fc + offset)
+        residual = _reconstruct(trial, trial._assemble_mode_operators(), low, high, np.array([0]))
+        assert residual[0] < 1e-8
+        assert np.isfinite(trial.Ea).all() and np.linalg.norm(trial.Ea) > 0
+        assert trial.power_valid[0] == (offset > 0)
+        assert (trial.operator_neff[0] == 0) == (offset == 0)

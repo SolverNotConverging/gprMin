@@ -40,19 +40,48 @@ The second command runs on the CPU. For the first CUDA device, use
 cannot find ``cl.exe``, run the command in Visual Studio Developer
 PowerShell with your gprMax environment active.
 
-Open your original project in CST to view the results. The toolbox
-leaves the ``.cst`` file unchanged and places the results beside it in
-a folder with the same name, without the extension. For example,
-``antenna.cst`` uses ``antenna/``. The example project ``model.cst`` uses
-the following two subfolders.
+Where to find the results
+-------------------------
 
-* ``model/Result/`` contains the files that CST reads.
-* ``model/DGTD/`` contains the solver files and ``convergence.json`` for
+Open the ``.cst`` file printed at the end of the run. In Python,
+``run_project`` returns this path. CST reads results from a folder with
+the same name as the project. For example, ``antenna.cst`` uses two
+subfolders under ``antenna/``.
+
+* ``Result/`` contains the files that CST reads.
+* ``DGTD/`` contains the solver files and ``convergence.json`` for
   each transient. A multiport sweep has one subfolder per excitation.
 
-If either folder already exists, the run stops before meshing. Use
-``--output trial.cst`` or ``target="trial.cst"`` in Python to create a
-separate copy with results in ``trial/``. Choose an unused name.
+If either subfolder already exists, the toolbox asks before meshing.
+Enter ``1``, ``2`` or ``3`` and press Enter.
+
+.. code-block:: text
+
+   Results destination already in use for antenna.cst
+     1. Overwrite Result and DGTD in antenna
+     2. Save as antenna_1.cst with results in antenna_1
+     3. Exit without making changes
+   Choose 1, 2 or 3:
+
+* **1** replaces ``Result/`` and ``DGTD/`` after all selected excitations
+  and exports succeed. Close the project in CST first. The project file
+  and other folders stay unchanged. With ``--modes-only``, the preview
+  replaces any previous transient results.
+* **2** keeps the previous run. The toolbox shows the first free name
+  starting at ``_1``, skipping each number where either the project file
+  or the matching folder already exists. Open the new ``.cst`` file in CST.
+* **3** exits before the solver starts and leaves the files unchanged.
+  Closing the input stream also cancels the run.
+
+Use ``--output trial.cst`` or ``target="trial.cst"`` to choose a separate
+project name. If that file belongs to a different model, choose 2 or 3.
+
+For unattended runs, ``--overwrite`` skips the prompt and replaces the
+input project's results. In Python, ``run_project`` asks by default and
+returns ``None`` on cancellation. Pass ``overwrite=True`` to replace
+results or ``overwrite=False`` to choose a numbered copy automatically.
+When exporting saved solver data, ``publish(..., overwrite=True)``
+replaces only ``Result/``.
 
 Inspect geometry before meshing
 -------------------------------
@@ -593,12 +622,14 @@ frequency. DGTD uses the saved uniform sweep if it covers the band and
 otherwise samples 51 frequencies. It includes any extra far-field monitor
 frequencies in the modal calculation to measure port power there.
 
-For a lossy waveguide, the modal impedance can be complex. If a valid
-outgoing-to-incident amplitude ratio lacks power-wave normalization at
-any frequency, the entire trace appears under **1D Results → DGTD Modal
-Coefficients**. Its squared magnitude generally differs from the power
-ratio. Use the power matrix in the DGTD output for power calculations.
-Power-wave traces appear under **S-Parameters** or **Active S-Parameters**.
+Reactive modal flux and coupling between nonorthogonal modes can occur
+in both lossy and lossless guides. If an outgoing-to-incident amplitude
+ratio lacks power-wave normalization at any frequency, the entire trace
+appears under **1D Results → DGTD Modal Coefficients**. Its squared
+magnitude generally differs from the power ratio. DGTD uses the full
+complex power matrix to compute antenna gain and realized gain even
+when the trace appears in this folder. Power-wave traces appear under
+**S-Parameters** or **Active S-Parameters**.
 
 A rectangular face port becomes a fitted current sheet with the picked
 width. For a discrete line port or a lumped load, the initial radius is
@@ -730,9 +761,15 @@ radiated power. Gain uses accepted power and therefore includes losses
 in the antenna. Realized gain uses incident power and also accounts for
 mismatch. Open **1D Results → Power** for the three
 powers at the monitor frequencies, normalized to 1 W incident.
-For an ideal voltage source, DGTD uses a 50 Ω reference. If the toolbox
-warns that port power is unavailable at a frequency, use only directivity
-there. Plane-wave projects report radar cross section (RCS).
+For an ideal voltage source, DGTD uses a 50 Ω reference. Gain requires
+positive net accepted power. Realized gain requires a valid incident
+wave. Plane-wave projects report radar cross section (RCS).
+
+To check beam scanning, add a far-field monitor at each frequency of
+interest in CST. Excite the input port alone and leave the output port
+matched. One run gives the patterns for that drive. Compare the main
+lobe direction at each frequency using the same angular cut, or use the
+3D pattern if the peak can move out of the cut.
 
 Supported inputs and limits
 ---------------------------

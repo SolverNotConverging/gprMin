@@ -1364,6 +1364,7 @@ def align_groups(owner, grid, frequencies, solvers, mode_indices, anchor_e, anch
     owner.transport_diagnostics = []
     owner.transport_attempts = []
     owner._degenerate_masks = {}
+    owner._degenerate_references = {}
     owner._degenerate_overlaps = {}
     owner._degenerate_guard_trimmed = {}
     for group in owner.degenerate:
@@ -1601,8 +1602,8 @@ def align_groups(owner, grid, frequencies, solvers, mode_indices, anchor_e, anch
                 break
         if not np.all(propagating[:, positions[0]]) and owner.mpi_coordinator:
             logger.warning(
-                f"{context}: excluding non-propagating anchors as a whole group "
-                "from excitation and physical modal references; inspect validity masks near cutoff."
+                f"{context}: non-propagating anchors carry no independent real power. "
+                "Inspect the reference and power masks near cutoff."
             )
         centre = owner.fallback_frequency
         if centre is None:
@@ -1639,6 +1640,7 @@ def align_groups(owner, grid, frequencies, solvers, mode_indices, anchor_e, anch
                 diagnostics[k]["electric_moments"] = _moments(owner, grid, e)
         for p in positions:
             owner._degenerate_masks[p] = active
+            owner._degenerate_references[p] = active.copy()
             owner._degenerate_overlaps[p] = overlaps
             owner._degenerate_guard_trimmed[p] = guard_trimmed
         owner.degenerate_diagnostics.append(
@@ -1660,6 +1662,41 @@ def align_groups(owner, grid, frequencies, solvers, mode_indices, anchor_e, anch
         if explicit_polarizations:
             _polarize_resolved_pairs(owner, grid, solvers, mode_indices, anchor_e, anchor_h,
                                     requested_polarizations)
+        _continue_group_references(owner, solvers, mode_indices, anchor_e, anchor_h, propagating)
+
+
+def _continue_group_references(owner, solvers, modes, electric, magnetic, propagating):
+    """Carry the final polarizations across cutoff without requiring real power."""
+    for group in owner.degenerate:
+        positions = [modes.index(label) for label in group]
+        active = np.flatnonzero(owner._degenerate_masks[positions[0]])
+        if len(active) == len(solvers):
+            continue
+
+        def fields(k):
+            return [electric[k][p] for p in positions], [magnetic[k][p] for p in positions]
+
+        for start, step in ((active[0], -1), (active[-1], 1)):
+            previous = _frame(*fields(start), owner._tracking_impedance)
+            for k in range(start + step, len(solvers) if step > 0 else -1, step):
+                # A trimmed guard or a rejected branch must stay excluded.
+                if propagating[k, positions].any() or not owner._auto_numerical_valid[k, positions].all():
+                    break
+                e, h = fields(k)
+                current = _frame(e, h, owner._tracking_impedance)
+                basis, transform = _orthonormal(current, transformation=True)
+                u, singular, vh = np.linalg.svd(basis.conj().T @ previous)
+                if singular[-1] <= singular[0] / _CONDITION_LIMIT:
+                    break
+                transform = transform @ (u @ vh)
+                defects = _residuals(solvers[k], group, transform)
+                if not np.all(defects <= owner.tracking_config.residual_tolerance):
+                    break
+                e, h = _mix(e, transform), _mix(h, transform)
+                for j, p in enumerate(positions):
+                    electric[k][p], magnetic[k][p] = e[j], h[j]
+                    owner._degenerate_references[p][k] = True
+                previous = current @ transform
 
 
 def _polarize_resolved_pairs(owner, grid, solvers, modes, electric, magnetic, requested):

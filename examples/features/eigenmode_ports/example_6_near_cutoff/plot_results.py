@@ -63,10 +63,13 @@ def plot_anchors(axis, s21):
         initial = tracking["requested_frequencies"][:]
         added = tracking["adaptive_frequencies"][:]
     axis.set_xlim(24.2, 25.8)
-    axis.set_ylim(-0.6, 2.6)
-    axis.set_yticks([2, 1, 0], ["Initial anchors", "Added solves", "DFT bins"])
+    rows = [(initial, "Initial anchors", "#bd590e")]
+    if added.size:
+        rows.append((added, "Added solves", "#157657"))
+    axis.set_ylim(-0.6, len(rows) + 0.75)
+    axis.set_yticks(range(len(rows) + 1), ["DFT bins"] + [label for _, label, _ in rows])
     axis.tick_params(axis="y", length=0)
-    for row, values, colour in ((2, initial, "#bd590e"), (1, added, "#157657")):
+    for row, (values, _, colour) in enumerate(rows, start=1):
         axis.plot(values * 1e-9, np.full_like(values, row), "|", color=colour, ms=14, mew=2)
     for mask, marker, label in (
         (s21["coefficient_valid"] & ~s21["power_wave_valid"], "o", "Coefficient only"),
@@ -78,7 +81,7 @@ def plot_anchors(axis, s21):
             fillstyle="none" if marker == "o" else "full", label=label,
         )
     axis.legend(loc="upper right", ncols=2, fontsize="small")
-    axis.set_title("Port 1 modal solves and transmission samples near cutoff")
+    axis.set_title(f"Port 1 across the band ({initial.size} initial anchors, {added.size} added solves)")
     axis.set_xlabel("Frequency (GHz)")
 
 

@@ -1,6 +1,5 @@
 """Write gprMax results beside a CST project or an optional project copy."""
 
-import shutil
 import tempfile
 import warnings
 from pathlib import Path
@@ -8,35 +7,12 @@ from pathlib import Path
 import h5py
 
 from .curves import read_rcs, read_scattering, write_curves, write_powers
+from .destination import destination
 from .farfield import antenna_powers, display_mesh, farfield_entries
 from .modes import mode_entries
 from .native import write_metadata
 from .project import read_project
 from .tetra import write_fields, write_tetrahedra
-
-
-def _require_unused(path):
-    if path.exists() or path.is_symlink():
-        raise FileExistsError(
-            f"{path} already exists. Choose a new project with --output or the Python target argument."
-        )
-
-
-def check_target(project, target, *, run=False):
-    """Check the result paths before starting an export or a DGTD run."""
-    output = Path(project if target is None else target)
-    if output.suffix.lower() != ".cst":
-        raise ValueError("Specify a .cst project path")
-    folder = output.with_suffix("")
-    if target is not None:
-        _require_unused(output)
-        _require_unused(folder)
-    elif folder.is_symlink() or (folder.exists() and not folder.is_dir()):
-        raise FileExistsError(folder)
-    _require_unused(folder / "Result")
-    if run:
-        _require_unused(folder / "DGTD")
-    return output
 
 
 def _excitation(model, solution, curves):
@@ -68,18 +44,24 @@ def _excitation(model, solution, curves):
     return str(port) if model.ports[port].modes == 1 else f"{port},{mode}"
 
 
-def publish(project, target=None, *, modes=None, solution=None, scattering=(), active=False, step=None, step_materials=None):
-    """Write CST results beside project, or create a separate copy at target."""
-    output = check_target(project, target)
-    return _publish(
-        project, output, modes=modes, solution=solution, scattering=scattering, active=active,
-        step=step, step_materials=step_materials,
-    )
+def publish(
+    project, target=None, *, overwrite=False, modes=None, solution=None, scattering=(), active=False,
+    step=None, step_materials=None,
+):
+    """Export CST results, numbering collisions or replacing only Result with overwrite=True."""
+    with destination(project, target, overwrite=overwrite) as (output, folder):
+        _publish(
+            project, folder, modes=modes, solution=solution, scattering=scattering, active=active,
+            step=step, step_materials=step_materials,
+        )
+    return output
 
 
-def _publish(project, target, *, modes=None, solution=None, scattering=(), active=False, step=None, step_materials=None):
-    """Publish to a checked destination whose DGTD directory may now exist."""
-    project = Path(project)
+def _publish(
+    project, folder, *, modes=None, solution=None, scattering=(), active=False,
+    step=None, step_materials=None,
+):
+    """Build the native result tree in a checked project directory."""
     model = read_project(project, step=step, step_materials=step_materials)
     solutions = (
         []
@@ -88,8 +70,8 @@ def _publish(project, target, *, modes=None, solution=None, scattering=(), activ
     )
     if model.plane_wave is not None and (scattering or len(solutions) != 1):
         raise ValueError("RCS requires one plane-wave solution and no port sweeps")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
         result = Path(tmp) / "Result"
         result.mkdir()
         curves, entries, views = {}, [], []
@@ -174,11 +156,6 @@ def _publish(project, target, *, modes=None, solution=None, scattering=(), activ
         size = len(curves) + power_count + len(views)
         index = ["MWS Result File Version 20150206", f"size=i:{size}", "", *entries]
         (result / "Model.res").write_text("\n".join(index) + "\n", encoding="ascii", newline="\r\n")
-        folder = target.with_suffix("")
-        folder.mkdir(exist_ok=True)
-        _require_unused(folder / "Result")
+        if (folder / "Result").exists() or (folder / "Result").is_symlink():
+            raise FileExistsError(folder / "Result")
         result.rename(folder / "Result")
-        if target != project:
-            with project.open("rb") as src, target.open("xb") as dst:
-                shutil.copyfileobj(src, dst)
-    return target

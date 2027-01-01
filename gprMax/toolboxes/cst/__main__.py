@@ -1,7 +1,8 @@
 """Run DGTD on a saved CST project. Results go in a folder named after
 the project. For example, antenna.cst uses antenna/Result for CST data
 and antenna/DGTD for solver files. DGTD uses its own mesh,
-time window and stopping criteria. Existing results are never replaced.
+time window and stopping criteria. If results exist, choose whether to
+overwrite them, save a numbered copy such as antenna_1.cst, or exit.
 """
 
 import argparse
@@ -124,7 +125,9 @@ def _inspect_directory(paths, root, *, resolved, points):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        prog="python -m gprMax.toolboxes.cst", description=__doc__, allow_abbrev=False
+    )
     parser.add_argument("project", type=Path, help="A .cst file, or a directory of projects with --geometry-only")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--inspect", action="store_true", help="Print the model and DGTD settings without running")
@@ -138,6 +141,15 @@ def main(argv=None):
     parser.add_argument("--compare-step", type=Path, help="Compare inspected geometry with a CST STEP export")
     parser.add_argument(
         "--compare-materials", type=Path, help="Also check a reference material map and CST measurements"
+    )
+    action.add_argument(
+        "--output", type=Path, help="Use a separate .cst name"
+    )
+    action.add_argument(
+        "--overwrite",
+        action="store_true",
+        default=None,
+        help="Skip the prompt and replace Result and DGTD after a successful run",
     )
     parser.add_argument(
         "--intersection-tolerance-m",
@@ -160,7 +172,6 @@ def main(argv=None):
         help="Inspect material at a global point in metres (repeatable)",
     )
     parser.add_argument("--resolved", action="store_true", help="Include the material regions after resolving overlaps")
-    action.add_argument("--output", type=Path, help="Write a separate project at an unused .cst path")
     parser.add_argument(
         "--modes-only",
         action="store_true",
@@ -201,7 +212,7 @@ def main(argv=None):
     parser.add_argument(
         "--dft-tolerance",
         type=float,
-        help="Also require relative complex DFT convergence (e.g. 0.01 for 1%, off by default)",
+        help="Also require relative complex DFT convergence (e.g. 0.01 for 1%%, off by default)",
     )
     args = parser.parse_args(argv)
     if (args.step is None) != (args.step_materials is None):
@@ -279,6 +290,7 @@ def main(argv=None):
     output = run_project(
         args.project,
         args.output,
+        overwrite=args.overwrite,
         gpu=args.gpu,
         modes_only=args.modes_only,
         mesh=args.mesh,
@@ -287,6 +299,8 @@ def main(argv=None):
         **geometry,
         **time_options,
     )
+    if output is None:
+        return
     print(f"DGTD files in {output.with_suffix('') / 'DGTD'}")
     print(f"Open {output} in CST.")
 

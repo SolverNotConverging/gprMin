@@ -73,18 +73,15 @@ class _TransverseOperator:
     def residual(self, fields, values):
         """Evaluate the original mixed pencil, including the longitudinal rows."""
         left = self.a @ fields
-        right = (self.rows @ fields) * values[None, :]
-        if self.yee:
-            # At cutoff both terms vanish. Keep the FDFD absolute floor on
-            # the transverse field norm and check the static rows as well.
-            from gprMax.fdfd_eigenmode_solver.residuals import normalized_defect
+        from gprMax.fdfd_eigenmode_solver.residuals import normalized_defect
 
-            target = np.zeros_like(left)
-            target[: len(right)] = right
-            return normalized_defect(left, target, np.linalg.norm(fields[: len(right)], axis=0))
-        scale = np.linalg.norm(left, axis=0) + np.linalg.norm(right, axis=0)
-        left[: self.rows.shape[0]] -= right
-        return np.linalg.norm(left, axis=0) / np.where(scale > 0, scale, np.nan)
+        mass = self.rows @ fields
+        target = np.zeros_like(left)
+        target[: len(mass)] = mass * values
+        # Screen the dimensionless device pencil here. The full DG solve
+        # subsequently checks the physical residual using the aperture scale.
+        reference = fields[: len(mass)] if self.yee else mass
+        return normalized_defect(left, target, np.linalg.norm(reference, axis=0))
 
 
 def _refined_ritz(h, candidates):

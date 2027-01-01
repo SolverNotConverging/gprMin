@@ -20,8 +20,8 @@ See :doc:`eigenmode_port` for port placement and excitation and
 For :ref:`native DGTD ports <dgtd-eigenmode-port>`, the finite-element
 solver starts at the lowest frequency and solves at every measurement
 frequency. Both solvers can add intermediate solves and write a
-``mode_tracking`` group. DGTD tests the Maxwell residual at band
-midpoints. See :doc:`DGTD_eigenmode` for its refinement criteria and
+``mode_tracking`` group. DGTD tests the Maxwell residual at midpoints
+and near predicted cutoffs. See :doc:`DGTD_eigenmode` for its refinement criteria and
 datasets. The dataset layout below and ``tracking="legacy"`` apply
 only to Yee ports.
 
@@ -154,9 +154,10 @@ individual field plots can rotate from one solve to the next. The tracker
 first follows the pair as a whole and then chooses fields for its channels.
 
 If neighbouring anchors give competing matches, the tracker can solve
-halfway between them and try again. Even a correctly matched channel can
-change shape too rapidly for interpolation. By default the port solves at
-the midpoint if the interpolated fields exceed the Maxwell residual limit.
+halfway between them and try again. A correctly matched channel can also
+change shape rapidly. The port reconstructs the mode from the neighbouring
+eigenvectors and tests the full equations at the midpoint and near a
+predicted cutoff. A large residual triggers a new solve at the midpoint.
 Both kinds of refinement draw on the same solve budget. See
 :ref:`tracking-midpoint-theory` for the residual and stopping rules.
 
@@ -280,10 +281,10 @@ Thresholds must be finite and in ``(0, 1]``; ``extra_candidates`` and
      - Additional internal eigenpairs requested per solve, subject to solver size, to find competing branches or missing partners.
    * - ``midpoint_refinement``
      - ``True``
-     - Subdivide wide automatic anchor intervals in the measurement band and refine intervals that fail the midpoint test. With automatic anchors, also bisect a tracked propagation change that brackets a measurement bin. When false, skip both automatic subdivisions and only warn about interpolation errors. Ambiguous matches can still trigger solves.
+     - Subdivide wide automatic intervals in the measurement band and add solves where the reconstructed fields fail the residual test. When false, only warn about high residuals. Ambiguous matches can still trigger solves.
    * - ``midpoint_tolerance``
      - ``3e-4``
-     - Maxwell residual threshold for intervals overlapping the measurement band. Intervals wholly outside the band use ten times this threshold. Only channels eligible for excitation at both ends enter the test.
+     - Maxwell residual threshold for intervals overlapping the measurement band. Intervals wholly outside the band use ten times this threshold. The test includes channels with a tracked reference at each end, even across cutoff.
    * - ``max_depth``
      - ``8``
      - Maximum adaptive refinement steps for resolving identity or interpolation; ``0`` disables these extra frequency solves.
@@ -802,8 +803,8 @@ to change the window, the frequency sampling or the underlying solve.
      - Inspect the fields on both sides of the uncertain interval and the
        anchor-selection message before trusting the broadband result.
    * - High midpoint Maxwell residual
-     - The interpolated fields satisfy the discrete equations poorly at an
-       interval midpoint.
+     - The reconstructed fields fail the discrete equations at the
+       midpoint or near a predicted cutoff.
      - At a refinement limit, automatic anchors keep the tracked profiles
        and warn for finite residuals. With refinement enabled, multiple
        explicit anchors raise an error if the interval remains unresolved.
@@ -1324,8 +1325,8 @@ Gallery 10: Two polarized branches crossing in frequency
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The 16 × 8 mm rectangular PEC bore has relative permittivity
-``diag(2.25, 1, 1)``. On the default mesh, midpoint refinement added
-eight anchors to the 19 prescribed frequencies. The field plots show
+``diag(2.25, 1, 1)``. The model prescribes 19 anchor frequencies.
+The field plots show
 the 14.45 GHz reference anchor. In ``frequency_crossing.modes.h5``,
 compare the first and last rows of ``ports/1/mode_tracking/candidate_indices``.
 The solver slots change from ``[0, 1]`` at 12.8 GHz to ``[1, 0]`` at

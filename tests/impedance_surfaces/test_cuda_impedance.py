@@ -408,10 +408,8 @@ def test_broadband_surface_launch(tmp_path, device, mode, virtual, precision):
         tracking = port["mode_tracking"]
         assert tracking.attrs["Tracking"] == "auto"
         assert tracking.attrs["MidpointRefinementEnabled"]
-        # TM requires extra solves in this guide. Refinement must change only
-        # the interpolation basis, leaving the five requested DFT bins intact.
-        if mode == "TM":
-            assert tracking["adaptive_frequencies"].size > 0
+        residuals = tracking["midpoint_residuals"][:]
+        assert residuals.size and np.all(residuals <= tracking["midpoint_tolerances"][:])
         np.testing.assert_array_equal(
             port.attrs["AnchorFrequencies"], reference.attrs["AnchorFrequencies"]
         )

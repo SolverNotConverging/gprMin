@@ -13,6 +13,8 @@ from scipy.constants import c, epsilon_0, mu_0
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import LinearOperator, eigs, splu
 
+from gprMax.eigenmode_ritz import UnresolvedSubspace, mode_blocks, orientation, project
+
 from . import MAX_FIELD_ORDER
 from .coupling import _quadrature
 from .port_projection import _TRACES, _derivatives, curved_nodes, triangle_map
@@ -115,7 +117,7 @@ class ModeFrame:
     mesh_group: PlanarGroup = PlanarGroup(0)
     mirror_parity: np.ndarray = None
     angular_index: np.ndarray = None
-    electric_dofs: np.ndarray = None
+    mixed_dofs: np.ndarray = None
     propagating: np.ndarray = None
 
     def fields(self):
@@ -510,7 +512,6 @@ class ApertureFEM:
         lhs, rhs, eps, mu, impedances = self._pencil(frequency)
         omega = 2 * np.pi * frequency
         k2 = (omega * self.length / c) ** 2
-        e, n, ne = self.et, self.ez, self.ne
         if lhs.shape[0] < count + 1:
             raise ValueError("Refine the port aperture to resolve the requested modes")
         # A purely real shift can miss the dominant branch of an anisotropic
@@ -520,7 +521,7 @@ class ApertureFEM:
         target = material_k2.real.max() * 1.03 + 0.01
         center = target + 0.5j * (material_k2.imag.min() + material_k2.imag.max())
         half_loss = 0.5 * np.ptp(material_k2.imag)
-        transverse = int(np.searchsorted(self.free, ne))
+        transverse = int(np.searchsorted(self.free, self.ne))
         if self.robin:
             from .port_modes import DIRECT_LIMIT
 
@@ -565,21 +566,28 @@ class ApertureFEM:
         order = good[np.argsort(-values[good].real, kind="stable")[:count]]
         if len(order) < count:
             raise ValueError("The aperture has too few finite FEM eigenpairs")
-        left = lhs @ vectors[:, order]
-        right = (rhs @ vectors[:, order]) * values[order]
-        residual = np.linalg.norm(left - right, axis=0) / np.maximum(
-            np.linalg.norm(left, axis=0) + np.linalg.norm(right, axis=0), np.finfo(float).tiny
-        )
-        if not np.all(residual <= residual_tolerance):
+        return self._reconstruct(frequency, lhs, rhs, eps, mu, values[order], vectors[:, order],
+                                 residual_tolerance)
+
+    def _reconstruct(self, frequency, lhs, rhs, eps, mu, values, vectors, tolerance=None):
+        """Evaluate the full pencil and recover physical fields from (Et, w)."""
+        from .modal_refinement import pencil_error
+
+        count = len(values)
+        omega = 2 * np.pi * frequency
+        e, n, ne = self.et, self.ez, self.ne
+        left, mass = lhs @ vectors, rhs @ vectors
+        residual = pencil_error(left, mass, values, (omega * self.length / c)**2)
+        if tolerance is not None and not np.all(residual <= tolerance):
             raise ValueError("Vector aperture eigenpair residual exceeded the requested tolerance")
         fields = np.zeros((self.ndof, count), complex)
-        fields[self.free] = vectors[:, order]
-        beta = np.sqrt(values[order]) / self.length
+        fields[self.free] = vectors
+        beta = np.sqrt(values.astype(complex)) / self.length
         beta = np.where(
             (beta.real < 0) | ((abs(beta.real) < 1e-10 / self.length) & (beta.imag > 0)), -beta, beta
         )
-        if np.any(abs(beta) < 1e-12 / self.length):
-            raise ValueError("A port frequency coincides with modal cutoff")
+        cutoff = abs(values) <= 64 * np.finfo(float).eps * max(1., (omega * self.length / c)**2)
+        beta[cutoff] = 0
         E = np.einsum("fqid,fim->mfqd", self.vector, fields[e])
         scalar = fields[ne + n]
         grad = np.stack([np.einsum("fqi,fim->mfq", d, scalar) for d in self.grad_s], axis=-1)
@@ -592,10 +600,14 @@ class ApertureFEM:
             * np.einsum("fqi,fim->mfq", self.curl, fields[e])
             / (omega * mu_0 * self.length * mu[None, :, 2, None])
         )
-        # Store physical Ez, since the auxiliary potential varies with beta.
-        fields[ne:] *= 1j * self.length * beta
-        # Never retain sparse LU factors across anchors.
-        actions = left, rhs @ vectors[:, order], self._gauss(E, w, eps)
+        # At a TM cutoff the mixed vector can have only a scalar part.
+        # Retain the finite limit after dividing all fields by beta*L.
+        if cutoff.any():
+            tm = cutoff & (np.linalg.norm(fields[:ne], axis=0) < 1e-9 * np.linalg.norm(fields, axis=0))
+            E[tm], hz[tm] = 0, 0
+            H[tm] = rotated[tm] / (self.length * omega * mu_0 * mu[None, :, None, :2])
+            ez[tm] = 1j * w[tm]
+        actions = None if tolerance is None else (left, mass, self._gauss(E, w, eps))
         return ModeFrame(
             beta,
             self.sample @ E,
@@ -608,61 +620,86 @@ class ApertureFEM:
             self.symmetry.physical,
             self.symmetry.mesh,
             actions,
-            electric_dofs=fields,
+            mixed_dofs=vectors,
             aperture_group=self.symmetry.aperture,
             mesh_group=self.symmetry.mesh_group,
         )
 
+    def ritz(self, low, high, modes, frequency, offset=0.0):
+        """Project each tracked span, retaining the roots of split partners."""
+        from .port_tracking import _flux, _tracking_vectors, _weighted
+
+        lhs, rhs, eps, mu, _ = self._pencil(frequency)
+        t = (frequency - low.frequency) / (high.frequency - low.frequency)
+        s = t * (frequency + low.frequency) / (high.frequency + low.frequency)
+        error, profiles = 0., {}
+        for ids in mode_blocks(modes, low.groups + high.groups):
+            expected = self.length**2 * ((1 - s) * low.beta[ids]**2 + s * high.beta[ids]**2)
+            values, vectors = project(lhs, rhs, low.mixed_dofs[:, ids], high.mixed_dofs[:, ids], expected)
+            frame = self._reconstruct(frequency, lhs, rhs, eps, mu, values, vectors)
+            error = max(error, frame.residual.max())
+            if offset is None:
+                continue
+            e, h = frame.electric, frame.magnetic
+            power = _flux(self, e, h)
+            diagonal = power.diagonal()
+            active = (diagonal.real > 1e-7 * abs(diagonal)) & (frame.beta != 0)
+            scale = np.where(active, diagonal.real, abs(diagonal))
+            supported = (frame.beta != 0) & (scale > 0)
+            # Align the complete power-orthonormal span before taking any
+            # requested column. In a split block each native root propagates
+            # independently to the launch plane.
+            mix = np.eye(len(ids), dtype=complex)
+            if len(ids) == 1 and supported[0]:
+                mode = ids[0]
+                voltage = self.terminal_voltages(frame)[0]
+                if np.isfinite(voltage) and voltage:
+                    phase = voltage.conjugate()
+                elif low.propagating[mode] == active[0]:
+                    phase = np.vdot(_tracking_vectors(self, frame)[:, 0],
+                                    _tracking_vectors(self, low)[:, mode])
+                else:
+                    phase = np.vdot(e[0], self.mass @ low.electric[mode])
+                mix[0, 0] = np.exp(1j * np.angle(phase)) / np.sqrt(scale[0])
+            elif supported.all() and (active.all() or (
+                not active.any() and np.all(diagonal.imag * diagonal[0].imag > 0)
+            )):
+                # The reactive form has opposite signs for TE and TM.
+                # A same-branch doublet admits a positive magnitude metric.
+                metric = power if active.all() else -1j * np.sign(diagonal[0].imag) * power
+                weights, axes = np.linalg.eigh((metric + metric.conj().T) / 2)
+                if weights[0] <= 1e-12 * weights[-1]:
+                    raise UnresolvedSubspace("Indefinite power metric in projected aperture")
+                mix = (axes / np.sqrt(weights)) @ axes.conj().T
+
+                def columns(fields):
+                    return _weighted(self, fields).reshape(len(ids), -1).T
+
+                if np.any(low.beta[ids] == 0) or np.any(high.beta[ids] == 0):
+                    mix = mix @ orientation(_tracking_vectors(self, frame) @ mix,
+                                            _tracking_vectors(self, low)[:, ids],
+                                            _tracking_vectors(self, high)[:, ids], t)
+                else:
+                    mix = mix @ orientation(columns(e) @ mix, columns(low.electric[ids]),
+                                            columns(high.electric[ids]), t)
+            else:
+                # Do not rotate an evanescent root into an active channel.
+                for j, mode in enumerate(ids):
+                    if supported[j]:
+                        phase = np.vdot(e[j], self.mass @ low.electric[mode])
+                        mix[j, j] = np.exp(1j * np.angle(phase)) / np.sqrt(scale[j])
+                    else:
+                        mix[j, j] = 0
+            mix *= np.exp(1j * (frame.beta[:, None] - frame.beta) * offset)
+            for j, mode in enumerate(ids):
+                profiles[mode] = (np.einsum("i,ifqd->fqd", mix[:, j], e),
+                                  np.einsum("i,ifqd->fqd", mix[:, j], h))
+        return error, profiles
+
     def midpoint_residual(self, low, high, modes):
-        """Test interpolated physical fields, including the full split-pair operator."""
-        from .modal_refinement import relative_error
+        from .modal_refinement import interval_error
 
-        hz = (low.frequency + high.frequency) / 2
-        omega = 2 * np.pi * hz
-        lhs, rhs, _, mu, _ = self._pencil(hz)
-        # Rotation can couple a selected polarization to an unrequested partner.
-        involved = set(modes)
-        for frame in (low, high):
-            for group in frame.groups:
-                if involved.intersection(group):
-                    involved.update(group)
-        ids = sorted(involved)
-        columns = np.searchsorted(ids, modes)
-
-        def propagation(frame):
-            transform = frame.transform[np.ix_(ids, ids)]
-            native = frame.beta[ids] * (hz / frame.frequency)
-            return np.linalg.solve(transform, native[:, None] * transform)
-
-        beta = (propagation(low) + propagation(high)) / 2
-        trial = (low.electric_dofs[:, ids] + high.electric_dofs[:, ids]) / 2
-        # Recover w from physical longitudinal E only after interpolating.
-        scaled = self.length * beta
-        trial[self.ne:] = np.linalg.solve((1j * scaled).T, trial[self.ne:].T).T
-        free = trial[self.free]
-        left = (lhs @ free)[:, columns]
-        right = (rhs @ free) @ (scaled @ scaled[:, columns])
-        pencil = relative_error(left, right)
-        scalar = trial[self.ne + self.ez]
-        grad = np.stack([d @ scalar for d in self.grad_s], axis=-2)
-        electric = np.einsum("fqid,fim->fqdm", self.vector, trial[self.et])
-        rotated = (electric + grad)[:, :, ::-1] * np.array([-1, 1])[:, None]
-        ht = (rotated @ beta[:, columns]) / (omega * mu_0 * mu[:, None, :2, None])
-        hz_field = 1j * (self.curl @ trial[self.et][:, :, columns])
-        hz_field /= omega * mu_0 * self.length * mu[:, None, 2, None]
-        reconstructed = np.concatenate(
-            (self.sample @ ht.transpose(3, 0, 1, 2),
-             self.sample @ hz_field.transpose(2, 0, 1)[..., None]), axis=-1
-        )
-        interpolated = np.concatenate(
-            ((low.magnetic[modes] + high.magnetic[modes]) / 2,
-             (low.longitudinal_h[modes] + high.longitudinal_h[modes]) / 2), axis=-1
-        )
-        # A combined field norm remains well scaled when Hz vanishes.
-        magnetic = relative_error(
-            reconstructed.reshape(len(modes), -1).T, interpolated.reshape(len(modes), -1).T
-        )
-        return np.maximum(pencil, magnetic).max()
+        return interval_error(self, low, high, modes)
 
     def _gauss(self, E, w, eps):
         """Weak div(epsilon E) on interior scalar test functions, in scaled coordinates."""

@@ -1320,14 +1320,13 @@ def test_simultaneous_drives_match_lossless_rectangular_waveguide_solution(tmp_p
     for path in single_paths:
         with h5py.File(path) as output:
             if not legacy:
-                # Refinement adds solve anchors on both ports, while the
-                # measurement matrix keeps the requested 17 frequency bins.
+                # A change of basis must preserve the 17 requested DFT bins.
                 for port in output["eigenmode_ports"].values():
                     tracking = port["mode_tracking"]
                     assert tracking.attrs["Tracking"] == "auto"
                     assert tracking.attrs["MidpointRefinementEnabled"]
                     assert tracking["requested_frequencies"].size == 3
-                    assert tracking["adaptive_frequencies"].size > 0
+                    assert np.all(tracking["midpoint_residuals"][:] <= tracking["midpoint_tolerances"][:])
                     assert tracking["unresolved_interval_modes"].size == 0
                     np.testing.assert_array_equal(port["frequency"][:], np.linspace(20e9, 24e9, 17))
             if frequency is None:

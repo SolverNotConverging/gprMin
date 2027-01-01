@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy import linalg, sparse
+from scipy.constants import c
 
+from gprMax.eigenmode_ritz import orientation, project
 from gprMax.eigenmode_tracking import field_products
 from gprMax.impedance_surfaces import SurfaceImpedanceModel
 
@@ -241,30 +243,51 @@ class LineApertureFEM:
         return 1j * grad * inverse[None, :, None] / (2 * np.pi * frequency)
 
     def midpoint_residual(self, low, high, modes):
-        """Apply the scalar pencil and both reconstructed Maxwell components."""
-        from .modal_refinement import relative_error
+        from .modal_refinement import interval_error
 
-        hz = (low.frequency + high.frequency) / 2
-        beta = (low.beta[modes] / low.frequency + high.beta[modes] / high.frequency) * (hz / 2)
-        a, b, coefficients, *_ = self._pencil(hz, "cpu")
-        e = (low.electric[modes] + high.electric[modes]) / 2
-        h = (low.magnetic[modes] + high.magnetic[modes]) / 2
-        scalar, companion = (e, -h) if self.tm else (h, e)
-        # The scalar is continuous at the shared vertices of adjacent line elements.
-        dofs = np.empty((len(modes), self.ndof), complex)
-        dofs[:, self.nodes] = scalar
-        u = dofs[:, self.free].T
-        residual = relative_error(a @ u, (b @ u) * beta**2)
-        expected = scalar * (beta[:, None] / (2 * np.pi * hz) * coefficients[:, 2])[:, :, None]
+        return interval_error(self, low, high, modes)
 
-        axial = (low.normal[modes] + high.normal[modes]) / 2
-        fields = np.stack((companion, axial)).reshape(2, len(modes), -1)
-        trial = np.stack((expected, self.longitudinal(scalar, hz))).reshape(fields.shape)
-        defect = relative_error(
-            fields.transpose(0, 2, 1).reshape(-1, len(modes)),
-            trial.transpose(0, 2, 1).reshape(-1, len(modes)),
-        )
-        return np.maximum(residual, defect).max()
+    def ritz(self, low, high, modes, frequency, offset=0.0):
+        """The continuous scalar field spans each line mode on both sides of cutoff."""
+        from .modal_refinement import pencil_error
+
+        def column(frame, i):
+            u = np.empty(self.ndof, complex)
+            u[self.nodes] = (frame.electric if self.tm else frame.magnetic)[i]
+            return u[self.free, None]
+
+        a, b, coefficients, *_ = self._pencil(frequency, "cpu")
+        omega = 2 * np.pi * frequency
+        t = (frequency - low.frequency) / (high.frequency - low.frequency)
+        s = t * (frequency + low.frequency) / (high.frequency + low.frequency)
+        worst, profiles = 0., {}
+        for i in modes:
+            left, right = column(low, i), column(high, i)
+            predicted = (1 - s) * low.beta[i]**2 + s * high.beta[i]**2
+            values, u = project(a, b, left, right, np.array([predicted]))
+            residual = pencil_error(a @ u, b @ u, values, (omega / c)**2)
+            worst = max(worst, residual[0])
+            if offset is None:
+                continue
+            # A real pencil may have complex snapshot phases.
+            if not a.imag.any() and not b.imag.any() and np.all(coefficients.real > 0):
+                values = values.real
+            beta = np.sqrt(complex(values[0]))
+            if beta.imag > 0:
+                beta = -beta
+            dofs = np.zeros(self.ndof, complex)
+            dofs[self.free] = (u @ orientation(u, left, right, t))[:, 0]
+            scalar = dofs[self.nodes]
+            companion = scalar * (beta / omega * coefficients[:, 2])[:, None]
+            e, h = (scalar, -companion) if self.tm else (companion, scalar)
+            flux = (-1 if self.tm else 1) * np.vdot(h, self.mass @ e[..., None])
+            if abs(values[0]) > 64 * np.finfo(float).eps * (omega / c)**2:
+                scale = flux.real if flux.real > 1e-7 * abs(flux) else abs(flux)
+                gain = np.sqrt(2 / scale)
+                profiles[i] = (e * gain, h * gain)
+            else:
+                profiles[i] = (np.zeros_like(e), np.zeros_like(h))
+        return worst, profiles
 
     def solve(self, frequency, count, residual_tolerance=1e-7, *, mode_solver="cpu"):
         """Solve for beta at a fixed frequency, with exp(+i omega t - i beta n)."""
@@ -300,10 +323,10 @@ class LineApertureFEM:
         values, vectors = values[order], vectors[:, order]
         beta = np.sqrt(values.astype(complex))
         beta[beta.imag > 0] *= -1
-        av, bv = a @ vectors, (b @ vectors) * values
-        residual = np.linalg.norm(av - bv, axis=0) / (
-            np.linalg.norm(av, axis=0) + np.linalg.norm(bv, axis=0)
-        )
+        from .modal_refinement import pencil_error
+
+        residual = pencil_error(a @ vectors, b @ vectors, values, (omega / c)**2)
+        beta[abs(values) <= 64 * np.finfo(float).eps * (omega / c)**2] = 0.
         if not np.isfinite(residual).all() or np.max(residual) > residual_tolerance:
             raise ValueError(
                 "Line aperture FEM residual exceeds tolerance. Check cutoff and mesh quality"
@@ -329,6 +352,7 @@ class LineApertureFEM:
         flux = sign * np.sum(e * (self.mass @ h.conj()[..., None])[..., 0], axis=(1, 2))
         propagating = flux.real > 1e-7 * abs(flux)
         norm = np.sqrt(0.5 * np.where(propagating, flux.real, abs(flux)))
+        norm[beta == 0] = np.linalg.norm(scalar[beta == 0], axis=(1, 2))
         if np.any(norm <= 0) or not np.isfinite(norm).all():
             raise ValueError("Singular modal flux near cutoff. Move the frequency")
         e, h = e / norm[:, None, None], h / norm[:, None, None]
@@ -336,7 +360,10 @@ class LineApertureFEM:
         diagonal = np.diag(power)
         orthogonal = np.max(abs(power - np.diag(diagonal)), axis=1) < 1e-6 * abs(diagonal)
         valid = propagating & orthogonal & (abs(diagonal.imag) < 1e-6 * abs(diagonal))
-        impedance = np.einsum("meq,eqr,mer->m", e.conj(), self.mass, e) / diagonal.conj()
+        impedance = np.divide(
+            np.einsum("meq,eqr,mer->m", e.conj(), self.mass, e), diagonal.conj(),
+            out=np.full(count, np.nan, complex), where=beta != 0,
+        )
         return LineModeFrame(
             frequency,
             beta,

@@ -53,8 +53,8 @@ def test_broadband_sibc_refinement_preserves_s_parameter_bins(tmp_path, polariza
         requested = tracking["requested_frequencies"][:]
         adaptive = tracking["adaptive_frequencies"][:]
         np.testing.assert_array_equal(requested, (16e9, 22e9, 28e9))
-        if polarization == "TM":
-            assert adaptive.size > 0
+        residuals = tracking["midpoint_residuals"][:]
+        assert residuals.size and np.all(residuals <= tracking["midpoint_tolerances"][:])
         np.testing.assert_array_equal(
             port.attrs["CandidateAnchorFrequencies"], np.sort(np.concatenate((requested, adaptive)))
         )

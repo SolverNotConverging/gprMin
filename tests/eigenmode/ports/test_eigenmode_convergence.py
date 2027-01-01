@@ -213,8 +213,8 @@ def test_impedance_guide_convergence_keeps_refined_basis_and_requested_bins(
         tracking = port["mode_tracking"]
         assert tracking.attrs["Tracking"] == "auto"
         assert tracking.attrs["MidpointRefinementEnabled"]
-        if mode == "TM":
-            assert tracking["adaptive_frequencies"].size > 0
+        residuals = tracking["midpoint_residuals"][:]
+        assert residuals.size and np.all(residuals <= tracking["midpoint_tolerances"][:])
         np.testing.assert_array_equal(port.attrs["AnchorFrequencies"], reference.attrs["AnchorFrequencies"])
         np.testing.assert_allclose(port["frequency"][:], np.linspace(20e9, 24e9, 5))
         np.testing.assert_array_equal(early["convergence/frequencies_Hz"][:], port["frequency"][:])

@@ -41,11 +41,18 @@ def _guide(order):
 
 def _sweep(order, mode_solver):
     fem = _guide(order)
-    beta = []
+    beta, samples = [], []
     for hz in FREQUENCIES:
         frame = fem.solve(hz, 4, residual_tolerance=1e-8, mode_solver=mode_solver)
         assert np.max(frame.residual) < 1e-8
-        beta.append(frame.beta)
+        beta.append(frame.beta.copy())
+        if hz in (9e9, 10e9, 11e9):
+            samples.append(fem.track(frame, samples[0] if samples else None))
+    low, truth, high = samples
+    error, profiles = fem.ritz(low, high, [0], 10e9)
+    assert error < 1e-7
+    for profile, reference in zip(profiles[0], truth.fields()):
+        assert np.linalg.norm(profile-reference[0]) < 1e-7 * np.linalg.norm(reference[0])
     beta = np.asarray(beta)
     k = 2 * np.pi * FREQUENCIES / c
     exact = np.sqrt(k**2 * EPSILON_R - (np.pi / WIDTH) ** 2)

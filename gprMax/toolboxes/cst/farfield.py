@@ -227,57 +227,75 @@ def _write_monitor(path, label, hz, unit, mesh, project, surface, index, power, 
     path.write_bytes(header + b"".join(map(_encode, blocks)))
 
 
-def antenna_powers(project, radiation):
-    """Normalize the full antenna to 1 W incident, including all driven modes."""
+def antenna_ports(project):
+    """Associate all external feeds and terminations with the antenna."""
     import gprMax as g
-    from gprMax.dgtd.antenna_power import port_metrics
 
-    if project.plane_wave is not None:
-        return None
     if project.ports:
         ids = [f"port{n}" for n in project.ports]
     elif project.voltage_port:
         ids = [f"cst_line_{project.voltage_port}"]
     else:
         ids = [f"tl{i}" for i in range(1, len(project.discrete) + 1)]
+    return g.NTFFAntennaPorts("radiation", ids)
+
+
+def _port_powers(project, radiation, frequencies):
+    """Use the same port powers and validity masks as the DGTD pattern."""
+    from gprMax.dgtd.antenna_power import port_metrics
+
+    pattern = radiation["far_field/pattern"]
+    if "port_power" in pattern:
+        saved = pattern["port_power"]
+        return (
+            np.where(saved["realized_gain_valid"][:], saved["incident_power"][:], np.nan),
+            np.where(saved["gain_valid"][:], saved["accepted_power"][:], np.nan),
+        )
+
+    # For a field-only export, reconstruct the powers at exact monitor bins.
     # Passive lumped elements belong to the antenna, not to its external ports.
-    association = g.NTFFAntennaPorts("radiation", ids)
-    frequencies = radiation["frequencies"][:]
+    association = antenna_ports(project)
     images = 2 ** sum(kind != "none" for kind in project.symmetry.values())
-    # Saved solutions may predate the extra modal bins. Keep directivity at
-    # unmatched frequencies without interpolating power through a resonance.
     available = np.ones(len(frequencies), dtype=bool)
     if project.ports:
-        for name in ids:
+        for name in association.port_ids:
             bins = radiation.file[f"eigenmode_ports/{name}/frequency"][:]
             tol = 8 * np.finfo(bins.dtype).eps
             available &= [np.isclose(bins, hz, rtol=tol, atol=0).any() for hz in frequencies]
-    radiated = radiation["far_field/pattern/radiated_power"][:]
-    if not np.isfinite(radiated).all() or np.any(radiated <= 0):
-        raise ValueError("Expected positive radiated power at each CST antenna monitor")
-    powers = dict(
-        Stimulated=np.zeros_like(radiated),
-        Accepted=np.zeros_like(radiated),
-        Radiated=np.ones_like(radiated),
-    )
+    incident = np.full(len(frequencies), np.nan)
+    accepted = np.full(len(frequencies), np.nan)
     if available.any():
         metrics = port_metrics(
             radiation.file, association, frequencies[available], image_count=images
         )
-        valid = metrics.realized_gain_valid
-        accepted = valid & metrics.gain_valid
-        scale = np.where(valid, metrics.incident_power, radiated[available])
-        powers["Stimulated"][available] = valid
-        powers["Accepted"][available] = np.where(accepted, metrics.accepted_power / scale, 0.0)
-        powers["Radiated"][available] = radiated[available] / scale
-    missing = powers["Accepted"] == 0
-    if missing.any():
+        incident[available] = np.where(metrics.realized_gain_valid, metrics.incident_power, np.nan)
+        accepted[available] = np.where(metrics.gain_valid, metrics.accepted_power, np.nan)
+    return incident, accepted
+
+
+def antenna_powers(project, radiation):
+    """Normalize the full antenna to 1 W incident, including all driven modes."""
+    if project.plane_wave is not None:
+        return None
+    frequencies = radiation["frequencies"][:]
+    radiated = radiation["far_field/pattern/radiated_power"][:]
+    if not np.isfinite(radiated).all() or np.any(radiated <= 0):
+        raise ValueError("Expected positive radiated power at each CST antenna monitor")
+    incident, accepted = _port_powers(project, radiation, frequencies)
+    valid = np.isfinite(incident) & (incident > 0)
+    gain_valid = valid & np.isfinite(accepted) & (accepted > 0)
+    if not gain_valid.all():
         warnings.warn(
-            f"Invalid or missing port power at {frequencies[missing]} Hz. "
-            "Use directivity only at those frequencies.",
+            f"Invalid or missing port power at {frequencies[~gain_valid]} Hz. "
+            "Gain requires positive accepted power and realized gain requires incident power.",
             stacklevel=2,
         )
-    return powers
+    scale = np.where(valid, incident, radiated)
+    return dict(
+        Stimulated=valid.astype(float),
+        Accepted=np.where(gain_valid, accepted / scale, 0.0),
+        Radiated=radiated / scale,
+    )
 
 
 def farfield_entries(directory, project, radiation, mesh, excitation, powers=None):

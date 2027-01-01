@@ -8,6 +8,7 @@ from scipy.constants import c, epsilon_0, mu_0
 from scipy.optimize import linear_sum_assignment
 
 from gprMax.eigenmode_config import EigenmodeTrackingConfig, midpoint_limits, subdivide_passband
+from gprMax.eigenmode_ritz import UnresolvedSubspace
 from gprMax.eigenmode_tracking import _persistent_groups, assign_individual_modes, write_anchor_diagnostics
 
 logger = logging.getLogger(__name__)
@@ -96,10 +97,43 @@ def initial_frequencies(band, anchors, config):
     return f
 
 
-def relative_error(left, right):
-    """Symmetric relative residual for each column of a trial block."""
-    scale = np.linalg.norm(left, axis=0) + np.linalg.norm(right, axis=0)
-    return np.linalg.norm(left - right, axis=0) / np.maximum(scale, np.finfo(float).tiny)
+def pencil_error(left, mass, values, k2):
+    """Full-space relative residual, with a finite reference at zero beta."""
+    from gprMax.fdfd_eigenmode_solver.residuals import normalized_defect
+
+    # Match the Yee residual in units of squared effective index. Both
+    # pencil actions vanish at cutoff, but the transverse mass stays finite.
+    return normalized_defect(left, mass * values, k2 * np.linalg.norm(mass, axis=0))
+
+
+def reciprocal_inverse(gram, cutoff):
+    """At beta=0 the forward and backward waves coincide. Exclude that row."""
+    indices = np.ix_(~cutoff, ~cutoff)
+    block = gram[indices]
+    inverse = np.zeros_like(gram)
+    if block.size:
+        if np.linalg.cond(block) > 1e10:
+            raise ValueError("Ill-conditioned reciprocal port basis. Refine the aperture or move the frequency")
+        inverse[indices] = np.linalg.inv(block)
+    return inverse
+
+
+def interval_error(fem, low, high, modes):
+    """Probe the midpoint and any interior minimum of the predicted |beta²|."""
+    a, b = low.frequency, high.frequency
+    if a == b:
+        return float(max(low.residual[modes].max(), high.residual[modes].max()))
+    points = {(a + b) / 2}
+    for q, end in zip(low.beta[modes]**2, high.beta[modes]**2):
+        d = end - q
+        if d != 0:
+            s = -np.real(q.conjugate() * d) / abs(d)**2
+            if 0 < s < 1:
+                points.add(np.sqrt((1 - s) * a**2 + s * b**2))
+    try:
+        return max(fem.ritz(low, high, modes, f, offset=None)[0] for f in points)
+    except UnresolvedSubspace:
+        return np.inf
 
 
 class ModalBank:
@@ -141,11 +175,11 @@ class ModalBank:
                 lo = lower.frequency
                 mid = (lo + hi) / 2
                 lost = np.any(upper.overlap[selection] < config.tracking_overlap)
-                tested = lower.propagating[selection] & upper.propagating[selection]
+                tested = np.full(len(selection), not lost, dtype=bool)
                 error = np.nan
                 if not lost and tested.any():
                     error = fem.midpoint_residual(lower, upper, selection[tested])
-                    if not np.isfinite(error):
+                    if np.isnan(error):
                         raise ValueError(f"Invalid midpoint fields at port {number}, {mid:g} Hz")
                 limit = midpoint_limits([lo, hi], config.midpoint_tolerance, band.fmin, band.fmax)[0]
                 if lost or error > limit:
@@ -162,7 +196,7 @@ class ModalBank:
                     message = f"DGTD port {number} modes {modes} {detail} between {lo:g} and {hi:g} Hz"
                     if not room:
                         message += " (tracking_config.max_solves exhausted)"
-                    if lost or (config.midpoint_refinement and not automatic):
+                    if lost or np.isinf(error) or (config.midpoint_refinement and not automatic):
                         raise ValueError(message)
                     logger.warning(message)
                 upper.eigenvalue_slope = (_eigenvalues(upper) - _eigenvalues(lower)) / (hi - lo)
@@ -191,6 +225,26 @@ class ModalBank:
         self.limits = midpoint_limits(
             self.frequencies, config.midpoint_tolerance, band.fmin, band.fmax
         )
+
+    def launch(self, fem, samples, dt, drives, offset=0.):
+        """Use the same projected pencil at each actual excitation FFT bin."""
+        from .modal_drives import drive_bins
+
+        if self.constant:
+            self.drive_frequencies = self.launch_frequencies
+        else:
+            bins = drive_bins(samples, dt)
+            lo, hi = self.frequencies[[0, -1]]
+            self.drive_frequencies = np.unique(np.r_[lo, bins[(lo < bins) & (bins < hi)], hi])
+        modes = [d.mode - 1 for d in drives]
+        for hz in self.drive_frequencies:
+            if hz in self.frames:
+                yield self.frames[hz], None
+                continue
+            i = np.searchsorted(self.frequencies, hz)
+            low, high = (self.frames[f] for f in self.frequencies[i-1:i+1])
+            _, profiles = fem.ritz(low, high, modes, hz, offset)
+            yield None, profiles
 
     def check_drives(self, drives, band):
         self.drive_checked = bool(drives)

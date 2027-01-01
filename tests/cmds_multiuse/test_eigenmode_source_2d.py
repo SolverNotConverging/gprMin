@@ -665,7 +665,7 @@ def test_straight_example_auto_ports_share_broadband_anchors(tmp_path, narrow, m
             tracking = port["mode_tracking"]
             assert tracking.attrs["Tracking"] == "auto"
             assert tracking.attrs["MidpointRefinementEnabled"]
-            assert tracking["adaptive_frequencies"].size > 0
+            assert tracking["unresolved_interval_modes"].size == 0
             np.testing.assert_array_equal(
                 port.attrs["CandidateAnchorFrequencies"],
                 np.union1d(tracking["requested_frequencies"][:], tracking["adaptive_frequencies"][:]),

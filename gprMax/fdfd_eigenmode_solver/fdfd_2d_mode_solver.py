@@ -802,11 +802,16 @@ class FDFD_2D_mode_solver:
 
     def solve(self):
         field_operators, omega_matrix = self._assemble_mode_operators()
-        P_reduced, Q_reduced, eps_ww_inv, mu_ww_inv = field_operators
         if getattr(self, "retain_tracking_operator", False):
             self.mode_tracking_operator = omega_matrix
             self.mode_tracking_field_operators = field_operators
         eigenvalues, reduced_eigenvectors = self._solve_reduced(omega_matrix)
+        self._reconstruct(field_operators, omega_matrix, eigenvalues, reduced_eigenvectors)
+
+    def _reconstruct(self, field_operators, omega_matrix, eigenvalues, reduced_eigenvectors):
+        """Recover the same staggered fields for native and projected solves."""
+        P_reduced, Q_reduced, eps_ww_inv, mu_ww_inv = field_operators
+        self.num_modes = len(eigenvalues)
         eigenvectors = np.zeros((self.n_e_transverse, self.num_modes), dtype=np.complex128)
         eigenvectors[self.free_euv_mask, :] = reduced_eigenvectors
 
@@ -858,7 +863,7 @@ class FDFD_2D_mode_solver:
         """Resolve the zero-root span into electric and magnetic cutoff fields."""
         self._cutoff_magnetic_basis = None
         stencil_scale = (self.operator_k0 * min(self.du, self.dv)) ** -2
-        roundoff = 32 * np.finfo(float).eps * max(1., abs(self.guess), stencil_scale)
+        roundoff = 128 * np.finfo(float).eps * max(1., abs(self.guess), stencil_scale)
         candidates = np.flatnonzero(abs(self.eigenvalues) <= roundoff)
         if not candidates.size:
             return None

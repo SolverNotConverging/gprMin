@@ -15,6 +15,16 @@ from gprMax.eigenmode_ports import (
 from .modal_drives import plot_drives
 
 
+def modal_power_matrices(cross, propagating, checks):
+    """Validate net flux independently of the scalar power-wave convention."""
+    matrix = (cross + cross.conj().swapaxes(1, 2)) / 2
+    valid = power_matrix_valid(matrix, propagating, matrix.real.dtype)
+    if checks:
+        passed = np.stack([check["passed"] for check in checks])
+        valid &= (~propagating.T | passed).all(axis=1)
+    return matrix, valid
+
+
 def _write_port(group, port, spectra, response_type, matrix, matrix_valid):
     v, i, a, b, physical, impedance = spectra
     group.attrs.update(
@@ -163,20 +173,19 @@ def write_modal_results(h5, ports, dt, count, additional_drive, output_prefix=No
     source = channels[0] if len(channels) == 1 and not additional_drive else None
     response_type = "s_parameter_column" if source else "driven" if channels else "passive"
     results = {}
-    powers, matrices = {}, {}
+    matrices, wave_valid = {}, {}
     for port in ports:
-        gram = port.cross_power
-        powers[port.number] = (gram + gram.conj().swapaxes(1, 2)) / 2
-        verified = (~port.propagating | port.power_valid).all(axis=0)
-        matrices[port.number] = verified & power_matrix_valid(
-            powers[port.number], port.propagating, powers[port.number].real.dtype
+        matrix, matrix_valid = modal_power_matrices(
+            port.cross_power, port.propagating, port.checks
         )
+        matrices[port.number] = matrix, matrix_valid
+        # A complex or non-orthogonal basis can carry real power even when
+        # individual squared amplitudes cannot be interpreted as powers.
+        wave_valid[port.number] = matrix_valid & (~port.propagating | port.power_valid).all(axis=0)
     for port in ports:
         group = h5.create_group(f"eigenmode_ports/port{port.number}")
         record = spectra[port.number]
-        incident_valid = _write_port(
-            group, port, record, response_type, powers[port.number], matrices[port.number]
-        )
+        incident_valid = _write_port(group, port, record, response_type, *matrices[port.number])
         if not channels:
             continue
         if output_prefix is not None and any(d.plot_waveform for d in port.drives):
@@ -197,14 +206,14 @@ def write_modal_results(h5, ports, dt, count, additional_drive, output_prefix=No
             incident = reference[2][row]
             ref_power = source.power_valid[row]
             valid = physical & _incident_ratio_valid(incident, reference[4][row], source.propagating[row])
-            power = valid & port.power_valid & ref_power & matrices[source.number]
+            power = valid & port.power_valid & ref_power & wave_valid[source.number]
         else:
             key = "active_S"
             driven = np.isin(port.indices, [d.mode for d in port.drives])[:, None]
             group["active_S_driven"] = np.broadcast_to(driven, outgoing.shape).astype(np.uint8)
             valid = physical & incident_valid & driven
             power = valid & port.power_valid
-        power &= matrices[port.number]
+        power &= wave_valid[port.number]
         values = np.full_like(outgoing, complex(np.nan, np.nan))
         np.divide(outgoing, incident, out=values, where=valid)
         group[key] = values

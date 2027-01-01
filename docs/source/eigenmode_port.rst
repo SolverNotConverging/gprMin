@@ -279,12 +279,11 @@ narrow band in which the mode changes little. Over a wider band, multiple
 anchors can give a more accurate modal reference for launching the wave and
 separating incident from outgoing waves at the monitor.
 
-Between anchors, the port interpolates the solved fields. For each channel,
-those fields must form a continuous basis across frequency. For example, if
-a channel represents an x-polarised mode, its field pattern can change with
-frequency, but interpolating it with the orthogonal polarisation at the next
-anchor would launch the wrong field. Tracking establishes which solutions
-belong together and aligns their phases before interpolation.
+Between anchors the port reconstructs each mode from the fields that
+span its tracked group. An x-polarised source should keep its orientation
+even if the eigensolver swaps the two polarisations at the next frequency.
+The tracker follows the pair together and aligns the two fields before
+selecting the requested channel.
 
 Choose a tracking method
 ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -307,27 +306,21 @@ use the requested band alone. These cross-section solves take place during
 setup. One broadband FDTD run still supplies the measured spectrum, and the
 output frequency bins select where that spectrum is reported.
 
-By default, the port first subdivides wide intervals in the measurement
-band, targeting at most 10% fractional spacing. It then checks the
-interpolated fields halfway between consecutive anchors and adds a solve
-where the Maxwell residual exceeds its tolerance. This can increase setup
-time, especially near cutoff. A list of explicit frequencies supplies
-starting anchors for the same midpoint checks. One explicit frequency
-still gives a fixed basis. To keep automatic mode assignment and only
-warn about interpolation errors, pass
-``tracking_config={"midpoint_refinement": False}``. See
-:ref:`tracking limits <eigenmode-tracking-controls>` for the extra solve budget.
+By default, the port subdivides wide intervals in the measurement band,
+targeting at most 10% fractional spacing. It tests the reconstructed
+fields at the midpoint and near a predicted cutoff. A large residual
+triggers a new solve at the midpoint. A list of explicit frequencies
+supplies starting anchors for the same checks. One explicit frequency
+gives a fixed basis. To retain automatic mode assignment and only warn
+about large residuals, pass ``tracking_config={"midpoint_refinement": False}``.
+See :ref:`tracking limits <eigenmode-tracking-controls>` for the solve budget.
 
-With automatic anchors and midpoint refinement, the tracker also bisects
-intervals where a tracked mode changes between evanescent and propagating
-while a measurement bin still lies inside the interval. See
-:ref:`Example 6 <eigenmode-port-cutoff>`. Explicit anchors remain useful
-for targeting a particular frequency. Inspect neighbouring profiles and
-the :ref:`midpoint Maxwell residual
-<tracking-midpoint-theory>`. The overlap tests continuity at the anchors.
-The residual tests how well the interpolated fields satisfy Maxwell's
-equations between them. Refine the spacing and compare the resulting
-S-parameters when a small reflection matters.
+A mode can cross cutoff inside an interval. The solver evaluates its
+propagation constant and power at each measured frequency, as in
+:ref:`Example 6 <eigenmode-port-cutoff>`. Check both the overlap and
+the :ref:`Maxwell residual <tracking-midpoint-theory>`. The overlap tests
+continuity between anchors. The residual tests how well the reconstructed
+fields satisfy the equations between them.
 
 Interpreting a tracking failure or cutoff
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -352,11 +345,13 @@ cannot supply a one-watt travelling-wave source. Split disconnected
 propagating ranges into separate bands and inspect the validity masks.
 
 Two anchor banks serve different purposes. ``anchor_mode_valid`` selects
-propagating profiles for source injection and power normalisation.
+propagating profiles for one-watt normalisation.
 ``anchor_mode_reference_valid`` also admits tracked evanescent patterns, so a
 monitor can describe a decaying field even when it cannot treat that field
-as a power-carrying wave. Interpolation stays within a contiguous branch and
-never mixes propagating and evanescent references across cutoff. Every
+as a power-carrying wave. The port reconstructs the field before it
+applies the appropriate power or reference normalisation. A broadband
+source that spans cutoff retains the decaying field at unit complex-power
+magnitude so the monitor can measure the evanescent coupling. Every
 requested mode, including passive monitored modes, must retain at least one
 forward-real-power anchor. Inspect the profiles, ``RequestedAnchorPolicy``,
 ``ResolvedAnchorPolicy``, ``CandidateAnchorFrequencies``, and the retained
@@ -502,7 +497,7 @@ EigenmodePort arguments
      - ``True`` forces modal-field PNGs, ``False`` suppresses them. ``None`` enables them only in geometry-only runs.
    * - ``tracking``
      - ``"auto"``
-     - Match branches, select fields within degenerate groups, check confinement and refine interpolation. Use ``"legacy"`` for the previous solver ordering and anchor policy. Declaring ``degenerate`` without a tracking option selects ``"legacy"`` for compatibility. See :doc:`eigenmode_tracking`.
+     - Match branches, select fields within degenerate groups, check confinement and check the reconstructed fields. Use ``"legacy"`` for the previous solver ordering and anchor policy. Declaring ``degenerate`` without a tracking option selects ``"legacy"`` for compatibility. See :doc:`eigenmode_tracking`.
    * - ``verification``
      - ``"fast"``
      - With automatic tracking, ``"fast"`` checks residuals and edge fields on the original cross-section. Select ``"full"`` for an open guide or to test mesh convergence. It compares modes on a finer mesh and, for open guides, on larger windows.
@@ -1781,12 +1776,11 @@ walls run from x = 4 to 16 mm, ending exactly at the two port planes.
 The main grid has 2.4 mm of PML on each x face and none on the y and z
 faces. The air gaps behind ports 1 and 2 are 1.6 and 9.6 mm, respectively.
 
-Both ports track TE10 with ``anchors="auto"``. Midpoint refinement
-narrows the interval between evanescent and propagating anchors while
-it contains a measurement frequency. In the CPU run each port started
-with nine anchors and added 44, giving 53 modal solves and 48 propagating
-anchors. The last evanescent anchor was at 24.952 GHz and the first
-propagating one was at 24.991 GHz. The 100 DFT bins stayed fixed.
+Both ports track TE10 with ``anchors="auto"``. The CPU and CUDA runs
+each used nine anchors per port. The maximum residual between anchors
+was about 2e-6. Both ports resolved the transition from an evanescent
+field to a propagating wave without adding a solve. The monitor retained
+all 100 requested frequencies.
 
 :download:`Complete Python model <../../examples/features/eigenmode_ports/example_6_near_cutoff/near_cutoff.py>`
 
@@ -1798,22 +1792,23 @@ propagating one was at 24.991 GHz. The 100 DFT bins stayed fixed.
 
 ``near_cutoff_sparameters.png`` compares S11 and S21 with the analytical
 attenuation and phase of TE10. All 100 transmission bins passed
-``coefficient_valid_S``. The first seven describe the evanescent field.
-Use the squared magnitude as a power ratio only where
+``coefficient_valid_S``. In the seven evanescent bins, the maximum
+deviations from the analytical S21 were 0.21 dB in magnitude and
+0.59 degrees in phase. Use the squared magnitude as a power ratio only where
 ``power_wave_valid_S`` is true. This applies to 93 bins starting at
 24.992 GHz. At exact cutoff the forward and backward solutions coincide.
 Check accuracy separately. The ideal uniform guide has zero reflection,
-yet the CPU run gave S11 of −6.01 dB at the first propagating bin, only
-9.7 MHz above cutoff. From 26 GHz onward S11 stayed below −42 dB.
+yet the CPU run gave S11 of −6.24 dB at the first propagating bin, only
+9.7 MHz above cutoff. From 26 GHz onward S11 stayed below −46 dB.
 Near cutoff the group velocity is low. Check both the time available
 for the pulse to leave the guide and the auxiliary PML thickness.
 In a CUDA single-precision check, extending the record from 4 to 16 ns
-changed S11 at the first propagating bin from −6.01 to −6.04 dB with
-the default 12-cell PML. With a 40-cell PML it changed from −13.10 to
-−25.39 dB. For the thicker absorber, set
+changed S11 at the first propagating bin from −6.24 to −6.03 dB with
+the default 12-cell PML. With a 40-cell PML it changed from −13.35 to
+−16.35 dB. For the thicker absorber, set
 ``matched={"length_cells": 58, "pml_cells": 40}`` on both ports. This
 keeps the unabsorbed length at 18 cells. All four runs used the same
-53 candidate anchors. Check convergence before interpreting small
+nine candidate anchors. Check convergence before interpreting small
 reflections near cutoff.
 
 .. figure:: ../../images_shared/near_cutoff_sparameters.png

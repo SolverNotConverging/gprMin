@@ -105,6 +105,17 @@ def test_vector_lift_superposition_and_active_s(tmp_path, virtual):
         assert output["active_S_driven"][:].all()
         assert output["coefficient_valid_active_S"][:].all()
         assert not output["power_wave_valid_active_S"][:].any()
+        # Both transporting modes have complex flux in the conducting fill.
+        # Evaluate the total fields, including interference between directions.
+        from gprMax.dgtd.antenna_power import port_metrics
+
+        assert output["power_matrix_valid"][0]
+        gram = output["electric_cross_power_matrix"][0]
+        assert np.max(abs(gram.imag)) > 1e-6
+        metrics = port_metrics(f, g.NTFFAntennaPorts("test", ["port1"]), [freq])
+        np.testing.assert_allclose(metrics.incident_power, np.vdot(a, gram @ a).real)
+        np.testing.assert_allclose(metrics.accepted_power, np.vdot(a - b, gram @ (a + b)).real)
+        assert metrics.realized_gain_valid[0]
     with (tmp_path / "run_active_sparameters.csv").open() as f:
         rows = list(csv.DictReader(f))
     assert [r["mode"] for r in rows] == ["1", "2"]
@@ -174,6 +185,34 @@ def test_planar_transient_superposition(tmp_path, mixed_cuda, request):
             np.testing.assert_allclose(ab, a + b, atol=1e-11 * abs(ab).max(), rtol=1e-10)
 
 
+def test_lossless_degenerate_modes_preserve_complex_cross_power(tmp_path):
+    from gprMax.dgtd.antenna_power import port_metrics
+    from gprMax.dgtd.modal_results import modal_power_matrices
+
+    # Two nonorthogonal polarizations in a lossless doublet, expressed in
+    # orthonormal Cartesian power coordinates. The off-diagonal is imaginary.
+    basis = np.array([[1, 0.6j], [0, 0.8]])
+    cross = (basis.conj().T @ basis)[None, :, :]
+    carrying = np.ones((2, 1), bool)
+    matrix, valid = modal_power_matrices(cross, carrying, [])
+    a = np.array([1.0, 0.5j])
+    b = np.array([0.2, -0.1j])
+    with h5py.File(tmp_path / "polarizations.h5", "w") as f:
+        port = f.create_group("eigenmode_ports/port1")
+        port.attrs.update(ModeIndices=[1, 2], ExcitationModes=[1, 2])
+        port["frequency"] = [10e9]
+        port["incident"], port["outgoing"] = a[:, None], b[:, None]
+        port["power_wave_valid"] = np.zeros_like(carrying)
+        port["power_basis_valid"] = port["coefficient_valid"] = port["incident_valid"] = carrying
+        port["power_matrix"], port["power_matrix_valid"] = matrix, valid
+        port["electric_cross_power_matrix"] = cross
+        metrics = port_metrics(f, g.NTFFAntennaPorts("test", ["port1"]), [10e9])
+        assert metrics.gain_valid[0] and metrics.realized_gain_valid[0]
+        incident = np.linalg.norm(basis @ a) ** 2
+        np.testing.assert_allclose(metrics.incident_power, incident)
+        np.testing.assert_allclose(metrics.accepted_power, incident - np.linalg.norm(basis @ b) ** 2)
+
+
 def test_antenna_power_only_counts_driven_physical_channels(tmp_path):
     from gprMax.dgtd.antenna_power import port_metrics
 
@@ -187,7 +226,8 @@ def test_antenna_power_only_counts_driven_physical_channels(tmp_path):
         port["power_basis_valid"] = [[True] * 3, [False, True, True]]
         port["power_wave_valid"] = [[True] * 3, [False, True, False]]
         port["power_matrix_valid"] = [True] * 3
-        port["coefficient_valid"] = port["incident_valid"] = np.ones((2, 3), bool)
+        port["coefficient_valid"] = [[True] * 3, [True, True, False]]
+        port["incident_valid"] = np.ones((2, 3), bool)
         association = g.NTFFAntennaPorts(transform_id="test", port_ids=("port1",))
         bins = np.nextafter(port["frequency"][:], np.inf)
         power = port_metrics(h5, association, bins)
@@ -256,6 +296,7 @@ def test_modal_coefficient_and_power_masks(tmp_path, propagating, verified, ampl
         write_termination=lambda group: None, write_diagnostics=lambda group: None,
         launch_offset=0, tracking_frequencies=frequencies, overlap=ones,
         power_valid=np.array(verified), propagating=np.array(propagating),
+        checks=[{"passed": row} for row in np.asarray(verified).T],
         cross_power=np.array([np.eye(modes)] * bins, complex),
         spectra=lambda dt, count: (
             1.25 * incident, 0.75 * incident, incident, 0.25 * incident, ones.astype(bool), ones,

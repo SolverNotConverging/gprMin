@@ -126,6 +126,11 @@ def base_samples(drives, band, dt, iterations, waveforms):
     return np.array([waveform.calculate_value(t, dt) for t in times], dtype=float)
 
 
+def drive_bins(samples, dt):
+    """Positive-frequency grid of the zero-padded modal synthesis."""
+    return np.fft.rfftfreq(1 << (2 * len(samples) - 1).bit_length(), dt)
+
+
 def drive_signals(samples, dt, frequencies, coefficients, drives=None):
     """Combine complex sheets on positive-frequency bins before stepping.
 
@@ -133,8 +138,8 @@ def drive_signals(samples, dt, frequencies, coefficients, drives=None):
     each modal profile before applying its phase and true time delay. An
     inverse FFT per independent real sheet recovers a real Maxwell source.
     """
-    nfft = 1 << (2 * len(samples) - 1).bit_length()
-    bins = np.fft.rfftfreq(nfft, dt)
+    bins = drive_bins(samples, dt)
+    nfft = 2 * (len(bins) - 1)
     spectrum = np.fft.rfft(samples, nfft)
     if drives is None:
         drives = (ModalDrive(1, "auto", 1.0, 0.0, 0.0, False),)

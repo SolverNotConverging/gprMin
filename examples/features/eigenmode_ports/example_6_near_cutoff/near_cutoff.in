@@ -17,8 +17,8 @@
 
 #eigenmode_band: cutoff_band 24.25e9 34.75e9 100
 
-## The two matched ports track TE10 on automatic anchors. Midpoint
-## refinement adds modal solves without changing the 100 measurement bins.
+## Both ports reconstruct TE10 across cutoff on the same 100 DFT bins.
+## Any extra aperture solves leave the measurement frequencies unchanged.
 #eigenmode_port: 1 0.004 0.001 0.001 0.004 0.007 0.005 + 1 auto matched=true
 #eigenmode_port: 2 0.016 0.001 0.001 0.016 0.007 0.005 - 1 auto matched=true
 #eigenmode_excitation: 1 1 auto

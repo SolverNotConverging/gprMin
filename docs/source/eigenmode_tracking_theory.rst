@@ -414,7 +414,10 @@ Continuity is measured using the smallest principal subspace-overlap singular
 value: below 0.9 warns, and below 0.6 rejects an in-band match. Legitimate
 automatic guard trimming and cutoff exclusion apply to the whole group;
 failed groups never silently fall back member by member. Non-propagating
-group anchors are excluded from excitation and physical references.
+group anchors are excluded from excitation and power waves. Automatic
+tracking carries the polarisation basis into the evanescent span by
+unitary alignment of the joint E/H fields. A group that still satisfies
+the eigenpair residual can supply generalised monitor references.
 
 Construct a repeatable reference frame
 --------------------------------------
@@ -563,8 +566,8 @@ common eigenbasis.
 
 .. _tracking-reconstructed-maxwell:
 
-Maxwell residual for a rotated or interpolated field
-----------------------------------------------------
+Maxwell residual for a rotated or reconstructed field
+-----------------------------------------------------
 
 A rotation mixes the six field components from several solved modes.
 Interpolation combines the six components from neighbouring anchors. To
@@ -1219,25 +1222,81 @@ own eigenvalue and propagation constant.
 
 .. _tracking-midpoint-theory:
 
-6. Test interpolation between the accepted anchors
-==================================================
+6. Reconstruct the modes between anchors
+========================================
 
-An anchor residual tests a field returned by an eigensolve. A broadband
-port also uses fields at unsolved frequencies. Even a pair of correctly
-matched modes can vary too rapidly for linear interpolation over the whole
-interval. This can happen near cutoff or at an avoided crossing.
+A unit-power field can vary rapidly even in an empty rectangular guide.
+For a TE mode the wave impedance is :math:`\omega\mu/\beta`. As the
+frequency approaches cutoff from above, the transverse electric field
+of a one-watt wave grows as :math:`\beta^{-1/2}` and the magnetic field
+decreases as :math:`\beta^{1/2}`. Averaging these fields gives a poor
+estimate of their ratio. The squared propagation constant passes
+smoothly through zero at an ordinary cutoff.
 
-For adjacent anchors :math:`f_a,f_b`, consider a channel eligible for
-excitation at both ends. At :math:`f_m=(f_a+f_b)/2` the trial electric
-field, magnetic field and operator effective index are the arithmetic means
-of their aligned endpoint values. gprMax evaluates the material response at
-:math:`f_m`, builds the staggered Maxwell operator there and tests the trial
-fields against its equations. This residual requires no midpoint eigensolve.
+.. _tracking-ritz-projection:
 
-For a full-vector port this gives :math:`r_{\rm M}` from the four-equation test in
-:ref:`tracking-reconstructed-maxwell` with all six endpoint components
-interpolated on their native Yee samples and
-:math:`\zeta_m=i(n_{{\rm op},a}+n_{{\rm op},b})/2`.
+Local Rayleigh--Ritz projection
+-------------------------------
+
+The projection takes its name from the variational work of Lord Rayleigh
+[tracking-Rayleigh]_ and Walther Ritz [tracking-Ritz]_. The choice of a
+trial space spanned by eigenvectors at nearby parameter values is also
+known as eigenvector continuation [tracking-Frame]_. Here the parameter
+is frequency. gprMax constructs a separate space for each tracked group
+and each interval between two anchors.
+
+Let :math:`X_a` and :math:`X_b` contain the native eigenvectors of a
+group of :math:`m` modes at adjacent frequencies. The solver scales each
+column to unit Euclidean norm and takes the left singular vectors of
+:math:`[X_a\;X_b]` associated with numerically independent directions.
+The resulting orthonormal matrix :math:`V` has at most :math:`2m`
+columns. For a rectangular TE10 mode with a fixed transverse shape,
+one column suffices. A degenerate TE11 pair in a circular guide contributes
+both polarisations even when the source drives only one.
+
+At the target frequency :math:`f`, gprMax evaluates the material and
+boundary response and solves the small eigenproblem
+
+.. math::
+
+   (V^{\mathrm H} A(f) V)y =
+       \lambda (V^{\mathrm H} B(f) V)y,\qquad x=Vy.
+
+For the Yee solver, :math:`B=I` and :math:`\lambda=-n_{\rm op}^2`.
+The vector DGTD aperture uses the :ref:`mixed FEM pencil
+<dgtd-aperture-theory>` and :math:`\lambda=(\beta L)^2`. The line
+aperture uses :math:`\beta^2`. The solver selects finite roots by their
+proximity to the predicted spectrum and their overlap with both endpoint
+spaces. It then recovers the physical propagation branch and fields.
+Repeated roots admit a rotation within the eigenspace. Split roots keep
+their individual propagation constants. Power normalisation follows
+reconstruction. At exact lossless cutoff the field has a finite reference
+scale, but the forward and backward waves coincide and neither a separate
+wave coefficient nor a unit-power wave is defined.
+
+Residual and refinement
+-----------------------
+
+Each interval is tested at its arithmetic midpoint. To check a possible
+cutoff, let :math:`q_a,q_b` be the endpoint values of the squared axial
+wavenumber, using the discrete axial symbol on the Yee grid. The point on
+the chord closest to zero occurs at
+
+.. math::
+
+   s=-\frac{\operatorname{Re}\{q_a^*(q_b-q_a)\}}{|q_b-q_a|^2}.
+
+When :math:`q_a\ne q_b` and :math:`0<s<1`, the solver also tests the
+frequency corresponding to :math:`(1-s)k_a^2+s k_b^2`. Here :math:`k`
+is the vacuum wavenumber, with the time difference symbol on the Yee
+grid. This estimate locates a test point. The projected operator decides
+whether the mode carries power there.
+
+The residual uses the original equations on the full cross-section.
+For a vector Yee port the test takes the larger of the reduced eigenpair
+residual and the :ref:`four Maxwell defects <tracking-reconstructed-maxwell>`
+evaluated on the reconstructed staggered fields. A small projected
+residual alone would say nothing about the field outside the trial space.
 
 For a scalar 1D port, the midpoint test combines the reduced residual
 :math:`r_{\rm eig}` at :math:`\lambda=-n_{\rm op}^2` with two
@@ -1261,9 +1320,9 @@ The scalar residual is evaluated on free scalar rows. With
 :math:`r_{\rm eig}`, :math:`d(t_f,\widehat t_f;s)` and
 :math:`d(w_f,\widehat w_f;s)`.
 
-The port saves the largest residual over eligible channels in
+The port saves the largest residual over the test frequencies and tracked channels in
 ``mode_tracking/midpoint_residuals``, one value per final interval. NaN means
-that no channel was eligible or the operator index was unavailable.
+that no channel had usable references at both ends.
 The ``MidpointResidualTolerance`` attribute records the in-band limit
 (``3e-4`` by default). The array ``mode_tracking/midpoint_tolerances``
 records the limit for each interval. An interval that overlaps any part of
@@ -1283,13 +1342,13 @@ are separate from the adaptive budget. Setting ``midpoint_refinement=False``
 skips that subdivision and retains the tracked anchors with a warning on
 exceedance. The ``MidpointRefinementEnabled`` attribute records this choice.
 
-Near cutoff the residual cannot test a channel with only one propagating
-endpoint. With automatic anchors and midpoint refinement, gprMax also
-bisects an interval when both endpoints retain a valid modal reference,
-their propagation flags differ and a requested measurement frequency
-lies strictly inside. This uses the same refinement budget. The monitor
-still requires a valid power basis. A bin left inside an unresolved
-transition can therefore retain a modal coefficient without a power wave.
+The two endpoint fields can lie on opposite sides of cutoff. A change in
+the propagation flag alone does not trigger another full solve. The port
+evaluates the reduced problem at the actual excitation FFT and monitor DFT
+frequencies within the tracked interval. A broadband drive retains a tracked
+evanescent field at unit complex-power magnitude. This provides a
+generalised reference for the monitor. Only a mode with positive forward
+power can supply a one-watt source.
 
 If a finite residual remains above tolerance at a refinement limit,
 automatic anchors retain the tracked profiles and issue a warning.
@@ -1298,6 +1357,20 @@ Check the flagged intervals before interpreting scattering data. With
 multiple explicit anchors, an unresolved interpolation still raises an
 error. Nonfinite residuals and ambiguous mode assignments still follow
 the tracking failure policy.
+
+.. [tracking-Rayleigh] Lord Rayleigh. `On the calculation of Chladni's
+   figures for a square plate <https://doi.org/10.1080/14786440808637121>`_.
+   *Philosophical Magazine* **22**, 225--229 (1911).
+
+.. [tracking-Ritz] W. Ritz. `Über eine neue Methode zur Lösung gewisser
+   Variationsprobleme der mathematischen Physik
+   <https://doi.org/10.1515/crll.1909.135.1>`_. *Journal für die reine
+   und angewandte Mathematik* **135**, 1--61 (1909).
+
+.. [tracking-Frame] Dillon Frame, Rongzheng He, Ilse Ipsen, Daniel Lee,
+   Dean Lee and Ermal Rrapaj. `Eigenvector continuation with subspace learning
+   <https://doi.org/10.1103/PhysRevLett.121.032501>`_.
+   *Physical Review Letters* **121**, 032501 (2018).
 
 7. Assess confinement and source eligibility
 ============================================
@@ -1627,7 +1700,7 @@ field export.
      - These are the final parent transforms, including later orientation choices: ``aligned fields = raw fields @ transform``.
 
 Check the eligibility mask for the intended measurement.
-``anchor_mode_valid`` controls excitation, ``anchor_mode_reference_valid``
+``anchor_mode_valid`` marks the one-watt bank, ``anchor_mode_reference_valid``
 identifies usable references and ``anchor_mode_propagating`` identifies
 propagating waves. Check ``anchor_balanced_power`` for power normalisation.
 An evanescent reference can be valid even though it carries no real power
@@ -1675,8 +1748,8 @@ non-propagating candidate can still diagnose and represent branch continuity.
 The forward-power filter produces the one-watt source/power mask, while every
 successfully tracked retained candidate produces the monitor-reference mask.
 A centre-only tracking fallback collapses both masks so that a rejected mode
-cannot re-enter monitor interpolation. Non-propagating reference anchors are
-never used by TF/SF source synthesis or treated as power waves.
+cannot re-enter monitor interpolation. With legacy tracking, non-propagating references
+remain confined to the monitor.
 
 Residual tolerance in earlier releases
 --------------------------------------

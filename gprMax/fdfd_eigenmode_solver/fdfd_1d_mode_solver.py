@@ -390,7 +390,10 @@ class FDFD_1D_mode_solver:
 
     def trial_field_residuals(self, fields, operator_neff):
         """Check a trial scalar field and its reconstruction without solving."""
-        operator, free, longitudinal_inverse = self._assemble_mode_operators()
+        return self._field_residuals(fields, operator_neff, self._assemble_mode_operators())
+
+    def _field_residuals(self, fields, operator_neff, operators):
+        operator, free, longitudinal_inverse = operators
         primary, transverse, longitudinal = fields
         if self.polarization == "TM":
             transverse = self.eta0 * transverse
@@ -412,9 +415,25 @@ class FDFD_1D_mode_solver:
 
     def solve(self):
         operator, free_scalar, longitudinal_inverse = self._assemble_mode_operators()
+        values, vectors = self._solve_reduced(operator, free_scalar)
+        self._reconstruct(operator, free_scalar, longitudinal_inverse, values, vectors)
+
+    def _reconstruct(self, operator, free_scalar, longitudinal_inverse, values, vectors):
+        """Recover the same staggered fields for native and projected solves."""
         self.operator = operator
         self.free_scalar_mask = free_scalar.copy()
-        self.eigenvalues, self.eigenvectors = self._solve_reduced(operator, free_scalar)
+        self.num_modes = len(values)
+        self.eigenvalues, self.eigenvectors = values, vectors
+        # Cancellation of the two difference stencils limits the precision
+        # of a zero root. Confirm it on the original free rows before taking
+        # a square root, as for the vector solver.
+        roundoff = 128 * np.finfo(float).eps * max(1., abs(self.guess), self.normalized_dt**-2)
+        candidates = np.flatnonzero(abs(values) <= roundoff)
+        if candidates.size:
+            trial = vectors[:, candidates]
+            defect = np.linalg.norm((operator @ trial)[free_scalar], axis=0)
+            valid = defect <= 8 * roundoff * np.linalg.norm(trial[free_scalar], axis=0)
+            self.eigenvalues[candidates[valid]] = 0.
         self.operator_neff = self._passive_positive_neff(-self.eigenvalues)
         if getattr(self, "calculate_diagnostics", False):
             reduced_vectors = self.eigenvectors[free_scalar, :]

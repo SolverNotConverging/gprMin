@@ -12,7 +12,7 @@ from gprMax.eigenmode_config import EigenmodeTrackingConfig
 from .geometry import quadrature
 from .line_modes import LineApertureFEM, rim_keys
 from .modal_drives import launch_samples, drive_signals, group_drives, plot_drives, study_band, study_bank
-from .modal_refinement import ModalBank
+from .modal_refinement import ModalBank, reciprocal_inverse
 from .modal_results import write_modal_results
 from .native_ports import _band, _row, mode_indices
 from .radiation_sources import has_nonmodal_drive
@@ -122,11 +122,7 @@ def _reciprocal_rows(trace, frame, transfer, mass, selection):
     e, h = frame.electric, frame.magnetic
     cross = transfer.T @ (trace.weights[..., None] * trace.basis)
     gram = np.einsum("meq,eqr,ner->mn", e, mass, h)
-    if np.linalg.cond(gram) > 1e10:
-        raise ValueError(
-            "Ill-conditioned 2D port basis. Refine the line mesh or move the frequency"
-        )
-    inverse = np.linalg.inv(gram)
+    inverse = reciprocal_inverse(gram, frame.beta == 0)
     # Rows map observed DG trace nodes, with fields in their native units.
     v = np.einsum("mn,neq,eqr->mer", inverse.T[selection], h, cross)
     i = np.einsum("mn,neq,eqr->mer", inverse[selection], e, cross)
@@ -262,7 +258,7 @@ class LinePort:
             if any(d.plot_waveform for d in drives):
                 self.plot_samples = samples
             if not fields_only:
-                self._drive(launch, solved, samples)
+                self._drive(launch, samples)
         solved.clear()
         # Sample just the reference edge nodes. Stream their DFT so that
         # storage does not grow with the total number of time steps.
@@ -281,19 +277,20 @@ class LinePort:
             for key in ("beta", "impedance", "overlap", "power_valid")
         )
 
-    def _drive(self, launch, solved, samples):
+    def _drive(self, launch, samples):
         owners, weights = _launch_map(self.fem, self.trace, launch)
         dofs, matrix = launch.lift(sign=-1)
         rows = []
-        for hz in self.bank.launch_frequencies:
-            frame = solved[hz]
+        for frame, profiles in self.bank.launch(self.fem, samples, self.dt, self.drives):
             for drive in self.drives:
-                e, h = (
-                    (field[drive.mode - 1][owners] * weights).sum(-1)
-                    for field in (frame.electric, frame.magnetic)
-                )
+                m = drive.mode - 1
+                if profiles is not None:
+                    pair = profiles[m]
+                else:
+                    pair = (frame.electric[m], frame.magnetic[m])
+                e, h = ((field[owners] * weights).sum(-1) for field in pair)
                 values = matrix @ _profiles(launch, e, h).ravel()
-                if not frame.propagating[drive.mode - 1]:
+                if frame is not None and frame.beta[m] == 0:
                     values.fill(0)
                 rows.append(_row(np.arange(len(dofs)), values, len(dofs)))
         basis, coeff, self.drive_factor = _factor_rows(rows)
@@ -302,7 +299,7 @@ class LinePort:
         if len(self.drives) > 1:
             self.drive_profiles = samples, coeff
         self.drive_signals = np.stack(
-            list(drive_signals(samples, self.dt, self.bank.launch_frequencies, coeff, self.drives))
+            list(drive_signals(samples, self.dt, self.bank.drive_frequencies, coeff, self.drives))
         )
 
     def add(self, rhs, time):
@@ -321,7 +318,8 @@ class LinePort:
 
     def spectra(self, dt, count):
         v, i = np.einsum("fmveqc,feqc->vmf", self.projection, self.dft.spectrum())
-        return v, i, (v + i) / 2, (v - i) / 2, np.isfinite(v) & np.isfinite(i), self.impedance
+        valid = np.isfinite(v) & np.isfinite(i) & (self.beta != 0)
+        return v, i, (v + i) / 2, (v - i) / 2, valid, self.impedance
 
     def write_termination(self, group):
         group.attrs["Termination"] = "Domain boundary"

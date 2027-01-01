@@ -10,6 +10,7 @@ from gprMax.convergence import DEFAULT_DFT_TOLERANCE, DEFAULT_ENERGY_DB
 from gprMax.eigenmode_config import EigenmodeBandpassWaveform
 
 from .archive import evaluate
+from .farfield import antenna_ports
 from .materials import add_materials
 from .priority import background_material
 from .project import AXES, FACES, _scalar, excitation_plan
@@ -420,13 +421,19 @@ def build_scene(
         phi = np.arange(0, 360, 5)
         domain.add(g.NTFFSurface(*inner, "box", origin=(0, 0, 0)))
         domain.add(g.NTFFFrequencyTransform("box", "radiation", far, save_surface_dft=True))
+        outputs = ("Etheta", "Ephi", "rcs" if scattering else "directivity_dbi")
+        # Passive lumped loads are internal to the antenna. In that case
+        # the CST exporter normalizes using only the external terminals.
+        if not scattering and not project.loads:
+            domain.add(antenna_ports(project))
+            outputs += ("gain_dbi", "realized_gain_dbi", "radiation_efficiency", "total_efficiency")
         domain.add(
             g.NTFFFarField(
                 theta=np.tile(theta, len(phi)),
                 phi=np.repeat(phi, len(theta)),
                 id="pattern",
                 transform_id="radiation",
-                outputs=("Etheta", "Ephi", "rcs" if scattering else "directivity_dbi"),
+                outputs=outputs,
             )
         )
     scene = g.Scene()
@@ -461,15 +468,7 @@ def _add_ports(domain, project, clip, points, drives):
                 matched={"pml_profile": "cst_guide"},
                 anchors="auto",
                 tracking="auto",
-                tracking_config={
-                    "midpoint_refinement": True,
-                    # The pulse can cross a sharp modal cutoff outside the
-                    # sweep. Allow local bisection down to the loss bandwidth
-                    # without adding uniform samples or relaxing overlap.
-                    "max_depth": 18,
-                    "min_relative_step": 5e-7,
-                    "max_solves": max(400, 8 * (points + len(extra) + 1)),
-                },
+                tracking_config={"midpoint_refinement": True},
             )
         )
     domain.add(g.EigenmodeFieldOutput(filename="cst", ports=tuple(project.ports)))

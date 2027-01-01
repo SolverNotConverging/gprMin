@@ -1,13 +1,15 @@
 """Run gprMax DGTD and write the results beside a CST project."""
 
 import json
+from contextlib import ExitStack
 
 import gprMax as g
 
 from .arrays import write_array_pattern
+from .destination import destination
 from .diagnostics import write_summary
 from .project import excitation_plan, read_project
-from .publish import _publish, check_target, publish
+from .publish import _publish, publish
 from .scene import (
     DEFAULT_DFT_TOLERANCE,
     DEFAULT_ENERGY_DB,
@@ -23,6 +25,7 @@ def run_project(
     project,
     target=None,
     *,
+    overwrite=None,
     modes_only=False,
     step=None,
     step_materials=None,
@@ -36,14 +39,15 @@ def run_project(
 ):
     """Run the saved CST excitations and return the project to open in CST.
 
-    An unused target .cst path creates a copy. Otherwise the results go
-    beside the original project. Duration is in seconds. Set energy_db=None
+    If results exist, ask before meshing. Return None if the user exits.
+    For unattended runs, overwrite=True replaces DGTD and Result after
+    success and overwrite=False keeps existing results in place and numbers the copy.
+    A separate target names a copy. Duration is in seconds. Set energy_db=None
     to disable early stopping. Mesh presets and the PML target in dB apply
     to every selected channel.
     """
     geometry = dict(step=step, step_materials=step_materials)
     model = read_project(project, **geometry)
-    target = check_target(project, target, run=True)
     if modes_only and (not model.ports or refinements):
         raise ValueError("Modes preview requires waveguide ports and no refinement")
     cases = excitation_plan(model)
@@ -55,20 +59,26 @@ def run_project(
         energy_db=energy_db,
         dft_tolerance=dft_tolerance,
     )
-    for i, case in enumerate(cases[:1] if modes_only else cases, 1):
-        output = target
-        if i > 1:
-            output = check_target(
-                project, target.with_suffix("") / "DGTD" / f"combination_{i}.cst", run=True
-            )
-        if case["kind"] == "combination":
-            print(f"Solving saved excitation combination {case['label']!r} in {output}")
-        _run_case(project, model, output, case, modes_only, gpu, settings, geometry)
-    return target
+    with ExitStack() as stack:
+        output, folder = stack.enter_context(
+            destination(project, target, run=True, overwrite=overwrite)
+        )
+        if output is None:
+            print("Run cancelled. No files changed.")
+            return None
+        for i, case in enumerate(cases[:1] if modes_only else cases, 1):
+            case_folder = folder
+            if i > 1:
+                copy = folder / "DGTD" / f"combination_{i}.cst"
+                _, case_folder = stack.enter_context(destination(project, copy, run=True))
+            if case["kind"] == "combination":
+                print(f"Solving saved excitation combination {case['label']!r} in {case_folder.name}")
+            _run_case(project, model, case_folder, case, modes_only, gpu, settings, geometry)
+    return output
 
 
-def _run_case(project, model, target, case, modes_only, gpu, settings, geometry):
-    root = target.with_suffix("") / "DGTD"
+def _run_case(project, model, folder, case, modes_only, gpu, settings, geometry):
+    root = folder / "DGTD"
     plane = case["kind"] == "plane_wave"
     drives = combination_drives(case) if "drives" in case else None
     active = drives is not None and len(drives) > 1
@@ -112,20 +122,20 @@ def _run_case(project, model, target, case, modes_only, gpu, settings, geometry)
     solutions = [] if modes_only else [d / "simulation.h5" for d in directories]
     if model.frequencies("efield", "hfield") and len({r["mesh_sha256"] for r in reports}) > 1:
         # A native tetrahedral view can reference only one mesh at a time.
-        for folder, solution, csv in zip(directories, solutions, scattering):
+        for directory, solution, csv in zip(directories, solutions, scattering):
             publish(
                 project,
-                folder / "fields.cst",
-                modes=folder / "cst.modes.h5",
+                directory / "fields.cst",
+                modes=directory / "cst.modes.h5",
                 solution=solution,
                 scattering=[csv],
                 **geometry,
             )
         solutions = []
         print("Independent meshes. Open fields.cst under each channel for volume fields.")
-    return _publish(
+    _publish(
         project,
-        target,
+        folder,
         modes=directories[0] / "cst.modes.h5",
         solution=solutions,
         scattering=scattering,

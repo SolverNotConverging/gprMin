@@ -296,3 +296,30 @@ def test_geometry_export_and_plots_use_physical_bank(tmp_path, monkeypatch, synt
             mode = i // 2
             np.testing.assert_allclose(port[f"fields/{family}x/values"][0, mode], u, atol=1e-10)
             np.testing.assert_allclose(port[f"fields/{family}y/values"][0, mode], v, atol=1e-10)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_circular_doublet_in_band_cutoff(tmp_path, request, backend):
+    """Both TE11 channels stay available as references through the transition."""
+    scene = circular_scene(broadband=True, tracking="auto", verification="fast", steps=1024, monitor=True)
+    for i, obj in enumerate(scene.grid_objects):
+        if isinstance(obj, gprMax.EigenmodeBand):
+            scene.grid_objects[i] = gprMax.EigenmodeBand(id="band", fmin=12e9, fmax=19e9, points=15)
+        if isinstance(obj, gprMax.EigenmodePort):
+            obj.kwargs["mode_solver"] = backend
+    path = tmp_path / "cutoff"
+    gprMax.run(scenes=[scene], outputfile=path, hide_progress_bars=True, log_level=40,
+               **backend_options(request, backend, "double"))
+    with h5py.File(path.with_suffix(".h5")) as output:
+        for i in (1, 2):
+            port = output[f"eigenmode_ports/port{i}"]
+            tracking = port["mode_tracking"]
+            assert port["anchor_mode_reference_valid"][:].all()
+            assert not port["anchor_mode_propagating"][0].any()
+            assert port["coefficient_valid"][:].all()
+            power = port["power_wave_valid"][:]
+            np.testing.assert_array_equal(power[0], power[1])
+            assert not power[0, 0] and power[0, -1] and np.count_nonzero(np.diff(power[0])) == 1
+            assert tracking["adaptive_frequencies"].size == 0
+            assert np.max(tracking["midpoint_residuals"][:]) < 1e-7

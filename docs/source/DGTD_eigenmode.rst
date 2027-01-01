@@ -222,12 +222,13 @@ Two checks can insert additional frequencies.
   by the free-space impedance. DGTD integrates these products over the
   aperture. An ambiguous match or a score below ``tracking_overlap=0.8``
   triggers a new solve between the two frequencies.
-* At the arithmetic midpoint, the solver interpolates the fields and
-  effective index, then checks the Maxwell equations with the materials
-  and wall impedances evaluated there. It solves at the midpoint only if
-  the residual exceeds ``midpoint_tolerance=3e-4``. A mode must carry
-  forward power at both ends of the interval to enter this check.
-  Intervals wholly outside the measurement band use ten times the tolerance.
+* Between anchors the solver uses :ref:`Rayleigh--Ritz projection
+  <tracking-ritz-projection>` to recover the fields at the target frequency.
+  It checks the full aperture equations at the midpoint and near a predicted
+  cutoff. Both propagating and evanescent modes enter the test. A residual
+  above ``midpoint_tolerance=3e-4`` triggers a new aperture solve at the
+  midpoint. Intervals wholly outside the measurement band use ten times
+  the tolerance.
 
 Set ``tracking_config={"midpoint_refinement": False}`` on ``EigenmodePort``
 to record the residuals without adding solves for interpolation error.
@@ -235,8 +236,9 @@ The overlap check stays active. ``max_solves`` limits additional adaptive
 and verification solves. Required initial frequencies do not use this
 budget. A loss of mode identity always stops the build.
 
-The launch and ``EigenmodeFieldOutput`` use the complete set of solved
-frequencies. S parameters remain on the original ``EigenmodeBand`` bins.
+The source evaluates the projected profiles at its padded FFT frequencies.
+``EigenmodeFieldOutput`` records the full solves. S parameters remain
+on the original ``EigenmodeBand`` bins.
 Each port's ``mode_tracking`` group records ``requested_frequencies``,
 ``adaptive_frequencies``, ``insertion_reasons`` and ``final_frequencies``
 in the results and the mode file. For N final frequencies, the N−1
@@ -379,8 +381,9 @@ requested mode and each column to a frequency.
   with zero waveform amplitude or zero study scale leave the isolated
   column available.
 * Inspect ``coefficient_valid_S`` or ``coefficient_valid_active_S`` before
-  using a ratio. Restrict power comparisons to ``power_wave_valid_S`` or
-  ``power_wave_valid_active_S``. The raw complex ``incident`` and
+  using a ratio. Interpret its squared magnitude as a power fraction only
+  where ``power_wave_valid_S`` or ``power_wave_valid_active_S`` is true.
+  The raw complex ``incident`` and
   ``outgoing`` spectra remain available on every channel.
 * For antenna normalisation, incident power uses the driven modes only.
   Accepted power includes all propagating channels and their cross terms.
@@ -394,11 +397,15 @@ from incident mode 2 into mode 1, and ``S[1]`` measures reflection into mode 2.
 Excite one port and one mode per run to build successive network columns.
 Read ``beta_rad_per_m`` for phase and attenuation, ``tracking_overlap`` for
 branch continuity, and ``coefficient_valid_S`` before interpreting a complex
-ratio. Use ``power_wave_valid_S`` when interpreting its squared magnitude as a
-power fraction. A lossy guide can have a well-defined complex reflection
-coefficient and appreciable reactive modal flux. At those frequencies use
-the complex coefficient for phase and amplitude comparisons. Leave out
-frequencies with a false power flag when reporting reflected power or gain.
+ratio.
+
+A propagating mode can carry both real and reactive power. Even in a
+lossless guide, two nonorthogonal polarisations can have complex cross
+power. In either case, ``power_wave_valid_S`` can be false while the
+full power matrix still gives a valid net flux. For
+:ref:`gain and efficiency <dgtd-ntff-power>`, check ``gain_valid`` and
+``realized_gain_valid`` in the far-field group's ``port_power`` data.
+
 The ``mode_impedance`` array reports the transverse field impedance in ohms.
 For a two-conductor TEM mode, ``line_impedance`` gives the circuit impedance
 used to renormalise coaxial reflection to a specified reference such as 50 Ω.

@@ -36,6 +36,14 @@ def test_tem_impedance_and_polarity():
             "f,fqd,fqd->", aperture.area * aperture.length**2 / 3, field.conj(), field
         )
         np.testing.assert_allclose(eta / norm, eta * np.log(2.3) / (2 * np.pi), rtol=0.008)
+        if previous is not None:
+            error, trial = aperture.ritz(previous, frame, [0], 4.5e9)
+            direct = aperture.track(aperture.solve(4.5e9, 2), previous)
+            voltage = aperture.terminal_voltages(direct)[0]
+            assert error < 1e-8
+            for profile, reference in zip(trial[0], direct.fields()):
+                expected = reference[0] * voltage.conjugate() / abs(voltage)
+                assert np.linalg.norm(profile-expected) < 1e-8 * np.linalg.norm(expected)
         previous = frame
 
 

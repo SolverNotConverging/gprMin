@@ -107,3 +107,11 @@ def test_vector_static_constraint_gpu_matches_cpu(backend, nu, nv):
     np.testing.assert_allclose(abs(device.Hv), abs(cpu.Hv), atol=1e-9)
     assert np.max(device.eigenpair_residuals) < 1e-9
     assert np.max(device.field_residuals) < 1e-9
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("shape", ["circular", "coax"])
+def test_projected_device_modes_across_cutoff(backend, shape):
+    from tests.fdfd_eigenmode_solver.test_fdfd_2d_mode_solver import _check_ritz_guide
+
+    _check_ritz_guide(shape, backend)

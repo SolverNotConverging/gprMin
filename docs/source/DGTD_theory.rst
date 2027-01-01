@@ -1687,6 +1687,28 @@ requested. A channel combining distinct roots can have a nonzero residual
 when fitted to a single propagation constant. The native residuals in
 ``modal_basis`` measure the accuracy of the eigenproblem solve.
 
+Broadband fields near cutoff
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The :ref:`local Rayleigh--Ritz projection <tracking-ritz-projection>`
+uses the mixed aperture unknowns :math:`(\mathbf E_t,w)`, where
+:math:`E_z=j\beta Lw`. These unknowns remain available even at a zero
+root. A line aperture uses its primary scalar field. At each excitation
+FFT frequency between anchors the solver evaluates the boundary and
+material laws, projects the aperture matrices and reconstructs the
+fields from the selected roots. A split pair contributes both native
+roots to the launch phase correction.
+
+For a pulse that spans cutoff, a propagating profile carries unit forward
+power. A purely evanescent profile has unit complex-power magnitude. This
+keeps the below-cutoff incident field measurable without counting it as
+transported power. Both scales use the conjugated Poynting integral.
+
+The DFT frequencies in ``EigenmodeBand`` are full aperture solves.
+At exact lossless cutoff the forward and backward fields coincide.
+The solver keeps a finite field for tracking and omits the channel from
+the reciprocal inverse and the incident power spectrum.
+
 Projection onto port channels
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -1746,8 +1768,15 @@ the transverse dimension. The residual criterion uses the full equations,
 
 .. math::
 
-   \frac{\|Ax-\lambda Bx\|_2}{\|Ax\|_2+|\lambda|\,\|Bx\|_2}
+   \frac{\|Ax-\lambda Bx\|_2}
+        {\max\{\|Ax\|_2+|\lambda|\,\|Bx\|_2,\,
+                    10^{-2}(k_0 L)^2\|Bx\|_2\}}
        \leq \mathrm{residual\_tolerance}.
+
+At cutoff both terms in the relative scale vanish. The second scale
+measures the remaining defect in units of squared effective index, as in
+the Yee test. The same scaling applies to projected fields between
+anchors, with ``midpoint_tolerance`` as the in-band threshold.
 
 The usual cutoff checks, weak Gauss diagnostics and mode tracking still
 apply. The port model assumes a uniform guide along the propagation axis.

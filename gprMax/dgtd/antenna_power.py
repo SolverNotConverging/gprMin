@@ -26,7 +26,9 @@ def _modal(port, identifier, frequencies):
     driven = np.flatnonzero(np.isin(modes, port.attrs.get("ExcitationModes", ())))
     a, b = (port[key][:][:, idx] for key in ("incident", "outgoing"))
     basis = port["power_basis_valid"][:][:, idx]
-    measured = port["power_wave_valid"][:][:, idx] & port["coefficient_valid"][:][:, idx]
+    # The full complex flux includes forward/backward interference in a
+    # lossy guide. Only a scalar |S|² interpretation needs power_wave_valid.
+    measured = port["coefficient_valid"][:][:, idx]
     matrix = port["power_matrix"][:][idx]
     cross = port["electric_cross_power_matrix"][:][idx]
     matrix_ok = port["power_matrix_valid"][:][idx]

@@ -223,6 +223,13 @@ requested frequency. When a gated or subcycled feed stores
 ``Vgenerator_applied``, the antenna and absorption calculations use
 the fine time steps in that history to include pulses between output samples.
 
+For a waveguide feed, DGTD evaluates the real Poynting flux from the
+total electric and magnetic fields. This retains interference between
+incident and reflected waves and cross terms between modes. In a
+two-port antenna driven at port 1, power that leaves through port 2
+reduces the net accepted power. Port 2 needs no separate excitation
+to measure the gain for this drive.
+
 By default, the gain calculation checks each terminal's wavelength
 resolution at the requested frequencies, including those between FFT
 bins. Setting ``spectrum_limit="nyquist"`` on a terminal disables this

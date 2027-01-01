@@ -30,7 +30,7 @@ def modal_envelopes(port, signals, dt):
     samples, profiles = port.drive_profiles
     for i, drive in enumerate(port.drives):
         coeff = profiles[i :: len(port.drives)]
-        frequencies = port.bank.launch_frequencies if hasattr(port, "bank") else port.tracking_frequencies
+        frequencies = port.bank.drive_frequencies if hasattr(port, "bank") else port.tracking_frequencies
         separate = list(drive_signals(samples, dt, frequencies, coeff, [drive]))
         yield launch_envelope(port.drive_factor, separate)
 

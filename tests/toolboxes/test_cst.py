@@ -5,6 +5,7 @@ import sqlite3
 import struct
 import zlib
 from importlib.util import find_spec
+from io import StringIO
 from xml.etree import ElementTree as xml
 
 import h5py
@@ -206,6 +207,8 @@ def test_text_model_history_validation_and_json_precedence(tmp_path):
 
 
 def test_history_to_scene(tmp_path):
+    from gprMax import NTFFAntennaPorts, NTFFFarField
+
     model = read_project(_project(tmp_path))
     assert model.band == (2e9, 3e9)
     assert model.mode_frequency == 2.5e9
@@ -224,6 +227,11 @@ def test_history_to_scene(tmp_path):
         return [obj for obj in _objects(scene) if isinstance(obj, DGTDVolumeDFT)]
 
     assert volumes() == []
+    objects = _objects(build_scene(model, points=5))
+    ports = next(obj for obj in objects if isinstance(obj, NTFFAntennaPorts))
+    pattern = next(obj for obj in objects if isinstance(obj, NTFFFarField))
+    assert ports.port_ids == ("port1",) and ports.transform_id == pattern.transform_id
+    assert {"directivity_dbi", "gain_dbi", "realized_gain_dbi"} <= set(pattern.outputs)
     model.monitors.update(e=("efield", 2.4e9), h=("hfield", 2.4e9), h2=("hfield", 2.5e9))
     (tetrahedral,) = volumes()
     assert tetrahedral.frequencies == (2.4e9, 2.5e9)
@@ -618,20 +626,149 @@ def test_project_results_use_the_project_directory(tmp_path, monkeypatch, copy):
     assert not output.with_name(output.stem + "_dgtd").exists()
 
 
-@pytest.mark.parametrize("existing", ["DGTD", "Result"])
-def test_existing_results_stop_before_the_solver(tmp_path, monkeypatch, existing):
-    from gprMax.toolboxes.cst import runner
+def test_output_options_in_help_and_command_line(tmp_path, capsys):
+    from gprMax.toolboxes.cst import __main__ as cli
 
+    with pytest.raises(SystemExit) as help_exit:
+        cli.main(["--help"])
+    assert help_exit.value.code == 0
+    message = capsys.readouterr().out
+    assert "--overwrite" in message and "antenna_1.cst" in message and "1%" in message
     source = _project(tmp_path)
+    for args in (["--inspect"], ["--output", "other.cst"]):
+        with pytest.raises(SystemExit) as conflict:
+            cli.main([str(source), "--overwrite", *args])
+        assert conflict.value.code == 2
+    assert not source.with_suffix("").exists()
+
+
+@pytest.mark.parametrize("existing", ["DGTD", "Result"])
+def test_existing_results_get_numbered_project_pairs(tmp_path, monkeypatch, capsys, existing):
+    from gprMax.toolboxes.cst import __main__ as cli, runner
+
+    source = _project(tmp_path).rename(tmp_path / "test.model.cst")
     directory = source.with_suffix("") / existing
     directory.mkdir(parents=True)
     saved = directory / "saved"
     saved.write_bytes(b"keep")
-    monkeypatch.setattr(runner.g, "run", lambda **kwargs: pytest.fail("started solver"))
-    with pytest.raises(FileExistsError, match=existing):
-        runner.run_project(source)
+    (tmp_path / "test.model_1.cst").write_bytes(b"other")
+    (tmp_path / "test.model_2").mkdir()
+
+    def solve(*, outputfile, **kwargs):
+        _modes(outputfile.with_name("cst.modes.h5"))
+
+    monkeypatch.setattr(runner.g, "run", solve)
+    monkeypatch.setattr("sys.stdin", StringIO("\ninvalid\n2\n"))
+    cli.main([str(source), "--modes-only"])
+    message = capsys.readouterr().out
+    assert f"1. Overwrite Result and DGTD in {source.with_suffix('')}" in message
+    assert f"2. Save as {tmp_path / 'test.model_3.cst'}" in message
+    assert "3. Exit" in message and message.count("Choose 1, 2 or 3") == 3
+    assert f"Open {tmp_path / 'test.model_3.cst'} in CST." in message
+    assert runner.run_project(source, modes_only=True, overwrite=False) == tmp_path / "test.model_4.cst"
+    for suffix in (3, 4):
+        copy = tmp_path / f"test.model_{suffix}.cst"
+        assert copy.read_bytes() == source.read_bytes()
+        assert (copy.with_suffix("") / "DGTD/cst.modes.h5").is_file()
+        assert (copy.with_suffix("") / "Result/Model.res").is_file()
+    assert (tmp_path / "test.model_1.cst").read_bytes() == b"other"
+    assert not any((tmp_path / "test.model_2").iterdir())
     assert saved.read_bytes() == b"keep"
     assert list(source.with_suffix("").iterdir()) == [directory]
+
+
+@pytest.mark.parametrize("reply", ["3\n", ""])
+def test_exit_before_meshing_and_leave_results_alone(tmp_path, monkeypatch, capsys, reply):
+    from gprMax.toolboxes.cst import __main__ as cli, runner
+
+    source = _project(tmp_path)
+    root = source.with_suffix("")
+    (root / "Result").mkdir(parents=True)
+    saved = root / "Result/old"
+    saved.write_text("keep")
+    monkeypatch.setattr(runner, "build_scene", lambda *a, **kw: pytest.fail("started meshing"))
+    monkeypatch.setattr("sys.stdin", StringIO(reply))
+    cli.main([str(source)])
+    message = capsys.readouterr().out
+    assert "Run cancelled" in message and "Open " not in message
+    assert saved.read_text() == "keep"
+    assert set(tmp_path.iterdir()) == {source, root}
+    assert list(root.iterdir()) == [root / "Result"]
+
+
+def test_inspect_skips_existing_results_prompt(tmp_path, monkeypatch, capsys):
+    from gprMax.toolboxes.cst import __main__ as cli
+
+    source = _project(tmp_path)
+    (source.with_suffix("") / "DGTD").mkdir(parents=True)
+    monkeypatch.setattr("builtins.input", lambda *args: pytest.fail("unexpected prompt"))
+    cli.main([str(source), "--inspect"])
+    assert json.loads(capsys.readouterr().out)["excitation_plan"]
+
+
+@pytest.mark.parametrize("failure", [None, "solve", "export", "install"])
+def test_overwrite_replaces_only_completed_results(tmp_path, monkeypatch, failure):
+    from pathlib import Path
+
+    from gprMax.toolboxes.cst import __main__ as cli, runner
+
+    source = _project(tmp_path)
+    original = source.read_bytes()
+    root = source.with_suffix("")
+    for name in ("Result", "DGTD", "Model"):
+        (root / name).mkdir(parents=True)
+        (root / name / "old").write_text(name)
+    (root / "notes.txt").write_text("keep")
+
+    def solve(*, outputfile, **kwargs):
+        assert (root / "Result/old").is_file() and (root / "DGTD/old").is_file()
+        if failure == "solve":
+            raise RuntimeError("solve failed")
+        _modes(outputfile.with_name("cst.modes.h5"))
+
+    def fail_export(*args, **kwargs):
+        raise RuntimeError("export failed")
+
+    rename = Path.rename
+
+    def fail_install(path, target):
+        if target == root / "Result" and (path / "Model.res").exists():
+            raise PermissionError("install failed")
+        return rename(path, target)
+
+    monkeypatch.setattr(runner.g, "run", solve)
+    if failure == "export":
+        monkeypatch.setattr(runner, "_publish", fail_export)
+    if failure == "install":
+        monkeypatch.setattr(Path, "rename", fail_install)
+    if failure:
+        with pytest.raises((RuntimeError, PermissionError), match=f"{failure} failed"):
+            runner.run_project(source, modes_only=True, overwrite=True)
+        for name in ("DGTD", "Result"):
+            assert (root / name / "old").read_text() == name
+    else:
+        monkeypatch.setattr("sys.stdin", StringIO("1\n"))
+        cli.main([str(source), "--modes-only"])
+        assert (root / "DGTD/cst.modes.h5").is_file()
+        assert (root / "Result/Model.res").is_file()
+        assert not (root / "DGTD/old").exists() and not (root / "Result/old").exists()
+    assert source.read_bytes() == original
+    assert (root / "Model/old").read_text() == "Model"
+    assert (root / "notes.txt").read_text() == "keep"
+    assert {item.name for item in root.iterdir()} == {"DGTD", "Result", "Model", "notes.txt"}
+
+
+def test_overwrite_rejects_files_in_place_of_directories(tmp_path, monkeypatch):
+    from gprMax.toolboxes.cst import runner
+
+    source = _project(tmp_path)
+    saved = source.with_suffix("") / "Result"
+    saved.parent.mkdir()
+    saved.write_text("keep")
+    monkeypatch.setattr(runner.g, "run", lambda **kwargs: pytest.fail("started solver"))
+    with pytest.raises(FileExistsError, match="Result"):
+        runner.run_project(source, overwrite=True)
+    assert saved.read_text() == "keep"
 
 
 @pytest.mark.parametrize("preset", (*DGTDMesh.presets, "very_coarse", "very-fine"))
@@ -734,13 +871,21 @@ def test_publish_mode_grid_and_complex_signal(tmp_path):
     finally:
         db.close()
     assert struct.unpack("<3Q6d", blob) == (2, 8, 16, 2, 3, 0.1, -0.3, 0.5, 0.25)
-    for existing in (target, source):
-        with pytest.raises(FileExistsError):
-            publish(source, existing, modes=modes)
+    assert publish(source, target, modes=modes) == tmp_path / "copy_1.cst"
+    assert (tmp_path / "copy_1/Result/Model.res").is_file()
+    assert (result / "Storage.sdb").is_file()
     # A loose result folder without its .cst file can still hold valuable data.
     (tmp_path / "partial").mkdir()
-    with pytest.raises(FileExistsError):
-        publish(source, tmp_path / "partial.cst", modes=modes)
+    assert publish(source, tmp_path / "partial.cst", modes=modes) == tmp_path / "partial_1.cst"
+    assert not any((tmp_path / "partial").iterdir())
+    # A fresh export replaces only the viewer files, even when reading
+    # the solver files in the same project.
+    stored = tmp_path / "copy/DGTD/cst.modes.h5"
+    stored.parent.mkdir()
+    _modes(stored)
+    assert publish(target, overwrite=True, modes=stored) == target
+    assert stored.is_file() and (result / "Model.res").is_file()
+    assert not (result / "Storage.sdb").exists()
 
 
 @pytest.mark.parametrize("active", [False, True])
@@ -1410,6 +1555,46 @@ End With
     assert excitation_plan(model) == [dict(kind="independent", channels=[(1, 1), (2, 1)])]
     model.excitations = [("1", "1"), ("pair", "1")]
     assert [case["kind"] for case in excitation_plan(model)] == ["independent", "combination"]
+
+
+@pytest.mark.parametrize("reactance", [0.25, -0.25])
+def test_cst_gain_uses_complex_flux_at_both_ports(tmp_path, reactance):
+    from gprMax.dgtd.antenna_power import port_metrics
+    from gprMax.dgtd.modal_results import modal_power_matrices
+    from gprMax.ntff.interface import write_port_metrics
+    from gprMax.toolboxes.cst.farfield import antenna_ports, antenna_powers
+
+    model = read_project(_project(tmp_path))
+    model.ports[2] = model.ports[1]
+    with h5py.File(tmp_path / "lossy.h5", "w") as f:
+        for n, a, b in [(1, 2.0, 1j), (2, 0.0, 0.5)]:
+            port = f.create_group(f"eigenmode_ports/port{n}")
+            port.attrs.update(ModeIndices=[1], ExcitationModes=[1] if n == 1 else [])
+            port["frequency"] = [2.75e9]
+            port["incident"], port["outgoing"] = [[a]], [[b]]
+            carrying = np.ones((1, 1), bool)
+            cross = np.array([[[1 + 1j * reactance]]])
+            matrix, valid = modal_power_matrices(cross, carrying, [])
+            port["power_matrix"], port["power_matrix_valid"] = matrix, valid
+            port["electric_cross_power_matrix"] = cross
+            port["coefficient_valid"] = port["power_basis_valid"] = carrying
+            port["incident_valid"] = [[n == 1]]
+            port["power_wave_valid"] = [[False]]
+        radiation = f.create_group("radiation")
+        radiation["frequencies"] = [2.75e9]
+        radiation["far_field/pattern/radiated_power"] = [3.0]
+        powers = antenna_powers(model, radiation)
+        # Source interference changes sign with reactance. The unexcited
+        # port removes 0.25 W and symmetry doubles all port powers.
+        np.testing.assert_allclose(powers["Accepted"], [(3 - 4 * reactance - 0.25) / 4])
+        np.testing.assert_allclose(powers["Stimulated"], [1.0])
+        np.testing.assert_allclose(powers["Radiated"], [3 / 8])
+        # Native NTFF has already included symmetry and the passive port.
+        metrics = port_metrics(f, antenna_ports(model), [2.75e9], image_count=2)
+        write_port_metrics(radiation["far_field/pattern"], metrics, mask_dtype=bool)
+        exported = antenna_powers(model, radiation)
+        for key in powers:
+            np.testing.assert_allclose(exported[key], powers[key])
 
 
 def test_cst_power_signals_and_missing_modal_bins(tmp_path):

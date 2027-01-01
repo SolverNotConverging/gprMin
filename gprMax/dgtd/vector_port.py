@@ -10,7 +10,7 @@ from gprMax.eigenmode_config import EigenmodeTrackingConfig
 from .geometry import face_lifts, geometry_basis
 from .modal_drives import launch_samples, study_bank
 from .modal_drives import drive_signals as _drive_signals
-from .modal_refinement import ModalBank
+from .modal_refinement import ModalBank, reciprocal_inverse
 from .native_pml import NativePML
 from .native_ports import _lift, _Projection, _row, mode_indices
 from .port_projection import trace_projection
@@ -301,7 +301,7 @@ def _factor_rows(rows):
     return independent, coeff[:n] + 1j * coeff[n:], r[:rank, :rank].copy()
 
 
-def _power_and_duals(e, h, mass):
+def _power_and_duals(e, h, mass, cutoff=None):
     """Normalize traces and construct the reciprocal (unconjugated) modal projectors."""
 
     def reaction(a, b):
@@ -310,24 +310,26 @@ def _power_and_duals(e, h, mass):
         )
 
     flux = reaction(e, h.conj()).diagonal().copy()
-    transporting = flux.real > 1e-7 * abs(flux)
+    if cutoff is None:
+        cutoff = np.zeros(len(flux), dtype=bool)
+    transporting = ~cutoff & (flux.real > 1e-7 * abs(flux))
     norm = np.sqrt(0.5 * np.where(transporting, flux.real, abs(flux)))
+    norm[cutoff] = 1.
     if np.any(norm <= 0) or not np.isfinite(norm).all():
         raise ValueError("Singular modal flux near cutoff; move the port frequency")
     e, h = e / norm[:, None, None, None], h / norm[:, None, None, None]
     gram = reaction(e, h)
-    if np.linalg.cond(gram) > 1e10:
-        raise ValueError(
-            "Ill-conditioned reciprocal port basis; refine the aperture or move the frequency"
-        )
-    inverse = np.linalg.inv(gram)
+    inverse = reciprocal_inverse(gram, cutoff)
     # V_j = integral Eobs x Hdual_j, I_j = integral Edual_j x Hobs.
     hdual = np.einsum("ji,ifqd->jfqd", inverse.T, h)
     edual = np.einsum("ji,ifqd->jfqd", inverse, e)
     edual, hdual = (edual[..., ::-1] * [-1, 1], hdual[..., ::-1] * [1, -1])
     power = reaction(e, h.conj())
     diagonal = np.diag(power)
-    impedance = np.einsum("mfqd,mfqd->m", e.conj(), mass @ e) / diagonal.conj()
+    impedance = np.divide(
+        np.einsum("mfqd,mfqd->m", e.conj(), mass @ e), diagonal.conj(),
+        where=~cutoff, out=np.full_like(diagonal, np.nan),
+    )
     orthogonal = np.max(abs(power - np.diag(diagonal)), axis=1) < 1e-6 * abs(diagonal)
     valid_power = transporting & orthogonal & (abs(diagonal.imag) < 1e-6 * abs(diagonal))
     return e, h, hdual, edual, impedance, valid_power
@@ -545,7 +547,6 @@ class VectorPort:
             for field in frame.fields():
                 field *= phase[:, None, None, None]
             frame.transform *= phase[None, :]
-            frame.electric_dofs *= phase[None, :]
             return frame
 
         self.bank = study_bank(
@@ -566,10 +567,11 @@ class VectorPort:
             # the power test. A one-channel output still needs the full span.
             width = max([ntrack] + [max(g) + 1 for g in frame.groups if min(g) < ntrack])
             E, H, dual_h, dual_e, z, power = _power_and_duals(
-                frame.electric[:width], frame.magnetic[:width], mass
+                frame.electric[:width], frame.magnetic[:width], mass, frame.beta[:width] == 0
             )
             norm = np.linalg.norm(frame.electric[:width].reshape(width, -1), axis=1)
-            norm /= np.linalg.norm(E.reshape(width, -1), axis=1)
+            norm = np.divide(norm, np.linalg.norm(E.reshape(width, -1), axis=1),
+                             out=np.ones(width), where=frame.beta[:width] != 0)
             frame.transform[:, :width] /= norm[None, :]
             if capture or hz in freq:
                 # Both the field export and the projected waves report power
@@ -620,7 +622,10 @@ class VectorPort:
                 # with the squared terminal voltage to obtain the line impedance.
                 electric = frame.electric[selection]
                 norm = np.einsum("mfqd,mfqd->m", electric.conj(), mass @ electric).real
-                line_impedances.append(abs(volts[selection]) ** 2 * z[selection] / norm)
+                line_impedances.append(np.divide(
+                    abs(volts[selection]) ** 2 * z[selection], norm,
+                    where=norm != 0, out=np.full(len(selection), np.nan, complex),
+                ))
                 beta.append(frame.beta[selection])
                 overlap.append(frame.overlap[selection])
                 impedance.append(z[selection])
@@ -632,15 +637,23 @@ class VectorPort:
                         rows.append(
                             _row(nodes[:, :, None] + offset + axes, mass @ weights, state.size)
                         )
-            if self.bank.constant and hz != self.bank.launch_frequencies[0]:
-                continue
-            for drive in self.drives:
-                m = drive.mode - 1
-                if frame.propagating[m]:
-                    e, h = _launch_channel(frame, E, H, m, self.launch_offset)
-                else:
-                    e, h = np.zeros_like(E[m]), np.zeros_like(H[m])
-                sheets.append(_sheet_lift(op, axes, direction, sign, launches, e, h, rhs.size))
+        if samples is not None and not fields_only:
+            for frame, profiles in self.bank.launch(fem, samples, dt, self.drives, self.launch_offset):
+                if frame is not None:
+                    e0, h0 = frame.electric, frame.magnetic
+                    flux = np.diag(_flux(fem, e0, h0))
+                    scale = np.where(frame.propagating, flux.real, abs(flux))
+                    norm = np.sqrt(np.where(frame.beta != 0, scale, 1.))[:, None, None, None]
+                    E, H = e0 / norm, h0 / norm
+                for drive in self.drives:
+                    m = drive.mode - 1
+                    if profiles is not None:
+                        e, h = profiles[m]
+                    elif frame.beta[m] != 0:
+                        e, h = _launch_channel(frame, E, H, m, self.launch_offset)
+                    else:
+                        e, h = np.zeros_like(E[m]), np.zeros_like(H[m])
+                    sheets.append(_sheet_lift(op, axes, direction, sign, launches, e, h, rhs.size))
         self.bank.frames.clear()
         if fields_only:
             return
@@ -669,7 +682,7 @@ class VectorPort:
                 self.plot_samples = samples
             if len(self.drives) > 1:
                 self.drive_profiles = samples, coeff
-            signals = _drive_signals(samples, dt, self.bank.launch_frequencies, coeff, self.drives)
+            signals = _drive_signals(samples, dt, self.bank.drive_frequencies, coeff, self.drives)
             for row, drive_samples in zip(basis, signals):
                 self.lifts.append((_lift(backend, rhs, row), drive_samples))
 
@@ -713,4 +726,5 @@ class VectorPort:
     def spectra(self, dt, count=None):
         measured = self.projection.spectrum(self.band.dft_frequencies, dt, stop=count)
         v, i = np.einsum("fmvr,fr->vmf", self.coeff, measured)
-        return v, i, (v + i) / 2, (v - i) / 2, np.isfinite(v) & np.isfinite(i), self.impedance
+        valid = np.isfinite(v) & np.isfinite(i) & (self.beta != 0)
+        return v, i, (v + i) / 2, (v - i) / 2, valid, self.impedance

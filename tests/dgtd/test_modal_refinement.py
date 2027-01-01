@@ -14,6 +14,7 @@ from gprMax.dgtd.modal_refinement import ModalBank, initial_frequencies, spectra
 from gprMax.dgtd.native_ports import NativePorts
 from gprMax.dgtd.port_tracking import _assign
 from gprMax.dgtd.ports2d import _solve_band
+from gprMax.dgtd.vector_port import _launch_channel, _power_and_duals
 from gprMax.eigenmode_config import EigenmodeBandSpec, EigenmodeTrackingConfig
 from gprMax.eigenmode_tracking import _assign_step, _tracking_vectors
 from gprMax.mode2d import mode2d_geometry
@@ -57,14 +58,10 @@ def test_matching_agrees_with_yee(correlation):
     assert (assigned[0] < 0) == (correlation**2 < config.tracking_overlap)
 
 
-@pytest.mark.parametrize("settings,native,worst", [
-    (None, 7, 2.826e-4),
-    ({}, 7, 2.826e-4),
-    (EigenmodeTrackingConfig(), 7, 2.826e-4),
-    ({"midpoint_refinement": False}, 3, 1.4852e-3),
-    ({"midpoint_tolerance": 1e-2}, 3, 1.4852e-3),
+@pytest.mark.parametrize("settings", [
+    None, {}, EigenmodeTrackingConfig(), {"midpoint_refinement": False}, {"midpoint_tolerance": 1e-2},
 ])
-def test_wr90_midpoint_is_not_an_eigensolve(monkeypatch, settings, native, worst):
+def test_wr90_midpoint_is_not_an_eigensolve(monkeypatch, settings):
     fem = rectangle(6, 3, order=2)
     band = EigenmodeBandSpec("wr90", 9e9, 10e9, 3)
     solve = fem.solve
@@ -79,16 +76,25 @@ def test_wr90_midpoint_is_not_an_eigensolve(monkeypatch, settings, native, worst
 
     monkeypatch.setattr(fem, "solve", count)
     bank = ModalBank(fem, {"tracking_config": settings}, band, np.array([0]), 3, align)
-    assert len(calls) == len(set(calls)) == native == bank.native_count
-    assert len(bank.errors) == native - 1
-    assert max(bank.errors) == pytest.approx(worst, rel=2e-4)
+    low, high = bank.frames[9e9], bank.frames[9.5e9]
+    _, trial = fem.ritz(low, high, [0], 9.25e9)
+    assert len(calls) == len(set(calls)) == 3 == bank.native_count
+    assert len(bank.errors) == 2 and max(bank.errors) < 1e-9
     assert min(f.overlap[0] for f in bank.frames.values()) > 0.998
     np.testing.assert_array_equal(band.dft_frequencies, [9e9, 9.5e9, 10e9])
-    if native == 3:
-        # A separate solved midpoint is an oracle, never part of the trial.
-        truth = solve(9.25e9, 3).beta[0] / 9.25e9
-        trial = np.mean([bank.frames[f].beta[0] / f for f in (9e9, 9.5e9)])
-        assert abs((trial - truth) / truth) == pytest.approx(0.0014841, rel=1e-4)
+    truth = align(solve(9.25e9, 3), low)
+    for field, direct in zip(trial[0], truth.fields()):
+        np.testing.assert_allclose(field, direct[0], atol=1e-8, rtol=1e-8)
+
+
+def test_loaded_guide_still_refines_when_the_trial_space_is_insufficient():
+    fem = rectangle(4, 2, order=2, loaded=True)
+    band = EigenmodeBandSpec("loaded", 6e9, 7e9, 3)
+    options = {"tracking_config": {"midpoint_tolerance": 5e-5}}
+    bank = ModalBank(fem, options, band, np.array([0]), 3, lambda f, last: fem.track(f, last))
+    assert "residual" in bank.reasons
+    assert max(bank.errors) <= 5e-5
+    np.testing.assert_array_equal(band.dft_frequencies, [6e9, 6.5e9, 7e9])
 
 
 @pytest.mark.parametrize("family,mode", [("TM", 0), ("TE", 1)])
@@ -99,11 +105,14 @@ def test_line_maxwell_checks(family, mode):
     )
     band = EigenmodeBandSpec("line", 9e9, 10e9, 3)
     bank = _solve_band(fem, {"tracking_config": {"extra_candidates": 0}}, band, np.array([mode]), 0)
-    assert bank.native_count == 7
+    assert bank.native_count == 3
     assert max(bank.errors) < bank.config.midpoint_tolerance
     assert np.all(bank.tested)
     frame = bank.frames[9e9]
-    assert fem.midpoint_residual(frame, frame, [mode]) < 1e-9
+    _, profiles = fem.ritz(frame, bank.frames[9.5e9], [mode], 9.25e9)
+    truth = fem.solve(9.25e9, mode + 1)
+    for field, direct in zip(profiles[mode], (truth.electric, truth.magnetic)):
+        np.testing.assert_allclose(field, direct[mode], atol=1e-8, rtol=1e-8)
 
 
 def test_cutoff_and_lossy_rim():
@@ -111,14 +120,73 @@ def test_cutoff_and_lossy_rim():
         return ModalBank(fem, {}, band, np.array([0]), 3, lambda f, last: fem.track(f, last))
 
     cutoff = solve(rectangle(4, 2, order=2), EigenmodeBandSpec("cutoff", 6e9, 7e9, 3))
-    assert not np.any(cutoff.tested)
-    assert np.isnan(cutoff.errors).all()
+    assert np.all(cutoff.tested) and max(cutoff.errors) < 1e-9
+    assert cutoff.native_count == 3
+    assert not cutoff.frames[6e9].propagating[0] and cutoff.frames[7e9].propagating[0]
     lossy = solve(
         rectangle(4, 2, order=2, lossy=True, resistance=0.02),
         EigenmodeBandSpec("loss", 9e9, 10e9, 3),
     )
     assert np.all(lossy.tested)
     assert 0 < max(lossy.errors) < lossy.config.midpoint_tolerance
+
+
+@pytest.mark.parametrize("line", [True, False])
+def test_crossing_interval_preserves_reactive_launch(line):
+    """Do not turn a tracked evanescent incident spectrum into a hard stop."""
+    from gprMax.dgtd.port_tracking import _flux
+
+    if line:
+        x = np.linspace(0., 0.02286, 17)
+        fem = LineApertureFEM(np.column_stack((x[:-1], x[1:])), (epsilon_0, mu_0),
+                              mode2d_geometry("2D TMz"), 2)
+        low = fem.solve(6e9, 1)
+        high = fem.track(low, fem.solve(7e9, 1))
+    else:
+        fem = rectangle(4, 2, order=2)
+        low = fem.track(fem.solve(6e9, 3))
+        high = fem.track(fem.solve(7e9, 3), low)
+    assert not low.propagating[0] and high.propagating[0]
+    for hz in (6.4e9, 6.7e9):
+        _, profiles = fem.ritz(low, high, [0], hz)
+        e, h = profiles[0]
+        if line:
+            flux = -0.5 * np.vdot(h, fem.mass @ e[..., None])
+        else:
+            flux = _flux(fem, e[None], h[None])[0, 0]
+        assert abs(flux) == pytest.approx(1.)
+        assert flux.real == pytest.approx(float(hz > 6.6e9), abs=1e-8)
+
+
+def test_lossless_cutoff_is_a_reference_but_has_no_reciprocal_wave():
+    fem = rectangle(4, 2, order=2)
+    low = fem.track(fem.solve(6e9, 3))
+    # Use the discrete cutoff to avoid relying on the mesh dispersion error.
+    fc = np.sqrt(6e9**2 - (low.beta[0] * c / (2 * np.pi))**2).real
+    frame = fem.track(fem.solve(fc, 3), low)
+    assert frame.beta[0] == 0 and not frame.propagating[0]
+    assert frame.channel_residual[0] < 1e-8
+    e, h, dh, de, z, valid = _power_and_duals(
+        frame.electric, frame.magnetic, fem.mass, frame.beta == 0
+    )
+    assert np.isfinite([e, h, dh, de]).all()
+    assert not valid[0] and np.isnan(z[0]) and not dh[0].any() and not de[0].any()
+    assert dh[1].any() and de[1].any()
+
+
+def test_copper_rim_cutoff_inside_measurement_band():
+    fem = rectangle(4, 2, order=2, resistance=0.02)
+    band = EigenmodeBandSpec("rim", 6e9, 7e9, 3)
+    bank = ModalBank(fem, {}, band, np.array([0]), 3, lambda f, last: fem.track(f, last))
+    assert bank.native_count == 3
+    low, high = bank.frames[6.5e9], bank.frames[7e9]
+    assert (low.beta[0]**2).real < 0 < (high.beta[0]**2).real
+    for f in (6.556e9, 6.557e9, 6.558e9):
+        error, profiles = fem.ritz(low, high, [0], f)
+        assert error < bank.config.midpoint_tolerance
+        direct = fem.track(fem.solve(f, 3), low)
+        for field, ref in zip(profiles[0], direct.fields()):
+            assert np.linalg.norm(field-ref[0]) < 1e-4 * np.linalg.norm(ref[0])
 
 
 def test_drive_guard_below_cutoff_preserves_wr90_measurement_phase():
@@ -136,7 +204,14 @@ def test_rotated_pair_requires_unrequested_partner():
     fem = _port(*_rings(8, jitter=0.00023), symmetry="C16v")
     frame = fem.track(fem.solve(14e9, 4), mode_polarizations="y", requested_modes=(1,))
     assert (0, 1) in frame.groups and not frame.is_eigenmode[0]
-    assert fem.midpoint_residual(frame, frame, np.array([0])) < 1e-8
+    low = fem.track(fem.solve(13.8e9, 4), mode_polarizations="y", requested_modes=(1,))
+    high = fem.track(fem.solve(14.2e9, 4), low, mode_polarizations="y", requested_modes=(1,))
+    error, profiles = fem.ritz(low, high, [0], 14e9, offset=0.02)
+    assert error < 1e-8 and set(profiles) == {0, 1}
+    for mode in (0, 1):
+        direct = _launch_channel(frame, frame.electric, frame.magnetic, mode, 0.02)
+        for field, reference in zip(profiles[mode], direct):
+            assert np.linalg.norm(field-reference) < 1e-8 * np.linalg.norm(reference)
 
 
 def test_overlap_recovery_realigns_cached_native_upper():
@@ -201,7 +276,7 @@ def test_one_wr90_bank_for_drive_fields_and_three_s_bins(monkeypatch, tmp_path):
     frequencies = source.tracking_frequencies
     assert len(calls) == len(frequencies) == len(set(calls))
     assert frequencies[0] < 9e9 and frequencies[-1] > 10e9
-    assert len(frequencies[(frequencies >= 9e9) & (frequencies <= 10e9)]) == 7
+    assert len(frequencies[(frequencies >= 9e9) & (frequencies <= 10e9)]) == 3
     with h5py.File(tmp_path / "basis.modes.h5") as fields:
         group = fields["ports/1"]
         np.testing.assert_array_equal(group["frequencies"], frequencies)

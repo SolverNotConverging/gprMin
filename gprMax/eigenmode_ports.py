@@ -563,14 +563,7 @@ class EigenmodePortMonitor:
         return supported
 
     def _nondegenerate_reference_mask(self, frequencies, mode_position):
-        """Reject a DFT bin only when a solved anchor identifies exact cutoff.
-
-        A tracked evanescent reference basis can provide generalized modal
-        coefficients below cutoff, but sparse anchors cannot locate cutoff
-        between solves. Only a matching raw anchor whose solved effective
-        index is zero to the mode solver's branch tolerance is treated as the
-        forward/backward degeneracy at exact cutoff.
-        """
+        """Exclude exact cutoff at solved anchors. Projected bins are checked in prepare()."""
 
         frequencies = np.asarray(frequencies, dtype=np.float64)
         supported = np.ones(frequencies.shape, dtype=bool)
@@ -764,8 +757,12 @@ class EigenmodePortMonitor:
         impedance = float(em_consts["z0"])
         speed = float(em_consts.get("c", config.SimulationConfig.em_consts["c"]))
 
+        from .eigenmode_ritz_yee import profiles
+
         for frequency_index in range(nf):
+            projected = profiles(self.owner, grid, nominal_frequency[frequency_index], range(nm))
             for mode_position in range(nm):
+                trial = projected.get(mode_position)
                 from_power_bank = bool(uses_power_bank[mode_position, frequency_index])
                 mode_weights = (
                     power_weights[mode_position]
@@ -782,6 +779,13 @@ class EigenmodePortMonitor:
                     operator_neff = np.sum(
                         weights * self.anchor_operator_neff[:, mode_position]
                     )
+                if trial is not None:
+                    phase_neff = trial.neff
+                    operator_neff = trial.operator_neff
+                    self.power_basis_valid[mode_position, frequency_index] = trial.active
+                    self.reference_basis_valid[mode_position, frequency_index] = (
+                        abs(trial.neff) > NEFF_CUTOFF_TOLERANCE
+                    )
                 beta, resolved = modal_propagation(
                     float(self.frequency[frequency_index]),
                     phase_neff,
@@ -796,30 +800,33 @@ class EigenmodePortMonitor:
                 )
                 self.power_basis_valid[mode_position, frequency_index] &= bool(resolved)
                 uses_power_basis = bool(self.power_basis_valid[mode_position, frequency_index])
-                anchor_scale = (
-                    np.ones(self.anchor_frequencies.size, dtype=np.float64)
-                    if from_power_bank
-                    else reference_anchor_scale[:, mode_position]
-                )
-                electric = []
-                magnetic = []
-                for component in range(3):
-                    electric.append(
-                        sum(
-                            mode_weights[anchor, frequency_index]
-                            * anchor_scale[anchor]
-                            * self.anchor_e[anchor][mode_position][component]
-                            for anchor in range(self.anchor_frequencies.size)
-                        )
+                if trial is not None:
+                    electric, magnetic = trial.electric, trial.magnetic
+                else:
+                    anchor_scale = (
+                        np.ones(self.anchor_frequencies.size, dtype=np.float64)
+                        if from_power_bank
+                        else reference_anchor_scale[:, mode_position]
                     )
-                    magnetic.append(
-                        sum(
-                            mode_weights[anchor, frequency_index]
-                            * anchor_scale[anchor]
-                            * self.anchor_h[anchor][mode_position][component]
-                            for anchor in range(self.anchor_frequencies.size)
+                    electric = []
+                    magnetic = []
+                    for component in range(3):
+                        electric.append(
+                            sum(
+                                mode_weights[anchor, frequency_index]
+                                * anchor_scale[anchor]
+                                * self.anchor_e[anchor][mode_position][component]
+                                for anchor in range(self.anchor_frequencies.size)
+                            )
                         )
-                    )
+                        magnetic.append(
+                            sum(
+                                mode_weights[anchor, frequency_index]
+                                * anchor_scale[anchor]
+                                * self.anchor_h[anchor][mode_position][component]
+                                for anchor in range(self.anchor_frequencies.size)
+                            )
+                        )
                 if uses_power_basis:
                     power = float(np.real(self.owner._modal_cross_power(electric, magnetic, grid)))
                     if not np.isfinite(power) or power <= 1e-12:

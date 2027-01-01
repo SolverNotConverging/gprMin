@@ -19,10 +19,10 @@ def _check_refined_anchors(port, *, explicit=None):
     added = tracking["adaptive_frequencies"][:]
     if explicit is None:
         assert port.attrs["RequestedAnchorPolicy"] == "auto"
-        assert added.size > 0
+        assert tracking["unresolved_interval_modes"].size == 0
     else:
         np.testing.assert_array_equal(requested, explicit)
-    np.testing.assert_array_equal(port.attrs["AnchorFrequencies"], np.union1d(requested, added))
+    np.testing.assert_array_equal(port.attrs["CandidateAnchorFrequencies"], np.union1d(requested, added))
 
 
 @pytest.mark.integration
@@ -64,11 +64,11 @@ def test_wr90_broadband_reference(tmp_path, options, limit_db, record_property):
                 assert np.all(np.isfinite(port[name][:]))
             if not options:
                 diagnostics = port["mode_tracking"]
-                assert diagnostics["adaptive_frequencies"].size > 0
+                _check_refined_anchors(port)
                 assert diagnostics["unresolved_interval_modes"].size == 0
                 assert np.all(diagnostics["numerical_valid"][:])
                 residuals = diagnostics["midpoint_residuals"][:]
-                # A guard below cutoff has no power-normalized interpolation.
+                # Only intervals with two tracked references can be tested.
                 tested = ~np.isnan(residuals)
                 assert tested.any()
                 assert np.all(residuals[tested] <= diagnostics["midpoint_tolerances"][:][tested])
@@ -262,3 +262,28 @@ def test_circular_hash_models_preserve_pec_wall_samples(tmp_path, monkeypatch, m
             hide_progress_bars=True,
             log_level=40,
         )
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_evanescent_transmission_uses_the_incident_field_below_cutoff(tmp_path):
+    """A spectral hole in the source makes these bins depend on record leakage."""
+    from scipy.constants import c
+
+    from examples.features.eigenmode_ports.example_6_near_cutoff.near_cutoff import build_scene
+
+    path = tmp_path / "cutoff"
+    gprMax.run(scenes=[build_scene()], outputfile=path, hide_progress_bars=True, log_level=40)
+    with h5py.File(path.with_suffix(".h5")) as output:
+        port = output["eigenmode_ports/port2"]
+        f = port["frequency"][:].astype(float)
+        below = f < c / (2 * 0.006)
+        assert below.sum() == 7
+        np.testing.assert_array_equal(port["power_wave_valid_S"][0], ~below)
+        assert port["coefficient_valid_S"][0].all()
+        decay = np.sqrt((np.pi / 0.006)**2 - (2 * np.pi * f[below] / c)**2)
+        measured = port["S"][0, below]
+        expected = np.exp(-0.012 * decay)
+        assert np.all(np.diff(abs(measured)) > 0)
+        assert max(abs(20 * np.log10(abs(measured) / expected))) < 0.3
+        assert max(abs(np.angle(measured, deg=True))) < 1.

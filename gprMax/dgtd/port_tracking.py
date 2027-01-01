@@ -1,6 +1,7 @@
 """Continue native roots and choose power-normalized DG port channels."""
 
 import numpy as np
+from scipy.constants import c
 from scipy.optimize import linear_sum_assignment
 
 from gprMax.eigenmode_tracking import (
@@ -11,7 +12,7 @@ from gprMax.eigenmode_tracking import (
     normalize_polarizations,
 )
 
-from .modal_refinement import assign_profiles, spectral_groups, tracking_vectors
+from .modal_refinement import assign_profiles, pencil_error, spectral_groups, tracking_vectors
 from .port_characters import channel_characters
 
 
@@ -155,16 +156,14 @@ def _align(fem, frame, ids, harmonic, target, previous, power, repeated):
     return unit @ left @ right
 
 
-def _diagnostics(frame, coefficients):
+def _diagnostics(fem, frame, coefficients):
     """Best scalar pencil residual and normalized weak divergence of a channel."""
     lhs, rhs, (ga, gb, sa, sb) = frame.actions
     a, b = lhs @ coefficients, rhs @ coefficients
     tiny = np.finfo(float).tiny
     root = np.sum(b.conj() * a, axis=0) / np.maximum(tiny, np.sum(abs(b) ** 2, axis=0))
-    b *= root
-    residual = np.linalg.norm(a - b, axis=0) / np.maximum(
-        tiny, np.linalg.norm(a, axis=0) + np.linalg.norm(b, axis=0)
-    )
+    k2 = (2 * np.pi * frame.frequency * fem.length / c)**2
+    residual = pencil_error(a, b, root, k2)
     scale = sa @ abs(coefficients) + abs(root) * (sb @ abs(coefficients))
     divergence = np.linalg.norm(ga @ coefficients - (gb @ coefficients) * root, axis=0) / np.maximum(
         tiny, scale
@@ -259,6 +258,10 @@ def track_modes(
             field[:] = field[perm]
     native_flux = np.diag(_flux(fem, frame.electric, frame.magnetic))
     norms = np.sqrt(np.where(native_flux.real > 1e-7 * abs(native_flux), native_flux.real, abs(native_flux)))
+    cutoff = frame.beta == 0
+    if cutoff.any():
+        e, h = frame.physical_fields()
+        norms[cutoff] = np.sqrt(np.sum(abs(e[cutoff])**2 + abs(h[cutoff])**2, axis=(1, 2, 3)))
     if not np.isfinite(norms).all() or np.any(norms == 0):
         raise ValueError("Singular aperture mode near cutoff")
     for field in frame.fields():
@@ -293,7 +296,7 @@ def track_modes(
         if repeated:
             # A nominally identical root must still solve both discrete equations.
             cols = np.eye(count)[:, perm[ids]] @ (change / norms[ids, None])
-            res, div = _diagnostics(frame, cols)
+            res, div = _diagnostics(fem, frame, cols)
             if np.any(res > residual_tolerance) or np.any(div > residual_tolerance):
                 if target is not None:
                     raise ValueError("Rotated aperture modes failed the residual or divergence check")
@@ -312,7 +315,8 @@ def track_modes(
         )
         frame.angular_index[j], frame.mirror_parity[j] = angular[0], parity[0]
         if previous is None:
-            transform[j, j] = _canonical(fem, frame.electric[j : j + 1])[0, 0]
+            field = frame.electric if frame.electric[j].any() else frame.magnetic
+            transform[j, j] = _canonical(fem, field[j : j + 1])[0, 0]
         else:
             corr = correlations[j]
             transporting = native_flux[j].real > 1e-7 * abs(native_flux[j])
@@ -330,11 +334,12 @@ def track_modes(
         field[:] = np.einsum("ifqd,ij->jfqd", field, transform)
     frame.transform = transform
     cols = np.eye(count)[:, perm] @ (transform / norms[:, None])
-    frame.channel_residual, frame.divergence = _diagnostics(frame, cols)
-    if frame.electric_dofs is not None:
-        frame.electric_dofs = frame.electric_dofs @ cols
+    frame.channel_residual, frame.divergence = _diagnostics(fem, frame, cols)
+    if frame.mixed_dofs is not None:
+        # Keep the native columns, before power scaling or polarization mixing.
+        frame.mixed_dofs = frame.mixed_dofs[:, perm]
     diagonal = np.diag(_flux(fem, frame.electric, frame.magnetic))
-    frame.propagating = diagonal.real > 1e-7 * abs(diagonal)
+    frame.propagating = ~cutoff & (diagonal.real > 1e-7 * abs(diagonal))
     if previous is not None:
         new = _tracking_vectors(fem, frame) if accepted else None
         frame.overlap = frame.individual_overlap.copy()

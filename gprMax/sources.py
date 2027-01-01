@@ -423,6 +423,7 @@ class EigenmodeSource(Source):
         self.anchor_overlaps = None
         # Rectangular candidate-anchor bank used by the modal monitor.  The
         # excitation fields above may be a per-mode subset of this bank.
+        self._ritz_e = None
         self.port_anchor_frequencies = None
         self.port_anchor_e = None
         self.port_anchor_h = None
@@ -688,7 +689,7 @@ class EigenmodeSource(Source):
         ):
             self.spectrum_coverage_policy = "allow"
 
-        if len(frequencies) == 1 or policy == "auto_single_fallback":
+        if (len(frequencies) == 1 and self._ritz_e is None) or policy == "auto_single_fallback":
             representative = 0
             self.frequency = frequencies[representative]
             self.modal_e = [field.copy() for field in self.anchor_modal_e[representative]]
@@ -1373,6 +1374,12 @@ class EigenmodeSource(Source):
             anchor_h,
             propagating,
         )
+        # Keep complete aligned channels for projected groups, including a
+        # partner that was not requested as a public measurement.
+        self._ritz_e = None
+        if self.tracking == "auto" and len(solvers) > 1:
+            self._ritz_indices = requested_mode_indices
+            self._ritz_e, self._ritz_h = anchor_e, anchor_h
         if self.tracking == "auto":
             numerical_valid = np.asarray(self._auto_numerical_valid, dtype=bool)
             if numerical_valid.shape[1] < len(mode_indices):
@@ -1462,7 +1469,7 @@ class EigenmodeSource(Source):
             if mode_position in self._degenerate_masks:
                 active = self._degenerate_masks[mode_position]
                 valid[:, mode_position] = active
-                reference_valid[:, mode_position] = active
+                reference_valid[:, mode_position] = self._degenerate_references[mode_position]
                 overlaps[:, mode_position] = self._degenerate_overlaps[mode_position]
                 policies.append(
                     self._anchor_policy_name(
@@ -1601,10 +1608,8 @@ class EigenmodeSource(Source):
                         f"Eigenmode port {self.port_index} mode {mode_index} has "
                         "non-propagating anchor(s) that carry no forward real power: "
                         + "; ".join(details)
-                        + ". They will be excluded from source synthesis and one-watt "
-                        "power interpolation, but successfully tracked profiles will be "
-                        "retained as monitor-only generalized references. The corresponding "
-                        "bins will remain invalid as physical power waves."
+                        + ". Tracked evanescent fields can supply generalized coefficients. "
+                        "The corresponding bins remain invalid as physical power waves."
                     )
 
             if not usable:
@@ -1647,12 +1652,9 @@ class EigenmodeSource(Source):
                 fallback = True
 
             valid[usable, mode_position] = True
-            # The modal monitor may use every successfully tracked raw mode,
-            # including finite-normalized evanescent modes. Source synthesis
-            # remains restricted to ``valid`` (forward-power) anchors. A
-            # centre-only fallback must also collapse this reference bank so
-            # a mode rejected by the tracking guard cannot leak back into the
-            # monitor interpolation.
+            # Tracked evanescent fields supply generalized references.
+            # A centre-only fallback must exclude rejected branches from
+            # both the source and the monitor.
             reference_indices = usable if fallback else retained
             reference_valid[reference_indices, mode_position] = True
             policies.append(
@@ -1667,65 +1669,12 @@ class EigenmodeSource(Source):
         return valid, reference_valid, tuple(policies), overlaps
 
     def _midpoint_discrepancies(self, G, frequencies):
-        """Evaluate the staggered equations on each interpolated power basis."""
-        roots = self.port_anchor_operator_neff
-        errors = np.full(max(0, len(frequencies) - 1), np.nan)
-        if roots is None or not errors.size:
-            return errors
-        valid = self.port_anchor_mode_valid
-        axes = (*self.transverse_axes, self.normal_axis)
-        saved_frequency = self.frequency
-        material_names = (
-            "complex_eps_r_uu",
-            "complex_eps_r_vv",
-            "complex_eps_r_ww",
-            "complex_mu_r_uu",
-            "complex_mu_r_vv",
-            "complex_mu_r_ww",
-            "fdfd_surface_boundary",
-            "surface_impedance_fdfd_edges",
-        )
-        saved_materials = {
-            name: getattr(self, name) for name in material_names if hasattr(self, name)
-        }
-        try:
-            for k, (left, right) in enumerate(zip(frequencies, frequencies[1:])):
-                modes = np.flatnonzero(valid[k] & valid[k + 1])
-                if not len(modes):
-                    continue
-                self.frequency = (left + right) / 2
-                self._extract_frequency_dependent_materials(G)
+        """Check projected modes in the full staggered equations."""
+        from gprMax.eigenmode_ritz_yee import interval_errors
 
-                def stack(bank, axis):
-                    return np.stack(
-                        [(bank[k][mode][axis] + bank[k + 1][mode][axis]) / 2 for mode in modes],
-                        axis=-1,
-                    )
-
-                if self.invariant_axis is None:
-                    handedness = self._modal_basis_handedness()
-                    fields = tuple(stack(self.port_anchor_e, axis) for axis in axes) + tuple(
-                        handedness * stack(self.port_anchor_h, axis) for axis in axes
-                    )
-                    solver = self._create_3d_mode_solver(G)
-                else:
-                    handedness = self._one_dimensional_mapping_handedness()
-                    t, a, z = self.physical_transverse_axis, self.invariant_axis, self.normal_axis
-                    e, h = self.port_anchor_e, self.port_anchor_h
-                    if self.domain_polarization == "TM":
-                        fields = (stack(e, a), handedness * stack(h, t), handedness * stack(h, z))
-                    else:
-                        fields = (handedness * stack(h, a), stack(e, t), stack(e, z))
-                    fields = tuple(self._sample_1d_component(field) for field in fields)
-                    solver = self._create_2d_mode_solver(G)
-                neff = (roots[k, modes] + roots[k + 1, modes]) / 2
-                residuals = solver.trial_field_residuals(fields, neff)
-                errors[k] = np.max(residuals) if np.all(np.isfinite(residuals)) else np.inf
-        finally:
-            self.frequency = saved_frequency
-            for name, value in saved_materials.items():
-                setattr(self, name, value)
-        return errors
+        if self._ritz_e is None:
+            return np.full(len(frequencies) - 1, np.nan)
+        return interval_errors(self, G, frequencies)
 
     def _midpoint_tolerances(self, frequencies):
         """Keep the tighter residual target wherever an interval covers the DFT band."""
@@ -1733,26 +1682,6 @@ class EigenmodeSource(Source):
 
         return midpoint_limits(
             frequencies, self.tracking_config.midpoint_tolerance, self.dft_start, self.dft_stop
-        )
-
-    def _cutoff_intervals(self, frequencies):
-        """Bisect a tracked propagation change only while it brackets a measured bin."""
-        reference = self.port_anchor_mode_reference_valid
-        if reference is None or self.dft_frequencies is None or not self._automatic_anchor_policy():
-            return np.empty(0, dtype=int)
-        # A Maxwell residual needs two power-normalized endpoints. Across
-        # cutoff only the raw reference fields exist on both sides. Never
-        # infer a cutoff from an invalid or discarded branch.
-        propagating = self.port_anchor_mode_propagating
-        crossing = reference[:-1] & reference[1:] & (propagating[:-1] != propagating[1:])
-        bins = np.asarray(self.dft_frequencies)
-        return np.asarray(
-            [
-                i
-                for i in np.flatnonzero(crossing.any(axis=1))
-                if np.any((frequencies[i] < bins) & (bins < frequencies[i + 1]))
-            ],
-            dtype=int,
         )
 
     def _solve_and_prepare_anchor_bank(self, G, requested, mode_indices):
@@ -1794,12 +1723,9 @@ class EigenmodeSource(Source):
                 limits = self._midpoint_tolerances(frequencies)
                 self.tracking_diagnostics["midpoint_tolerances"] = limits
                 failed = np.flatnonzero(errors > limits)
-                if not config.midpoint_refinement:
+                if not config.midpoint_refinement or not failed.size:
                     break
-                refine = np.union1d(failed, self._cutoff_intervals(frequencies))
-                if not refine.size:
-                    break
-                intervals = [(frequencies[i], frequencies[i + 1]) for i in refine]
+                intervals = [(frequencies[i], frequencies[i + 1]) for i in failed]
             if depth == config.max_depth or len(adaptive) + len(intervals) > config.max_solves:
                 break
             midpoints = []
@@ -1826,7 +1752,7 @@ class EigenmodeSource(Source):
             worst = failed[np.argmax(errors[failed] / limits[failed])]
             low, high = frequencies[worst : worst + 2]
             detail = (
-                f"midpoint Maxwell residual {errors[worst]:.4g} at {(low + high) / 2:g} Hz "
+                f"midpoint Maxwell residual {errors[worst]:.4g} over {low:g} to {high:g} Hz "
                 f"exceeds {limits[worst]:g}"
             )
             if config.midpoint_refinement and (
@@ -2396,7 +2322,7 @@ class EigenmodeSource(Source):
         *,
         single_frequency_iq=False,
     ):
-        """Build real temporal bases for complex, linearly interpolated modes."""
+        """Build real temporal bases for complex modal profiles."""
         self.uses_quadrature = True
         sample_count = int(G.iterations)
         times = np.arange(sample_count, dtype=np.float64) * G.dt
@@ -2500,6 +2426,22 @@ class EigenmodeSource(Source):
         operator_neff = None
         if not single_frequency_iq and anchor_count > 1 and self.anchor_operator_neff is not None:
             operator_neff = np.einsum("kn,k->n", weights, self.anchor_operator_neff, optimize=True)
+        electric_basis, magnetic_basis = self.anchor_modal_e, self.anchor_modal_h
+        reactive = np.zeros(bin_frequencies.size, bool)
+        if not single_frequency_iq and self._ritz_e is not None:
+            from gprMax.eigenmode_ritz_yee import launch_basis
+
+            position = self._ritz_indices.index(self.mode_index)
+            if operator_neff is None:
+                operator_neff = np.full_like(interpolated_neff, self.anchor_operator_neff[0])
+            electric_basis, magnetic_basis, weights, reactive = launch_basis(
+                self, G, bin_frequencies, position, weights, interpolated_neff, operator_neff
+            )
+            anchor_count = len(electric_basis)
+            # The two directions coincide only at the exact zero root.
+            cutoff = reactive & (operator_neff == 0)
+            spectrum[cutoff] = 0.
+            significant[cutoff] = False
         # Self-conjugate endpoints were discarded above. Invert the spatial
         # symbol only at the positive-frequency bins used for synthesis.
         usable_bins = (bin_frequencies > 0) & (bin_frequencies < 0.5 / G.dt)
@@ -2530,13 +2472,15 @@ class EigenmodeSource(Source):
         for e_index in range(anchor_count):
             for h_index in range(anchor_count):
                 power_matrix[e_index, h_index] = self._modal_cross_power(
-                    self.anchor_modal_e[e_index],
-                    self.anchor_modal_h[h_index],
+                    electric_basis[e_index],
+                    magnetic_basis[h_index],
                     G,
                 )
-        interpolated_power = np.real(
-            np.einsum("kn,kl,ln->n", weights, power_matrix, weights, optimize=True)
-        )
+        flux = np.einsum("kn,kl,ln->n", weights, power_matrix, weights.conj(), optimize=True)
+        # A sharp spectral cut leaves only finite-record leakage as the
+        # incident reference below cutoff. Retain the reactive field pair at
+        # unit complex-power magnitude without assigning it any real power.
+        interpolated_power = np.where(reactive, np.abs(flux), flux.real)
         injected_bins = spectrum_magnitude > 0
         injected_bins[0] = False
         if padded_count % 2 == 0:
@@ -2622,11 +2566,11 @@ class EigenmodeSource(Source):
         (
             self.broadband_modal_e_real,
             self.broadband_modal_e_imag,
-        ) = split_fields(self.anchor_modal_e)
+        ) = split_fields(electric_basis)
         (
             self.broadband_modal_h_real,
             self.broadband_modal_h_imag,
-        ) = split_fields(self.anchor_modal_h)
+        ) = split_fields(magnetic_basis)
         if single_frequency_iq and self.mpi_coordinator:
             logger.info(
                 "Prepared single-frequency I/Q eigenmode source with "
@@ -2637,7 +2581,7 @@ class EigenmodeSource(Source):
             )
         elif self.mpi_coordinator:
             logger.info(
-                f"Prepared broadband eigenmode source with {anchor_count} anchors, "
+                f"Prepared broadband eigenmode source with {anchor_count} spatial profiles, "
                 f"{sample_count} time samples, and significant waveform coverage from "
                 f"{significant_low:g} to {significant_high:g} Hz. Scalar waveform "
                 f"reconstruction relative peak error is {reconstruction_error:.3e}."

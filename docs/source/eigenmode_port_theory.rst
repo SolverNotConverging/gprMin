@@ -967,7 +967,7 @@ refer to their final Yee-component locations. The workflow is:
    remains correct.
 7. Assemble the modal bank. With automatic tracking, match fields across
    anchors, select a basis in each persistent degenerate group and test
-   interpolation at interval midpoints. The source and receiver share the
+   the projected fields between anchors. The source and receiver share the
    aligned fields. See :doc:`eigenmode_tracking_theory` for these steps.
 8. Select real-only, single-frequency I/Q, or multi-anchor broadband synthesis.
 9. During time stepping, apply the tangential incident fields as TF/SF
@@ -975,8 +975,7 @@ refer to their final Yee-component locations. The workflow is:
 
 The modal solution describes the cross-section at the source reference plane.
 Propagation away from that plane is performed by the FDTD grid itself. The
-explicit propagation constant is used in the broadband E/H staggering and in
-frequency interpolation, not to overwrite fields throughout the guide.
+explicit propagation constant sets the broadband E/H staggering at that plane.
 
 .. _eigenmode-power:
 
@@ -1014,8 +1013,8 @@ incident E and H by that factor; for a monochromatic mode, time-average power
 therefore scales with the square of the waveform amplitude only where the
 mode has valid real-power normalisation.
 
-The one-watt propagating profiles form the source-synthesis and real-power
-bank. Modal monitoring also retains a second, tracked reference bank. Before
+The propagating profiles form the one-watt bank. A second bank includes
+tracked evanescent references. Before
 a reference profile is used in a generalised-only bin, both its E and H
 fields are multiplied by the same factor so that
 
@@ -1025,11 +1024,10 @@ fields are multiplied by the same factor so that
    \left(|\mathbf E_t|^2+\eta_0^2|\mathbf H_t|^2\right)\,dA=1
 
 (or the corresponding 2D line integral). This positive balanced quantity is
-a field-scale convention, not transported real power. Applying it to both
-propagating and evanescent monitor references prevents their original solver
-scales from introducing an artificial coefficient-scale jump. It does not
-license interpolating through the cutoff singularity: propagating and
-evanescent references remain in separate interpolation branches.
+a measure of field amplitude. A decaying wave can have unit balanced norm
+and carry zero real power. The solver evaluates the fields at each
+frequency before choosing the appropriate normalisation.
+
 
 The solver returns the positive-local-``w`` mode. A source requested in the
 negative global direction retains the electric profile and reverses the
@@ -1105,8 +1103,8 @@ fixed-profile approximation: use multiple solve frequencies when the modal
 shape or propagation constant varies appreciably across the waveform
 bandwidth.
 
-Spectrum and piecewise-linear modal interpolation
--------------------------------------------------
+Spectrum and frequency-dependent profiles
+------------------------------------------
 
 For the automatic waveform, gprMax first forms the requested smooth spectral
 magnitude and finds the circular time support of its zero-phase analytic
@@ -1122,33 +1120,32 @@ bin :math:`m`, let its frequency and coefficient be :math:`f_m` and :math:`S_m`.
 Non-finite samples and a zero or non-finite spectrum are errors; gprMax does
 not replace the excitation with a zero-valued source.
 
-For source synthesis, piecewise-linear weights :math:`w_{k,m}` interpolate
-between surrounding propagating source anchors and satisfy
+With automatic tracking, the source evaluates a local Rayleigh--Ritz
+approximation at the FFT frequencies between anchors. The method uses
+the variational projection of Rayleigh [tracking-Rayleigh]_ and Ritz
+[tracking-Ritz]_ with a trial space of neighbouring eigenvectors
+[tracking-Frame]_. The :ref:`projection and residual test
+<tracking-ritz-projection>` use the material response at the bin
+frequency. A broadband pulse that spans cutoff can drive a decaying
+field below cutoff. This keeps the incident reference measurable there.
+A spectral gap would leave the monitor mainly sensitive to leakage from
+the finite time record. The source still requires a propagating mode
+somewhere in the band.
+
+At each bin the operator index gives the axial difference
+symbol :math:`K_m` and the propagation constant
 
 .. math::
 
-   \sum_k w_{k,m}=1.
+   K_m = \frac{\Omega(f_m)}{c} n_{\mathrm{op},m},
+   \qquad
+   \beta_m = \frac{2}{\Delta w}\sin^{-1}\left(\frac{K_m\Delta w}{2}\right).
 
-Below or above the anchor range, the nearest endpoint receives weight one.
-This avoids a hard spectral truncation. Significant waveform energy outside
-the anchor range is governed by the spectrum-coverage policy: the default is
-an error, while an explicit ``warn`` policy permits endpoint extrapolation
-with a warning. The source-interpolated fields and propagation constant are
-
-.. math::
-
-   \mathbf{E}_m &= \sum_k w_{k,m}\mathbf{E}_k,\\
-   \mathbf{H}_m &= \sum_k w_{k,m}\mathbf{H}_k,\\
-   n_{\mathrm{operator},m} &= \sum_k w_{k,m}n_{\mathrm{operator},k},\\
-   K_m &= \frac{\Omega(f_m)}{c}n_{\mathrm{operator},m},\\
-   \beta_m &= \frac{2}{\Delta w}\sin^{-1}\left(\frac{K_m\Delta w}{2}\right).
-
-The inverse spatial difference is evaluated at each FFT bin after operator
-index interpolation, including endpoint extrapolation. Single-frequency I/Q
-sources, banks with only one retained anchor, and downstream solvers without
-operator-index metadata retain the constant/legacy physical-index convention
-:math:`\beta_m=2\pi f_m n_m/c`. In particular, a single-frequency source holds
-its physical phase index constant across the pulse.
+An explicit single-frequency source holds the physical phase index fixed
+across the pulse. Outside the tracked frequency range, the source uses the
+nearest retained endpoint where the spectrum coverage policy permits it.
+The explicit ``tracking="legacy"`` option retains piecewise-linear
+interpolation of the propagating anchor fields and operator indices.
 
 Significant source energy in the longitudinal grid stop band is an error:
 refine the normal cell spacing or narrow the excitation bandwidth.
@@ -1156,8 +1153,16 @@ Sub-threshold tails in that stop band are discarded; the scalar waveform
 reconstruction error includes their removal. DC and Nyquist bins are excluded
 before this propagation calculation.
 
-Linear interpolation of individually normalised modes does not in general
-preserve unit power. gprMax constructs the cross-power matrix
+To avoid storing a separate spatial profile for every time sample, the
+source factors the reconstructed fields into spatial basis pairs
+:math:`(\mathbf E_k,\mathbf H_k)` and complex coefficients :math:`w_{k,m}`,
+
+.. math::
+
+   (\mathbf E_m,\mathbf H_m)=\sum_k w_{k,m}(\mathbf E_k,\mathbf H_k).
+
+The same coefficients multiply both fields. Their power depends on the
+cross terms between basis functions. Define
 
 .. math::
 
@@ -1165,19 +1170,23 @@ preserve unit power. gprMax constructs the cross-power matrix
    \left(\mathbf{E}_k\times\mathbf{H}_l^*\right)
    \cdot\hat{\mathbf{w}}\,dA
 
-(or the corresponding 2D line integral), and calculates
+with the corresponding line integral in 2D. The complex power of the
+reconstructed profile and the source scale are
 
 .. math::
 
-   p_m=\operatorname{Re}
-   \left\{\sum_{k,l}w_{k,m}P_{kl}w_{l,m}\right\},
-   \qquad a_m=\frac{1}{\sqrt{p_m}}.
+   P_m=\sum_{k,l} w_{k,m}P_{kl}w_{l,m}^*,
+   \qquad
+   a_m=\begin{cases}
+       (\operatorname{Re}P_m)^{-1/2} & \text{propagating},\\
+       |P_m|^{-1/2} & \text{evanescent}.
+   \end{cases}
 
-Here :math:`k,l` index the solved anchors, :math:`p_m` is the real power
-of the interpolated profile in frequency bin :math:`m`, and :math:`a_m`
-is the amplitude factor that restores unit power. Invalid or nearly
-zero interpolated power is an error because a finite fallback would no longer
-represent the requested one-watt incident wave.
+An evanescent wave in a lossless guide has reactive power. The second
+scale sets the magnitude of that complex power to unity. Its real part
+remains zero. The monitor reports generalised coefficients in these bins
+and excludes them from real-power ratios. At exact cutoff the source
+omits the zero root because neither scale is defined.
 
 Yee time and space staggering
 -----------------------------
@@ -1206,16 +1215,16 @@ growth in the forward direction. Forward propagation over a positive distance
 ``d`` is always tested by ``exp(-j*beta*d)``, whose magnitude is below one for
 a passive mode.
 
-The spectral coefficients assigned to anchor ``k`` are therefore
+The spectral coefficients assigned to spatial basis pair ``k`` are therefore
 
 .. math::
 
    C^E_{k,m} &= w_{k,m}S_m a_m,\\
    C^H_{k,m} &= w_{k,m}S_m a_m M_m.
 
-Each anchor field is split into real and imaginary arrays, and each coefficient
+Each basis field is split into real and imaginary arrays, and each coefficient
 set is inverse-transformed both normally and after multiplication by ``j``.
-The FDTD source update then sums the two I/Q bases over all anchors.
+The FDTD source update then sums the two I/Q contributions over all spatial basis pairs.
 
 DC and, for an even transform length, the Nyquist bin are self-conjugate. They
 cannot carry a general complex modal coefficient while preserving a real time
@@ -1253,7 +1262,7 @@ this page. This preserves PEC/PMC constraints, tangential staggering, and the
 mode solver's discrete curl relationships.
 
 For real-only sources, one real modal array per component is multiplied by the
-waveform value. For I/Q and broadband sources, each update sums all anchor and
+waveform value. For I/Q and broadband sources, each update sums all spatial and
 quadrature contributions prepared by the inverse FFT. In both cases, source
 activation is clipped to the configured waveform start and stop times.
 
@@ -1411,30 +1420,18 @@ half a cell downstream so that both fields are on the total-field side. The
 final decomposition corrects either offset using each mode's propagation
 constant.
 
-The DFT-bin monitor basis is selected independently from source synthesis. A
-power-wave-valid bin uses the interpolated one-watt propagating bank. A
-generalised-only bin uses ``anchor_mode_reference_valid`` instead. It first
-selects the applicable contiguous evanescent reference run inside the solved
-candidate range; interpolation never crosses cutoff or spans disconnected
-evanescent runs. Outside that range, it uses the nearest tracked reference
-endpoint. Every selected anchor E/H pair is divided by the square root of its
-``anchor_balanced_power``, then E, H, and the operator index are
-interpolated with identical branch-local weights. The propagation constant is
-mapped at each DFT frequency using the same discrete symbols as source
-synthesis; branches retaining only one anchor keep their physical phase
-index constant. The interpolated
-cell-centred E/H pair is balanced once more before its Gram matrices are
-formed. Keeping all three quantities on the same tracked branch is essential
-below cutoff, where modal admittance becomes reactive; interpolating only the
-propagation constant while retaining a propagating endpoint E/H pair would
-not correctly separate forward and backward amplitudes at one plane.
+The monitor uses the same local projection at its DFT frequencies as
+the source uses at its FFT frequencies. The two grids need not coincide.
+At an anchor the monitor takes the solved profile directly. Between
+tracked anchors it reconstructs E, H and the propagation constant from
+the same projected root. A tracked evanescent mode supplies a balanced
+reference for generalised coefficients. At exact cutoff the forward and
+backward waves coincide, so their coefficients are undefined.
 
-A bin that enters the numerical spatial stop band after interpolation loses
-power-wave validity. It retains its selected propagating-bank weights,
-fields, and propagation constant, with final cell-centred balanced
-normalisation for generalised coefficients. It does not select a different
-physical-cutoff branch. Existing conditioning and separation checks still
-determine whether those coefficients can be reported.
+Beyond the tracked range the monitor uses the nearest available endpoint.
+A mode in the numerical spatial stop band loses power-wave validity.
+The conditioning and separation checks determine whether the monitor can
+still report generalised coefficients.
 
 The HDF5 port group preserves ``anchor_complex_neff`` as the physical phase
 index. When available, ``anchor_operator_neff`` stores the corresponding
@@ -1611,12 +1608,11 @@ not validate a lossy mode: sign-sensitive validation must also check
 Interpolation and discretisation errors
 ---------------------------------------
 
-Material dispersion is sampled at each anchor. Between anchors the port
-interpolates the aligned fields and operator index. The midpoint residual
-tests this approximation against the discrete Maxwell equations at an
-unsolved frequency. A large value calls for closer anchor spacing even if
-the tracked profiles at the two ends have high overlap. See
-:ref:`tracking-midpoint-theory` for the test and its refinement policy.
+The projected solution uses the material response at the target frequency.
+Its residual tests how well the span of the neighbouring eigenvectors
+represents that solution. A large residual calls for closer spacing even
+if the endpoint fields have high overlap. See :ref:`tracking-midpoint-theory`
+for the test and its refinement policy.
 
 Spatial and temporal discretisation also affect a measurement. For example,
 the bulk pole model uses the physical-frequency material response, whereas

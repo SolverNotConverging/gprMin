@@ -33,8 +33,8 @@ def build_scene():
 
     scene.add(gprMax.EigenmodeBand(id="cutoff_band", fmin=24.25e9, fmax=34.75e9, points=100))
 
-    # The two matched ports track TE10 on automatic anchors. Midpoint
-    # refinement adds modal solves without changing the 100 measurement bins.
+    # Both ports reconstruct TE10 across cutoff on the same 100 DFT bins.
+    # Any extra aperture solves leave the measurement frequencies unchanged.
     for port, x, direction in ((1, left, "+"), (2, right, "-")):
         scene.add(
             gprMax.EigenmodePort(
