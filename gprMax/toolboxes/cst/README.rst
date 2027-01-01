@@ -1,9 +1,15 @@
 Run a CST project with DGTD
 ===========================
 
-Your CST license may limit the computing resources available for a
-simulation. You can build the model in CST, run it with the gprMax DGTD
-solver on a CPU or a supported NVIDIA GPU, and inspect the results in CST.
+gprMax provides an independent interoperability toolbox for supported
+CST Studio Suite project files. You can build a model in CST and reopen
+it there to inspect the results. gprMax's DGTD solver performs the entire
+simulation on a CPU or a supported NVIDIA GPU.
+
+gprMax is independently developed and is neither affiliated with nor
+endorsed by Dassault Systèmes. CST and CST Studio Suite are trademarks
+of Dassault Systèmes or its subsidiaries. You are responsible for
+complying with the software licence agreements that apply to you.
 
 1. In CST, create a self-contained 3D **HF Frequency Domain** project
    with a tetrahedral mesh. Define the geometry, materials, boundaries
@@ -40,7 +46,7 @@ See `Inspect geometry before meshing`_ for folder and comparison commands.
 
 .. important::
 
-   You still need a valid CST front-end license to create or open projects
+   You still need a valid CST front-end licence to create or open projects
    and view results in CST. **We do not guarantee agreement between CST
    and DGTD results.**
 

@@ -41,10 +41,11 @@ uses OpenCASCADE to sketch, sweep, bend and combine solids or import a
 STEP assembly. You can mix the two geometry libraries in one scene.
 Both solvers use the same coordinates in metres.
 
-.. image:: images_shared/gprMax_architecture.png
+.. begin_architecture_figure
+
+.. image:: images_shared/gprMax_architecture.svg
     :align: center
-    :width: 560px
-    :target: images_shared/gprMax_architecture.svg
+    :width: 100%
     :alt: Primitives and CAD feed one scene. FDTD uses a Yee grid and DGTD uses a fitted mesh. A DGTD subgrid can exchange fields with FDTD.
 
 .. end_architecture_figure
@@ -285,33 +286,21 @@ the `CAD tools <https://docs.gprmax.com/en/latest/CAD.html>`_ on their own.
 
     $ python -m pip install "gprMax[cad]"
 
-**CST toolbox**
+Accelerators and MPI
+^^^^^^^^^^^^^^^^^^^^
 
-The CST toolbox lets you build a model in CST Studio Suite, run the
-simulation with gprMax's DGTD solver and inspect the results in CST.
-It imports the geometry, materials and excitations from supported
-frequency-domain projects and exports the results in a format CST can read.
-
-The ``cst`` extra includes the CAD and DGTD dependencies.
+Install the bindings for your hardware in the same Python environment.
 
 .. code-block:: console
 
-    $ python -m pip install "gprMax[cst]"
+    $ python -m pip install "gprMax[mpi]"
+    $ python -m pip install "gprMax[cuda]"
+    $ python -m pip install "gprMax[opencl]"
+    $ python -m pip install "gprMax[metal]"
 
-Set up a supported frequency-domain project in CST, save it and close
-CST. From the project directory, replace ``antenna.cst`` with your file
-name and run
-
-.. code-block:: console
-
-    $ python -m gprMax.toolboxes.cst antenna.cst
-
-DGTD writes the results to a folder with the same base name as the
-project. Reopen the project in CST to inspect them. The
-`CST toolbox guide <https://docs.gprmax.com/en/latest/inc_CST.html>`_
-lists supported features. You still need a valid CST front-end licence
-to create and view projects in CST. Agreement between CST and DGTD
-results is not guaranteed.
+These extras require compatible hardware and system runtimes. See the
+`accelerator documentation
+<https://docs.gprmax.com/en/latest/accelerators.html>`_.
 
 Python and platform support
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -456,22 +445,6 @@ Do not run v4 from a directory containing an old v3 ``gprMax`` package, or add
 the old checkout to ``PYTHONPATH``. A local package can shadow the installed
 one, even after changing environments. Select the same environment in your
 IDE or notebook kernel as in the terminal.
-
-Accelerators and MPI
-^^^^^^^^^^^^^^^^^^^^
-
-Install the bindings for your hardware in the same Python environment.
-
-.. code-block:: console
-
-    $ python -m pip install "gprMax[mpi]"
-    $ python -m pip install "gprMax[cuda]"
-    $ python -m pip install "gprMax[opencl]"
-    $ python -m pip install "gprMax[metal]"
-
-These extras require compatible hardware and system runtimes. See the
-`accelerator documentation
-<https://docs.gprmax.com/en/latest/accelerators.html>`_.
 
 .. _installation-conda:
 
@@ -789,12 +762,6 @@ To build this checkout with DGTD meshing and CAD, use
 
     $ python -m pip install -e ".[cad,dgtd]"
 
-For the CST toolbox, the following command installs both dependencies.
-
-.. code-block:: console
-
-    $ python -m pip install -e ".[cst]"
-
 The ``.`` means this checkout, and ``-e`` makes the installation editable.
 Python changes are read from these files; changes to compiled Cython code
 require rebuilding with the same command. Do not delete or move the checkout
@@ -855,16 +822,6 @@ building an unavailable binding can prevent installation. The backend-specific
 system software described in the `accelerator documentation
 <https://docs.gprmax.com/en/latest/accelerators.html>`_ is still required.
 
-The interactive Marimo dashboards have their own optional dependencies:
-
-.. code-block:: console
-
-    $ python -m pip install -e ".[marimo]"
-
-See the `Marimo toolbox documentation
-<https://docs.gprmax.com/en/latest/inc_Marimo.html>`_ for the available
-A-scan, B-scan, progress, and introductory processing dashboards.
-
 **You are now ready to proceed to running gprMax.**
 
 Running gprMax
@@ -915,6 +872,56 @@ Existing scripts must change ``toolboxes.<name>`` to
 ``toolboxes`` compatibility package is installed, because that would retain
 the naming conflict. An isolated environment is recommended when upgrading
 an older development installation that installed the former namespace.
+
+Marimo dashboards
+^^^^^^^^^^^^^^^^^
+
+Use the interactive dashboards to view A-scans and B-scans, monitor a
+simulation or try basic signal processing. Install the optional dependencies
+with
+
+.. code-block:: console
+
+    $ python -m pip install "gprMax[marimo]"
+
+For an editable installation, run ``python -m pip install -e ".[marimo]"``
+from the root of your checkout instead. See the
+`Marimo toolbox documentation
+<https://docs.gprmax.com/en/latest/inc_Marimo.html>`_ for the available
+dashboards and launch commands.
+
+CST toolbox
+^^^^^^^^^^^
+
+The independent CST toolbox imports supported CST Studio Suite projects.
+gprMax's DGTD solver runs the entire simulation and exports the results
+for inspection in CST. The ``cst`` extra includes CAD and DGTD.
+
+.. code-block:: console
+
+    $ python -m pip install "gprMax[cst]"
+
+For an editable installation, run ``python -m pip install -e ".[cst]"``
+from the root of your checkout instead.
+
+Set up a supported frequency-domain project in CST, save it and close
+CST. From the project directory, replace ``antenna.cst`` with your file
+name and run
+
+.. code-block:: console
+
+    $ python -m gprMax.toolboxes.cst antenna.cst
+
+DGTD writes the results to a folder with the same base name as the
+project. Reopen the project in CST to inspect them. The
+`CST toolbox guide <https://docs.gprmax.com/en/latest/inc_CST.html>`_
+lists supported features. You still need a valid CST front-end licence
+to create and view projects in CST. Agreement between CST and DGTD
+results is not guaranteed.
+
+gprMax is neither affiliated with nor endorsed by Dassault Systèmes.
+CST and CST Studio Suite are trademarks of Dassault Systèmes or its
+subsidiaries. You must comply with your software licence agreements.
 
 Examples from a wheel installation
 ----------------------------------
