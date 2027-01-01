@@ -17,7 +17,9 @@ mode.add_argument("--geometry-only", action="store_true", help="Stop after meshi
 mode.add_argument("--plot-only", action="store_true", help="Reuse the HDF5 results")
 parser.add_argument("--output", type=Path, default=Path("runs/loop_antenna"))
 parser.add_argument(
-    "--comparison", action="store_true", help="Use the tuned COMSOL comparison geometry and save reflection only"
+    "--comparison",
+    action="store_true",
+    help="Use the tuned COMSOL comparison geometry and save reflection and directivity cuts",
 )
 args = parser.parse_args()
 if args.comparison:
@@ -52,7 +54,7 @@ feed_x = np.sqrt(radius**2 - (gap / 2) ** 2)
 start = (feed_x, -gap / 2, 0)
 end = (feed_x, gap / 2, 0)
 antenna.add_marker("port1", start, end)
-frequencies = (2.5e9, 3.0e9, 3.5e9)
+frequencies = (2.5e9, 3.0e9, 3.125e9, 3.5e9) if args.comparison else (2.5e9, 3.0e9, 3.5e9)
 
 if not args.comparison:
     cad.save_preview(
@@ -92,23 +94,22 @@ domain.add(
         waveform_id="pulse",
     )
 )
-if not args.comparison:
-    domain.add(g.NTFFSurface(id="box", p1=(-0.024, -0.024, -0.014), p2=(0.024, 0.024, 0.014), origin=(0, 0, 0)))
+domain.add(g.NTFFSurface(id="box", p1=(-0.024, -0.024, -0.014), p2=(0.024, 0.024, 0.014), origin=(0, 0, 0)))
 
-    # Two complete principal-plane cuts. Negative angles view the opposite azimuth.
-    angle = np.arange(-180, 181, 3)
-    theta = np.tile(abs(angle), 2)
-    phi = np.concatenate([np.where(angle < 0, 180, 0), np.where(angle < 0, 270, 90)])
-    domain.add(g.NTFFFrequencyTransform("box", "ff", frequencies, save_surface_dft=False))
-    domain.add(
-        g.NTFFFarField(
-            id="cuts",
-            transform_id="ff",
-            theta=theta,
-            phi=phi,
-            outputs=("directivity_dbi", "Etheta", "Ephi"),
-        )
+# Two complete principal-plane cuts. Negative angles view the opposite azimuth.
+angle = np.arange(-180, 181, 3)
+theta = np.tile(abs(angle), 2)
+phi = np.concatenate([np.where(angle < 0, 180, 0), np.where(angle < 0, 270, 90)])
+domain.add(g.NTFFFrequencyTransform("box", "ff", frequencies, save_surface_dft=False))
+domain.add(
+    g.NTFFFarField(
+        id="cuts",
+        transform_id="ff",
+        theta=theta,
+        phi=phi,
+        outputs=("directivity_dbi", "Etheta", "Ephi"),
     )
+)
 scene.add(domain)
 
 if not args.plot_only:
@@ -128,8 +129,7 @@ with h5py.File(stem.with_suffix(".h5")) as f:
     time = line["time"][:]
     voltage = line["Vtotal"][:]
     current = line["Itotal"][:]
-    if not args.comparison:
-        directivity = f["ntff/box/frequency/ff/far_field/cuts/fields/directivity_dbi"][:]
+    directivity = f["ntff/box/frequency/ff/far_field/cuts/fields/directivity_dbi"][:]
 
 freq = np.linspace(2.0e9, 4.25e9, 451 if args.comparison else 91)
 impedance = np.empty(len(freq), dtype=complex)
@@ -146,9 +146,6 @@ np.savetxt(
     fmt="%.10g",
 )
 
-if args.comparison:
-    raise SystemExit(0)
-
 # Keep all angular samples, including values below the polar plot floor.
 xz, yz = np.split(directivity, 2, axis=1)
 columns = [f"{plane}_{hz/1e9:g}GHz_dBi" for plane in ("xz", "yz") for hz in frequencies]
@@ -160,6 +157,9 @@ np.savetxt(
     comments="",
     fmt="%.10g",
 )
+
+if args.comparison:
+    raise SystemExit(0)
 
 ink = "#153247"
 colours = ("#087c89", "#d06224", "#6149a3")

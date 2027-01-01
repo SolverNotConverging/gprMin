@@ -44,10 +44,10 @@ as the antennas move.
      - :download:`README <../../examples/dgtd/coaxial_monopole/README.md>` · :download:`Script <../../examples/dgtd/coaxial_monopole/run_dgtd.py>` · :download:`Plot <../../examples/dgtd/coaxial_monopole/figures/monopole.png>`
    * - :ref:`Bent-wire loop <dgtd-bent-loop>`
      - Bend a cylinder, cut the feed gap and calculate the input impedance.
-     - :download:`README <../../examples/dgtd/loop_antenna/README.md>` · :download:`Script <../../examples/dgtd/loop_antenna/run.py>` · :download:`Plot <../../examples/dgtd/loop_antenna/result.png>`
+     - :download:`README <../../examples/dgtd/loop_antenna/README.md>` · :download:`Script <../../examples/dgtd/loop_antenna/run.py>` · :download:`Plot <../../examples/dgtd/loop_antenna/result.png>` · :download:`Far field <../../examples/dgtd/loop_antenna/far_field.png>`
    * - :ref:`SIW slot <dgtd-siw-slot>`
      - Excite the microstrip mode and follow its transition into a slotted guide.
-     - :download:`README <../../examples/dgtd/siw_slot_antenna/README.md>` · :download:`Script <../../examples/dgtd/siw_slot_antenna/run.py>` · :download:`Plot <../../examples/dgtd/siw_slot_antenna/result.png>`
+     - :download:`README <../../examples/dgtd/siw_slot_antenna/README.md>` · :download:`Script <../../examples/dgtd/siw_slot_antenna/run.py>` · :download:`Plot <../../examples/dgtd/siw_slot_antenna/result.png>` · :download:`Far field <../../examples/dgtd/siw_slot_antenna/far_field.png>`
    * - :ref:`WR-90 horn <dgtd-horn>`
      - Inspect principal-plane directivity.
      - :download:`README <../../examples/dgtd/horn/README.md>` · :download:`Script <../../examples/dgtd/horn/run_dgtd.py>` · :download:`Plot <../../examples/dgtd/horn/figures/patterns.png>`

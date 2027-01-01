@@ -18,7 +18,9 @@ mode.add_argument("--geometry-only", action="store_true", help="Stop after meshi
 mode.add_argument("--plot-only", action="store_true", help="Reuse the HDF5 results")
 parser.add_argument("--output", type=Path, default=Path("runs/siw_slot_antenna"))
 parser.add_argument(
-    "--comparison", action="store_true", help="Use the tuned COMSOL comparison geometry and save reflection only"
+    "--comparison",
+    action="store_true",
+    help="Use the tuned COMSOL comparison geometry and save reflection and directivity cuts",
 )
 args = parser.parse_args()
 if args.comparison:
@@ -71,7 +73,7 @@ for i, (x, y) in enumerate(via_centres):
 # The input reference plane is the end of the uniform microstrip.
 port_lo = (-17 * mm, -6 * mm, 0)
 port_hi = (-17 * mm, 6 * mm, 6 * mm)
-frequencies = (9e9 if args.comparison else 8.2e9, 10e9, 11e9)
+frequencies = (9e9, 10e9, 10.18e9, 11e9) if args.comparison else (8.2e9, 10e9, 11e9)
 
 if not args.comparison:
     cad.save_preview(
@@ -123,23 +125,22 @@ domain.add(
 )
 domain.add(g.EigenmodeExcitation(port=1, mode=1, waveform="auto"))
 domain.add(g.EigenmodeFieldOutput(filename="microstrip", ports=(1,)))
-if not args.comparison:
-    domain.add(g.NTFFSurface(id="box", p1=(-0.021, -0.011, -0.005), p2=(0.017, 0.011, 0.008), origin=(0, 0, 0)))
+domain.add(g.NTFFSurface(id="box", p1=(-0.021, -0.011, -0.005), p2=(0.017, 0.011, 0.008), origin=(0, 0, 0)))
 
-    # Two complete principal-plane cuts. Negative angles view the opposite azimuth.
-    angle = np.arange(-180, 181, 3)
-    theta = np.tile(abs(angle), 2)
-    phi = np.concatenate([np.where(angle < 0, 180, 0), np.where(angle < 0, 270, 90)])
-    domain.add(g.NTFFFrequencyTransform("box", "ff", frequencies, save_surface_dft=False))
-    domain.add(
-        g.NTFFFarField(
-            id="cuts",
-            transform_id="ff",
-            theta=theta,
-            phi=phi,
-            outputs=("directivity_dbi", "Etheta", "Ephi"),
-        )
+# Two complete principal-plane cuts. Negative angles view the opposite azimuth.
+angle = np.arange(-180, 181, 3)
+theta = np.tile(abs(angle), 2)
+phi = np.concatenate([np.where(angle < 0, 180, 0), np.where(angle < 0, 270, 90)])
+domain.add(g.NTFFFrequencyTransform("box", "ff", frequencies, save_surface_dft=False))
+domain.add(
+    g.NTFFFarField(
+        id="cuts",
+        transform_id="ff",
+        theta=theta,
+        phi=phi,
+        outputs=("directivity_dbi", "Etheta", "Ephi"),
     )
+)
 scene.add(domain)
 
 if not args.plot_only:
@@ -161,8 +162,7 @@ with h5py.File(stem.with_suffix(".h5")) as f:
         raise ValueError("Check the incident spectrum and port diagnostics before plotting.")
     s11 = port["S"][0]
     impedance = port["mode_impedance"][0]
-    if not args.comparison:
-        directivity = f["ntff/box/frequency/ff/far_field/cuts/fields/directivity_dbi"][:]
+    directivity = f["ntff/box/frequency/ff/far_field/cuts/fields/directivity_dbi"][:]
 
 np.savetxt(
     args.output / "reflection.csv",
@@ -172,9 +172,6 @@ np.savetxt(
     comments="",
     fmt="%.10g",
 )
-
-if args.comparison:
-    raise SystemExit(0)
 
 # Keep all angular samples, including values below the polar plot floor.
 xz, yz = np.split(directivity, 2, axis=1)
@@ -187,6 +184,9 @@ np.savetxt(
     comments="",
     fmt="%.10g",
 )
+
+if args.comparison:
+    raise SystemExit(0)
 
 ink = "#153247"
 colours = ("#087c89", "#d06224", "#6149a3")

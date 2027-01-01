@@ -132,3 +132,37 @@ To repeat the [local convergence check](comsol_convergence.csv), run
 ```console
 python -m examples.dgtd._shared.antenna_comsol siw_slot_antenna runs/siw_slot_antenna/comparison/check.csv --adaptive
 ```
+
+### Compare the tuned radiation patterns
+
+Both solvers report total directivity in dBi at 9, 10, 10.18 and 11 GHz.
+The xz and yz cuts run from −180° to +180° in 3° steps. Zero points along
++z. Positive angles turn towards +x in the xz plane and +y in the yz plane.
+Each solver normalizes by its total radiated power. This preserves
+differences in peak directivity. The plots stop at −24 dBi and the CSV
+files retain the values below that floor.
+
+![COMSOL directivity in the xz and yz planes](far_field.png)
+
+Redraw the saved [COMSOL cuts](comsol_cuts.csv)
+without running either solver.
+
+```console
+python -m examples.dgtd._shared.plot_antenna_comparison siw_slot_antenna --far-field
+```
+
+To overlay a new DGTD run on the supplied COMSOL results, use
+
+```console
+python -m examples.dgtd.siw_slot_antenna.run --comparison --gpu 0
+python -m examples.dgtd._shared.plot_antenna_comparison siw_slot_antenna --far-field --dgtd runs/siw_slot_antenna/comparison/cuts.csv --output overlay.png
+```
+
+The COMSOL script evaluates `emw.normEfar` and integrates its squared
+magnitude over the sphere. It checks the normalization on two angular
+grids. To compare fresh results, run
+
+```console
+python -m examples.dgtd._shared.antenna_comsol siw_slot_antenna runs/siw_slot_antenna/comparison/comsol_cuts.csv --far-field
+python -m examples.dgtd._shared.plot_antenna_comparison siw_slot_antenna --far-field --dgtd runs/siw_slot_antenna/comparison/cuts.csv --comsol runs/siw_slot_antenna/comparison/comsol_cuts.csv
+```

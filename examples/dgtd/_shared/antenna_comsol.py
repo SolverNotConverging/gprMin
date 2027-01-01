@@ -11,7 +11,10 @@ parser.add_argument("output", type=Path, help="New CSV file")
 parser.add_argument("--fine", action="store_true", help="Use the finer fixed mesh")
 parser.add_argument("--adaptive", action="store_true", help="Check the SIW dip on two adapted meshes")
 parser.add_argument("--cores", type=int, default=6)
+parser.add_argument("--far-field", action="store_true", help="Write principal-plane directivity cuts in dBi")
 args = parser.parse_args()
+if args.far_field and args.adaptive:
+    parser.error("Run the reflection mesh check separately from --far-field")
 if args.adaptive and (args.antenna != "siw_slot_antenna" or args.fine):
     parser.error("--adaptive requires the SIW and its original starting mesh")
 out = args.output
@@ -95,6 +98,80 @@ def bc(name, kind, ids):
     return f
 
 
+def far_field(study, boundaries, radius, mode=None):
+    """Evaluate COMSOL's far field along two meridians and over the sphere."""
+    loop = mode is None
+    freqs = [2.5, 3, 3.125, 3.5] if loop else [9, 10, 10.18, 11]
+    air = [i for i, v in entities("tet").items() if np.isclose(v[:, 0].min(), -radius)]
+    assert len(air) == 1
+    domain = em.create("ffd", "FarFieldDomain", 3)
+    domain.selection().set(air)
+    field = domain.feature("ffc1")
+    field.selection().set(boundaries)
+    if loop:
+        # COMSOL calls the y=0 PEC symmetry in H and the z=0 PMC symmetry in E.
+        field.set("SymmetryInPlane1", True)
+        field.set("SymmetryInPlane2", True)
+        field.set("SymmetryType1", "SymmetryInHy")
+        field.set("SymmetryType2", "SymmetryInEz")
+
+    angle = np.arange(-180, 181, 3)
+    u = np.sin(np.deg2rad(angle))
+    z = np.cos(np.deg2rad(angle))
+    directions = [np.c_[u, 0 * u, z], np.c_[0 * u, u, z]]
+    weights = []
+    for n in (16, 24):
+        # Gauss-Legendre in cos(theta), uniform in azimuth. Weights sum to one.
+        mu, w = np.polynomial.legendre.leggauss(n)
+        phi = np.arange(2 * n) * np.pi / n
+        r = np.sqrt(1 - mu**2)
+        directions.append(
+            np.column_stack(
+                ((r[:, None] * np.cos(phi)).ravel(), (r[:, None] * np.sin(phi)).ravel(), np.repeat(mu, 2 * n))
+            )
+        )
+        weights.append(np.repeat(w / (4 * n), 2 * n))
+    xyz = np.vstack(directions)
+    if loop:
+        xyz[:, 1:] = abs(xyz[:, 1:])
+    # The radial position selects a point in air. normEfar uses its direction.
+    coords, index = np.unique(np.round(xyz, 13), axis=0, return_inverse=True)
+    step = study.create("freq", "Frequency")
+    step.set("punit", "GHz")
+    cuts = []
+    for ghz in freqs:
+        if mode is not None:
+            mode.set("modeFreq", f"{ghz}[GHz]")
+        step.set("plist", str(ghz))
+        study.run()
+        f = m.evaluate("freq", dataset=m.datasets()[0])
+        np.testing.assert_allclose(f, ghz * 1e9)
+        points = m.java.result().numerical().create(f"far{len(cuts)}", "Interp")
+        points.set("expr", ["emw.normEfar"])
+        points.setInterpolationCoordinates((0.8 * radius * coords.T).copy())
+        values = np.asarray(points.getData()).reshape(len(coords))
+        intensity = values[index.ravel()] ** 2
+        if not np.isfinite(intensity).all() or not intensity.max() > 0:
+            raise ValueError("Invalid COMSOL radiation samples")
+        xz, yz, coarse, fine_grid = np.split(intensity, np.cumsum([len(x) for x in directions[:-1]]))
+        mean = fine_grid @ weights[1]
+        error = abs(10 * np.log10((coarse @ weights[0]) / mean))
+        print(ghz, "GHz, normalization change (dB)", error)
+        if error > 0.01:
+            raise ValueError("Increase the angular integration order")
+        cuts.append(10 * np.log10(np.stack([xz, yz]) / mean))
+    columns = [f"{plane}_{ghz:g}GHz_dBi" for plane in ("xz", "yz") for ghz in freqs]
+    table = np.concatenate(np.stack(cuts, axis=1), axis=0).T
+    np.savetxt(
+        out,
+        np.column_stack((angle, table)),
+        delimiter=",",
+        header="angle_deg," + ",".join(columns),
+        comments="",
+        fmt="%.10g",
+    )
+
+
 def sweep(study, freqs):
     freq = study.create("freq", "Frequency")
     freq.set("punit", "Hz")
@@ -154,6 +231,9 @@ if args.antenna == "loop_antenna":
     local(tet, "gap", 3, ids, 0.15 if fine else 0.21)
     mesh.run()
     st = m.java.study().create("std")
+    if args.far_field:
+        far_field(st, sbc, L)
+        raise SystemExit(0)
     fs = np.linspace(2, 4.25, 37)
     sweep(st, fs)
     f, V, vol = np.atleast_2d(m.evaluate(["freq", f"-{2*h}[mm]*av(emw.Ey)", "vol(1)"])).reshape(-1, 3).T
@@ -271,7 +351,9 @@ else:
     b.set("PortName", "1")
     b.set("shift", "1.87")
 
-    if args.adaptive:
+    if args.far_field:
+        far_field(std, sbc, L, b)
+    elif args.adaptive:
         F = 10.18
         b.set("modeFreq", f"{F}[GHz]")
         freq = std.create("freq", "FrequencyDomainRFAdaptiveMesh")

@@ -885,6 +885,25 @@ and repeating the quadratic Nédélec solve with COMSOL RF 6.4 and MPh.
 :download:`COMSOL script <../../examples/dgtd/_shared/antenna_comsol.py>` ·
 :download:`Plot script <../../examples/dgtd/_shared/plot_antenna_comparison.py>`
 
+.. figure:: ../../examples/dgtd/loop_antenna/far_field.png
+   :align: center
+   :alt: Tuned loop directivity in the xz and yz planes from DGTD and COMSOL.
+
+   COMSOL RF reference patterns for the tuned geometry.
+
+Both solvers report total directivity in dBi at 2.5, 3.0, 3.125 and 3.5 GHz.
+The xz and yz cuts run from −180° to +180° in 3° steps. Zero points along
++z. Positive angles turn towards +x in the xz plane and +y in the yz plane.
+Each solver normalizes by its total radiated power. This preserves
+differences in peak directivity. The plots stop at −24 dBi and the CSV
+files retain the values below that floor.
+
+Run DGTD with ``--comparison`` to write ``cuts.csv`` alongside the
+reflection data. Use ``--far-field --dgtd PATH`` with the plotting
+script, replacing ``PATH`` with that CSV to overlay the two solvers.
+
+:download:`COMSOL cuts <../../examples/dgtd/loop_antenna/comsol_cuts.csv>`
+
 .. _dgtd-siw-slot:
 
 Feed a slotted SIW antenna through a microstrip taper
@@ -991,3 +1010,22 @@ and repeating the quadratic Nédélec solve with COMSOL RF 6.4 and MPh.
 :download:`COMSOL script <../../examples/dgtd/_shared/antenna_comsol.py>` ·
 :download:`Plot script <../../examples/dgtd/_shared/plot_antenna_comparison.py>` ·
 :download:`Mesh check <../../examples/dgtd/siw_slot_antenna/comsol_convergence.csv>`
+
+.. figure:: ../../examples/dgtd/siw_slot_antenna/far_field.png
+   :align: center
+   :alt: Tuned SIW directivity in the xz and yz planes from DGTD and COMSOL.
+
+   COMSOL RF reference patterns for the tuned geometry.
+
+Both solvers report total directivity in dBi at 9, 10, 10.18 and 11 GHz.
+The xz and yz cuts run from −180° to +180° in 3° steps. Zero points along
++z. Positive angles turn towards +x in the xz plane and +y in the yz plane.
+Each solver normalizes by its total radiated power. This preserves
+differences in peak directivity. The plots stop at −24 dBi and the CSV
+files retain the values below that floor.
+
+Run DGTD with ``--comparison`` to write ``cuts.csv`` alongside the
+reflection data. Use ``--far-field --dgtd PATH`` with the plotting
+script, replacing ``PATH`` with that CSV to overlay the two solvers.
+
+:download:`COMSOL cuts <../../examples/dgtd/siw_slot_antenna/comsol_cuts.csv>`

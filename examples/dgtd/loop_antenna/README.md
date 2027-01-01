@@ -98,3 +98,37 @@ python -m examples.dgtd.loop_antenna.run --comparison
 python -m examples.dgtd._shared.antenna_comsol loop_antenna runs/loop_antenna/comparison/comsol.csv
 python -m examples.dgtd._shared.plot_antenna_comparison loop_antenna --dgtd runs/loop_antenna/comparison/reflection.csv --comsol runs/loop_antenna/comparison/comsol.csv
 ```
+
+### Compare the tuned radiation patterns
+
+Both solvers report total directivity in dBi at 2.5, 3.0, 3.125 and 3.5 GHz.
+The xz and yz cuts run from −180° to +180° in 3° steps. Zero points along
++z. Positive angles turn towards +x in the xz plane and +y in the yz plane.
+Each solver normalizes by its total radiated power. This preserves
+differences in peak directivity. The plots stop at −24 dBi and the CSV
+files retain the values below that floor.
+
+![COMSOL directivity in the xz and yz planes](far_field.png)
+
+Redraw the saved [COMSOL cuts](comsol_cuts.csv)
+without running either solver.
+
+```console
+python -m examples.dgtd._shared.plot_antenna_comparison loop_antenna --far-field
+```
+
+To overlay a new DGTD run on the supplied COMSOL results, use
+
+```console
+python -m examples.dgtd.loop_antenna.run --comparison --gpu 0
+python -m examples.dgtd._shared.plot_antenna_comparison loop_antenna --far-field --dgtd runs/loop_antenna/comparison/cuts.csv --output overlay.png
+```
+
+The COMSOL script evaluates `emw.normEfar` and integrates its squared
+magnitude over the sphere. It checks the normalization on two angular
+grids. To compare fresh results, run
+
+```console
+python -m examples.dgtd._shared.antenna_comsol loop_antenna runs/loop_antenna/comparison/comsol_cuts.csv --far-field
+python -m examples.dgtd._shared.plot_antenna_comparison loop_antenna --far-field --dgtd runs/loop_antenna/comparison/cuts.csv --comsol runs/loop_antenna/comparison/comsol_cuts.csv
+```

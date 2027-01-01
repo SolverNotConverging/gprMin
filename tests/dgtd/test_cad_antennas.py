@@ -29,6 +29,8 @@ def test_antenna_downloads_and_samples(name):
         "reflection.csv",
         "cuts.csv",
         "comparison.png",
+        "far_field.png",
+        "comsol_cuts.csv",
         "dgtd_tuned.csv",
         "comsol_tuned.csv",
     ):
@@ -102,4 +104,28 @@ def test_tuned_comparison(name, tmp_path, monkeypatch):
     output = tmp_path / "comparison.png"
     monkeypatch.setattr(sys, "argv", [str(script), name, "--output", str(output)])
     runpy.run_path(str(script))
+    assert output.read_bytes().startswith(b"\x89PNG")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ANTENNAS)
+def test_tuned_far_field(name, tmp_path, monkeypatch):
+    folder = ROOT / "examples" / "dgtd" / name
+    frequencies = (2.5, 3, 3.125, 3.5) if name == "loop_antenna" else (9, 10, 10.18, 11)
+    columns = [f"{plane}_{f:g}GHz_dBi" for plane in ("xz", "yz") for f in frequencies]
+    path = folder / "comsol_cuts.csv"
+    assert path.read_text().splitlines()[0].split(",") == ["angle_deg", *columns]
+    cuts = np.loadtxt(path, skiprows=1, delimiter=",")
+    assert cuts.shape == (121, len(columns) + 1)
+    assert np.isfinite(cuts).all()
+    np.testing.assert_array_equal(cuts[:, 0], np.arange(-180, 181, 3))
+    xz, yz = np.split(cuts[:, 1:], 2, axis=1)
+    np.testing.assert_allclose(xz[::60], yz[::60], atol=1e-7)
+    np.testing.assert_allclose(cuts[0, 1:], cuts[-1, 1:], atol=1e-7)
+    script = folder.parent / "_shared" / "plot_antenna_comparison.py"
+    output = tmp_path / "far_field.png"
+    monkeypatch.setattr(sys, "argv", [str(script), name, "--far-field", "--output", str(output)])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(script))
+    assert stopped.value.code == 0
     assert output.read_bytes().startswith(b"\x89PNG")
