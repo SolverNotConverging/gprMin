@@ -20,23 +20,52 @@ parser.add_argument("--output", type=Path, default=Path("runs/siw_slot_antenna")
 parser.add_argument(
     "--comparison",
     action="store_true",
-    help="Use the tuned COMSOL comparison geometry and save reflection and directivity cuts",
+    help="Use the scaled comparison geometry and save reflection and directivity cuts",
+)
+parser.add_argument(
+    "--long-taper", action="store_true",
+    help="Use the comparison antenna with a 9.84 mm taper and the same straight input section",
+)
+parser.add_argument(
+    "--very-coarse", action="store_true",
+    help="Use a larger air mesh with local interface sizing for the Q2 comparison antenna",
+)
+parser.add_argument(
+    "--edge-size-mm", type=float,
+    help="Target in mm on selected metal edges (0.15 with --long-taper, otherwise 0.45)",
+)
+parser.add_argument(
+    "--field-order", type=int, choices=(2, 3),
+    help="Field degree for the Q2 comparison (default P2). Both mesh pilots use P1.",
 )
 args = parser.parse_args()
+if args.edge_size_mm is not None and not (0 < args.edge_size_mm < np.inf):
+    parser.error("--edge-size-mm must be positive and finite")
+if args.long_taper or args.very_coarse or args.edge_size_mm is not None or args.field_order:
+    args.comparison = True
+order = args.field_order or 2
+edge_mm = args.edge_size_mm or (0.15 if args.long_taper else 0.45)
+edge_target = edge_mm / 1000
 if args.comparison:
-    args.output = args.output / "comparison"
+    case = "long_taper" if args.long_taper else "comparison"
+    args.output = args.output / (case + "_very_coarse" if args.very_coarse else case)
 args.output.mkdir(parents=True, exist_ok=True)
 stem = args.output / "siw_slot_antenna"
-# Scale the antenna drawing and local sizes, keeping the outer air box fixed.
+# The taper ends at x = -6 in the drawing. Extend the input side only,
+# preserving both the straight section and the clearance to the air boundaries.
 mm = (0.82 if args.comparison else 1.0) * 1e-3
+extension = 6 if args.long_taper else 0
+taper_start = -12 - extension
+feed = taper_start - 5
+shift = extension * mm
 
 # Model FR-4 with constant conductivity, matched to tan(delta) = 0.02 at 10 GHz.
 er = 4.3
 sigma = 2 * np.pi * 10e9 * epsilon_0 * er * 0.02
 h = 1.6 * mm
-board = cad.Box((-17 * mm, -6.5 * mm, 0), (12.5 * mm, 6.5 * mm, h), material_id="FR4")
+board = cad.Box((feed * mm, -6.5 * mm, 0), (12.5 * mm, 6.5 * mm, h), material_id="FR4")
 ground = cad.Polygon(
-    mm * np.array([(-17, -6.5), (12.5, -6.5), (12.5, 6.5), (-17, 6.5)]),
+    mm * np.array([(feed, -6.5), (12.5, -6.5), (12.5, 6.5), (feed, 6.5)]),
     material_id="pec",
 )
 antenna = cad.Assembly().add(board, name="substrate").add(ground, name="ground")
@@ -45,16 +74,16 @@ antenna = cad.Assembly().add(board, name="substrate").add(ground, name="ground")
 # The lid starts 1 mm before the first two via centres.
 outline = mm * np.array(
     [
-        (-17, -1.5),
-        (-12, -1.5),
+        (feed, -1.5),
+        (taper_start, -1.5),
         (-6, -2.8),
         (-6, -6.5),
         (12.5, -6.5),
         (12.5, 6.5),
         (-6, 6.5),
         (-6, 2.8),
-        (-12, 1.5),
-        (-17, 1.5),
+        (taper_start, 1.5),
+        (feed, 1.5),
     ]
 )
 # Offset the longitudinal slot 1.8 mm from the centreline.
@@ -71,8 +100,8 @@ for i, (x, y) in enumerate(via_centres):
     antenna.add(via, name=f"via_{i}")
 
 # The input reference plane is the end of the uniform microstrip.
-port_lo = (-17 * mm, -6 * mm, 0)
-port_hi = (-17 * mm, 6 * mm, 6 * mm)
+port_lo = (feed * mm, -6 * mm, 0)
+port_hi = (feed * mm, 6 * mm, 6 * mm)
 frequencies = (9e9, 10e9, 10.18e9, 11e9) if args.comparison else (8.2e9, 10e9, 11e9)
 
 if not args.comparison:
@@ -86,27 +115,50 @@ if not args.comparison:
     )
 
 scene = g.Scene()
-scene.add(g.TimeWindow(time=(4.6e-9 if args.comparison else 4e-9)))
+scene.add(g.TimeWindow(time=(6e-9 if args.comparison else 4e-9)))
 # The late field still affects the deep reflection minimum at 8.2 GHz.
-scene.add(g.Convergence(energy_db=-50))
+scene.add(g.Convergence(energy_db=-40 if args.comparison else -50))
 scene.add(g.OMPThreads(n=3))
-domain = g.DGTDDomain((-0.031, -0.021, -0.015), (0.027, 0.021, 0.018))
+domain = g.DGTDDomain((-0.031 - shift, -0.021, -0.015), (0.027, 0.021, 0.018))
+# Keep enough triangles around the curved posts to obtain positive Q2 Jacobians.
 domain.add(
     g.DGTDMesh(
-        preset="coarse",
+        preset="very_coarse" if args.very_coarse else "coarse",
         max_frequency=12e9,
-        max_size=2.5 * mm,
-        elements_per_wavelength=7,
+        max_size=(4 if args.very_coarse else 2.5) * mm,
+        elements_per_wavelength=None if args.very_coarse else 7,
+        interface_factor=0.25 if args.very_coarse else None,
         curvature_points=10,
-        geometry_order=1,
+        geometry_order=2 if args.comparison else 1,
     )
 )
-domain.add(g.DGTDSolver(field_order=2, time_integrator="lts-ab3", lts_levels=4))
+refinement = False
+if args.comparison:
+    # Keep the via sampling and maximum edge size on both Q2 pilots.
+    # Smaller edge targets can reduce the stable time step during remeshing.
+    work_limit = 2.0
+    if args.long_taper:
+        work_limit = 6.0 if edge_mm < 0.15 else 4.0
+    refinement = g.DGTDMeshRefinement(
+        pilot_preset="production",
+        pilot_duration=1e-9,
+        max_passes=2,
+        target_size=edge_target,
+        max_work_ratio=work_limit,
+    )
+domain.add(g.DGTDSolver(field_order=order, time_integrator="lts-ab3", lts_levels=4, mesh_refinement=refinement))
 domain.add(g.PMLThickness(thickness_m=6 * mm))
 domain.add(g.Material(er=er, se=sigma, mr=1, sm=0, id="FR4"))
 
 # Partition the air outside the transform surface to keep its neighbours clear of PML.
-domain.add(g.Box(p1=(-0.023, -0.013, -0.007), p2=(0.019, 0.013, 0.010), material_id="free_space"))
+domain.add(g.Box(p1=(-0.023 - shift, -0.013, -0.007), p2=(0.019, 0.013, 0.010), material_id="free_space"))
+if args.long_taper:
+    # Match the exterior PEC block in CST. The matched guide connects only
+    # at the aperture and is separate from this physical backing.
+    antenna.add(
+        cad.Box(((feed - 0.5) * mm, -6 * mm, 0), (feed * mm, 6 * mm, 6 * mm), material_id="pec"),
+        name="port_back",
+    )
 domain.add(antenna)
 
 # Launch the fundamental microstrip mode in the +x direction.
@@ -125,13 +177,13 @@ domain.add(
 )
 domain.add(g.EigenmodeExcitation(port=1, mode=1, waveform="auto"))
 domain.add(g.EigenmodeFieldOutput(filename="microstrip", ports=(1,)))
-domain.add(g.NTFFSurface(id="box", p1=(-0.021, -0.011, -0.005), p2=(0.017, 0.011, 0.008), origin=(0, 0, 0)))
+domain.add(g.NTFFSurface(id="box", p1=(-0.021 - shift, -0.011, -0.005), p2=(0.017, 0.011, 0.008), origin=(0, 0, 0)))
 
 # Two complete principal-plane cuts. Negative angles view the opposite azimuth.
 angle = np.arange(-180, 181, 3)
 theta = np.tile(abs(angle), 2)
 phi = np.concatenate([np.where(angle < 0, 180, 0), np.where(angle < 0, 270, 90)])
-domain.add(g.NTFFFrequencyTransform("box", "ff", frequencies, save_surface_dft=False))
+domain.add(g.NTFFFrequencyTransform("box", "ff", frequencies, save_surface_dft=args.comparison))
 domain.add(
     g.NTFFFarField(
         id="cuts",
@@ -156,13 +208,40 @@ if not args.plot_only:
 # The FR-4 mode has complex power. Use the valid travelling-wave coefficients
 # for the reflection amplitude. Squared amplitudes alone do not give power.
 with h5py.File(stem.with_suffix(".h5")) as f:
+    if args.comparison:
+        if f["dgtd/convergence"].attrs["reason"] != "converged":
+            raise ValueError("The SIW did not reach the −40 dB energy threshold")
+        for number in range(1, refinement.max_passes + 1):
+            step = f.get(f"dgtd/mesh_refinement/pass_{number}")
+            if step is None:
+                raise ValueError(f"The saved mesh lacks refinement pass {number}")
+            if not step.attrs["accepted"]:
+                raise ValueError(f"Refinement pass {number} failed: {step.attrs['reason']}")
+            if args.edge_size_mm is not None and not np.allclose(
+                step["targets"][:, 3], edge_target, rtol=1e-9, atol=0
+            ):
+                raise ValueError("The saved edge targets differ from --edge-size-mm")
+        if args.field_order is not None and f["dgtd"].attrs["order"] != order:
+            raise ValueError("The saved field order differs from --field-order")
     port = f["eigenmode_ports/port1"]
+    if not np.allclose(port.attrs["P1"], port_lo, rtol=0, atol=1e-10):
+        raise ValueError("The saved input plane does not match this taper")
     freq = port["frequency"][:]
     if not port["coefficient_valid_S"][0].all():
         raise ValueError("Check the incident spectrum and port diagnostics before plotting.")
     s11 = port["S"][0]
     impedance = port["mode_impedance"][0]
-    directivity = f["ntff/box/frequency/ff/far_field/cuts/fields/directivity_dbi"][:]
+    transform = f["ntff/box/frequency/ff"]
+    cuts = transform["far_field/cuts"]
+    if not (
+        np.array_equal(transform["frequencies"][:], frequencies)
+        and np.array_equal(cuts["theta"][:], theta)
+        and np.array_equal(cuts["phi"][:], phi)
+    ):
+        raise ValueError("The saved far-field samples do not match this example. Rerun without --plot-only.")
+    directivity = cuts["fields/directivity_dbi"][:]
+    if directivity.shape != (len(frequencies), len(theta)) or not np.isfinite(directivity).all():
+        raise ValueError("The directivity data are incomplete or non-finite.")
 
 np.savetxt(
     args.output / "reflection.csv",

@@ -87,6 +87,35 @@ Choose one place to specify refinement.
    )
    region.add(g.DGTDSolver(mesh_refinement=refinement))
 
+For curved CAD with tight size limits, set ``pilot_preset="production"``
+to keep the requested mesh preset, curvature sampling and local size
+limits. The pilot still uses P1 fields. This can avoid poorly shaped
+elements and very short stable time steps around small curved surfaces.
+Check the pilot step and element count in the refinement report.
+
+What changes on the second pass
+-------------------------------
+
+In 3D, the second pilot starts from zero on the pilot preset with the
+first pass's accepted size constraints. It ranks the new pilot cells
+and adds targets to the existing ones. Gmsh then rebuilds the production
+mesh from the CAD, using the original mesh settings and both sets of
+targets. The work, time-step and element-count limits still refer to
+the original production mesh.
+
+In the example above, both passes request 0.7 mm at their targets.
+The second pass can extend the refined area or revisit the same edges.
+If you omit ``target_size``, the automatic 3D target includes a factor
+of 0.8 for each additional pass, subject to the minimum size. The
+marked fraction applies to eligible pilot cells. It does not prescribe
+the increase in the number of tetrahedra. Remeshing can also redistribute
+cells while leaving the total nearly unchanged.
+
+Only the last accepted mesh gets a full field solve. To compare the
+solutions after each pass, run the same scene with refinement disabled,
+then with ``max_passes=1`` and ``max_passes=2``. Check the mesh hashes
+and the acceptance flags before comparing the results.
+
 Local refinement requires a mesh preset and geometry that Gmsh can
 regenerate from native solids, a ``.geo`` file or a STEP model.
 A fixed ``.msh`` file and CAD-only sizing cannot be refined. Geometry-only
@@ -102,6 +131,30 @@ cell centres in ``marked_centers`` and their ``scores``. Each row of
 metres. An xy model stores (x, y, size) and a 3D model stores
 (x, y, z, size). The mesh arrays directly under ``/dgtd`` belong to
 the production solve.
+
+.. _dgtd-loop-mesh:
+
+Refinement at a loop antenna feed
+---------------------------------
+
+The :ref:`loop antenna <dgtd-bent-loop>` uses a 0.45 mm target size
+on both passes. Each pass concentrates cells near the two contacts.
+The first pass increases the number of triangles on each contact from
+55 to 75. The second keeps 75 triangles on each face and changes the
+tetrahedra in the gap.
+
+.. figure:: ../../examples/dgtd/loop_antenna/figures/mesh.png
+   :align: center
+   :alt: Loop feed surface and a section through the air mesh before refinement and after each pass.
+
+   The orange box marks the feed. In the same 4 × 6 × 4 mm region,
+   the number of tetrahedra rises from 1,101 to 1,477 and then 1,493.
+   The total element count changes by less than 1% as Gmsh redistributes
+   cells across the domain.
+
+We reconstructed the intermediate meshes from the CAD and the saved
+targets, accumulating the targets across passes. Each mesh matched the
+hash in the refinement report.
 
 .. _dgtd-hp:
 

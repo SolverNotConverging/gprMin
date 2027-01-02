@@ -22,16 +22,29 @@ See [DGTD subgrids](../dgtd_subgrid/) to keep a Yee grid outside the target.
 | [PEC sphere](pec_sphere/) | Compare two scattering cuts against the Mie solution. |
 | [Radiating dipole](dipole/) | Compare two DGTD feeds with a two-point CST port and cylindrical feeds in Yee FDTD and COMSOL RF. |
 | [Coax-fed monopole](coaxial_monopole/) | Read feed reflection and the radiation pattern. |
-| [Bent-wire loop](loop_antenna/) | Bend a round wire, cut the contacts and plot the 50 Ω port response. |
+| [Bent-wire loop](loop_antenna/) | Compare the 50 Ω reflection and radiation patterns with COMSOL RF. |
 | [Microstrip-fed SIW slot](siw_slot_antenna/) | Launch the microstrip mode on FR-4 and plot the reflection and directivity. |
 | [WR-90 horn](horn/) | Launch a waveguide mode and compare directivity cuts. |
 | [Microstrip patch](microstrip_patch/) | Locate the resonance of a fed patch. |
 | [Inset-fed patch](mesh_refinement/) | Inspect pilot marks and compare reflection before and after refinement. |
 
-The two CAD antenna scripts run independently with `gprMax[cad,dgtd]`.
-Use `--geometry-only` to inspect the model before a full run.
+The loop and SIW scripts run independently with `gprMax[cad,dgtd]`.
+Run the loop directly. For the SIW, add `--comparison` to calculate
+reflection and directivity for the scaled antenna used by COMSOL RF
+and CST. The [CST script](siw_slot_antenna/run_cst.py) builds the model
+and runs the tetrahedral frequency-domain solver.
 
-For the other examples, keep `_shared/` and the neighbouring example folders together. They provide
-the common run, plotting and analytical routines. Put large HDF5 outputs in
-a separate run directory. The full validation studies are in
+Draw the reflection sweeps and radiation patterns from the saved data.
+The longer SIW taper has its own DGTD and CST comparison.
+
+```console
+python -m examples.dgtd._shared.plot_antenna_comparison both --output comparison.png
+python -m examples.dgtd.loop_antenna.plot
+python -m examples.dgtd.siw_slot_antenna.plot
+python -m examples.dgtd.siw_slot_antenna.plot --long-taper
+```
+
+Keep `_shared/` and the neighbouring example folders together when
+copying examples. Put large HDF5 outputs in a separate run directory.
+The full validation studies are in
 `testing/dgtd` in the source checkout.

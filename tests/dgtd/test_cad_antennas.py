@@ -9,10 +9,15 @@ import h5py
 import numpy as np
 import pytest
 
+from examples.dgtd._shared import plot_antenna_comparison as comparison
 from tests.dgtd.gmsh_support import require_gmsh
 
 ROOT = Path(__file__).resolve().parents[2]
 ANTENNAS = ("loop_antenna", "siw_slot_antenna")
+SOLVERS = {
+    "loop_antenna": ("dgtd", "comsol"),
+    "siw_slot_antenna": ("dgtd", "comsol", "cst"),
+}
 
 
 @pytest.mark.unit
@@ -21,30 +26,48 @@ def test_antenna_downloads_and_samples(name):
     folder = ROOT / "examples" / "dgtd" / name
     guide = (ROOT / "docs/source/DGTD_antennas.rst").read_text(encoding="utf-8")
     assert "__main__" not in (folder / "run.py").read_text(encoding="utf-8")
-    for filename in (
+    files = [
         "run.py",
+        "plot.py",
         "README.md",
-        "result.png",
-        "geometry.png",
-        "reflection.csv",
-        "cuts.csv",
-        "comparison.png",
-        "far_field.png",
-        "comsol_cuts.csv",
-        "dgtd_tuned.csv",
-        "comsol_tuned.csv",
-    ):
+        "figures/reflection.png",
+        "figures/patterns.png",
+        "results/comparison.npz",
+    ]
+    if name == "siw_slot_antenna":
+        files.extend(
+            [
+                "run_cst.py",
+                "figures/geometry.png",
+                "figures/result.png",
+                "figures/long_taper_reflection.png",
+                "figures/long_taper_patterns.png",
+                "figures/long_taper_mesh.png",
+                "figures/long_taper_edges.png",
+                "results/reflection.csv",
+                "results/cuts.csv",
+            ]
+        )
+    for filename in files:
         assert (folder / filename).stat().st_size > 0
         assert f"../../examples/dgtd/{name}/{filename}" in guide
-    spec = np.genfromtxt(folder / "reflection.csv", delimiter=",", names=True)
-    assert np.all(np.diff(spec["frequency_hz"]) > 0)
-    s11 = spec["S11_real"] + 1j * spec["S11_imag"]
-    assert np.isfinite(s11).all()
     if name == "loop_antenna":
-        z = spec["R_ohm"] + 1j * spec["X_ohm"]
-        np.testing.assert_allclose(s11, (z - 50) / (z + 50), atol=1e-8)
+        assert (folder / "figures/mesh.png").stat().st_size > 0
+        with np.load(folder / "results/comparison.npz", allow_pickle=False) as data:
+            counts = data["mesh_counts"]
+            np.testing.assert_array_equal(counts["tetrahedra"], [45419, 45202, 45346])
+            np.testing.assert_array_equal(
+                counts["local_tetrahedra"], [1101, 1477, 1493]
+            )
+            for stage in ("initial", "pass_1", "pass_2"):
+                assert data[stage + "_surface_mm"].shape[1:] == (6, 3)
+                assert data[stage + "_section_mm"].shape[1:] == (2, 2)
+        return
 
-    cuts = np.loadtxt(folder / "cuts.csv", skiprows=1, delimiter=",")
+    spec = np.genfromtxt(folder / "results/reflection.csv", delimiter=",", names=True)
+    assert np.all(np.diff(spec["frequency_hz"]) > 0)
+    assert np.isfinite(spec["S11_real"] + 1j * spec["S11_imag"]).all()
+    cuts = np.loadtxt(folder / "results/cuts.csv", skiprows=1, delimiter=",")
     np.testing.assert_array_equal(cuts[:, 0], np.arange(-180, 181, 3))
     assert cuts.shape[1] == 7
     assert np.isfinite(cuts).all()
@@ -88,8 +111,8 @@ def test_download_builds_without_other_example_files(name, tmp_path, monkeypatch
 @pytest.mark.parametrize("name", ANTENNAS)
 def test_tuned_comparison(name, tmp_path, monkeypatch):
     folder = ROOT / "examples" / "dgtd" / name
-    for solver in ("dgtd", "comsol"):
-        samples = np.genfromtxt(folder / f"{solver}_tuned.csv", delimiter=",", names=True)
+    for solver in SOLVERS[name]:
+        samples = comparison.read_samples(name, solver, "s11")
         freq = samples["frequency_hz"]
         assert np.all(np.diff(freq) > 0)
         s = samples["S11_real"] + 1j * samples["S11_imag"]
@@ -99,33 +122,241 @@ def test_tuned_comparison(name, tmp_path, monkeypatch):
             np.testing.assert_allclose(s, (z - 50) / (z + 50), atol=1e-8)
         else:
             assert np.max(np.abs(freq - 10e9)) == 2e9
-        assert abs(freq[np.argmin(abs(s))] - np.mean(freq[[0, -1]])) < 0.05 * np.ptp(freq)
+        assert abs(freq[np.argmin(abs(s))] - np.mean(freq[[0, -1]])) < 0.05 * np.ptp(
+            freq
+        )
     script = folder.parent / "_shared" / "plot_antenna_comparison.py"
     output = tmp_path / "comparison.png"
     monkeypatch.setattr(sys, "argv", [str(script), name, "--output", str(output)])
-    runpy.run_path(str(script))
+    runpy.run_path(str(script), run_name="__main__")
     assert output.read_bytes().startswith(b"\x89PNG")
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("name", ANTENNAS)
 def test_tuned_far_field(name, tmp_path, monkeypatch):
-    folder = ROOT / "examples" / "dgtd" / name
     frequencies = (2.5, 3, 3.125, 3.5) if name == "loop_antenna" else (9, 10, 10.18, 11)
     columns = [f"{plane}_{f:g}GHz_dBi" for plane in ("xz", "yz") for f in frequencies]
-    path = folder / "comsol_cuts.csv"
-    assert path.read_text().splitlines()[0].split(",") == ["angle_deg", *columns]
-    cuts = np.loadtxt(path, skiprows=1, delimiter=",")
-    assert cuts.shape == (121, len(columns) + 1)
-    assert np.isfinite(cuts).all()
-    np.testing.assert_array_equal(cuts[:, 0], np.arange(-180, 181, 3))
-    xz, yz = np.split(cuts[:, 1:], 2, axis=1)
-    np.testing.assert_allclose(xz[::60], yz[::60], atol=1e-7)
-    np.testing.assert_allclose(cuts[0, 1:], cuts[-1, 1:], atol=1e-7)
-    script = folder.parent / "_shared" / "plot_antenna_comparison.py"
+    tables = {}
+    for solver in SOLVERS[name]:
+        samples = comparison.read_samples(name, solver, "cuts")
+        assert samples.dtype.names == ("angle_deg", *columns)
+        cuts = np.column_stack([samples[col] for col in samples.dtype.names])
+        assert cuts.shape == (121, len(columns) + 1)
+        assert np.isfinite(cuts).all()
+        np.testing.assert_array_equal(cuts[:, 0], np.arange(-180, 181, 3))
+        xz, yz = np.split(cuts[:, 1:], 2, axis=1)
+        np.testing.assert_allclose(xz[::60], yz[::60], atol=1e-7)
+        np.testing.assert_allclose(cuts[0, 1:], cuts[-1, 1:], atol=1e-7)
+        tables[solver] = cuts
+
     output = tmp_path / "far_field.png"
-    monkeypatch.setattr(sys, "argv", [str(script), name, "--far-field", "--output", str(output)])
+    monkeypatch.setattr(
+        sys, "argv", ["plot", name, "--far-field", "--output", str(output)]
+    )
+    figure = comparison.main()
+    assert len(figure.axes) == len(columns)
+    for i, axis in enumerate(figure.axes, start=1):
+        assert [line.get_label() for line in axis.lines] == [
+            s.upper() for s in SOLVERS[name]
+        ]
+        for line, data in zip(axis.lines, tables.values()):
+            np.testing.assert_allclose(line.get_xdata(), np.deg2rad(data[:, 0]))
+            np.testing.assert_allclose(line.get_ydata(), np.maximum(data[:, i], -24))
+    assert output.read_bytes().startswith(b"\x89PNG")
+
+
+@pytest.mark.unit
+def test_both_antenna_comparisons(tmp_path, monkeypatch):
+    folder = ROOT / "examples" / "dgtd"
+    script = folder / "_shared" / "plot_antenna_comparison.py"
+    output = tmp_path / "both.png"
+    monkeypatch.setattr(sys, "argv", [str(script), "both", "--output", str(output)])
+    figure = comparison.main()
+    assert len(figure.axes) == len(ANTENNAS)
+    for name, axis in zip(ANTENNAS, figure.axes):
+        assert [line.get_label().split()[0] for line in axis.lines] == [
+            s.upper() for s in SOLVERS[name]
+        ]
+        for line, solver in zip(axis.lines, SOLVERS[name]):
+            data = comparison.read_samples(name, solver, "s11")
+            np.testing.assert_allclose(line.get_xdata(), data["frequency_hz"] / 1e9)
+            s = data["S11_real"] + 1j * data["S11_imag"]
+            np.testing.assert_allclose(line.get_ydata(), 20 * np.log10(abs(s)))
+    assert output.read_bytes().startswith(b"\x89PNG")
+
+
+@pytest.mark.unit
+def test_siw_cst_comparison_samples():
+    from examples.dgtd.siw_slot_antenna import run_cst
+
+    blocks = dict(run_cst.history())
+    assert blocks["Side fences and end short"].count("With Cylinder") == 22
+    assert '.NumberOfModes "6"' in blocks["Fundamental microstrip mode"]
+    assert '.Stimulation "1", "1"' in blocks["Adaptive tetrahedral sweep"]
+    single = dict(run_cst.history(1))
+    assert '.NumberOfModes "1"' in single["Fundamental microstrip mode"]
+    assert run_cst.vba_path('a"b') == 'a""b'
+    with pytest.raises(ValueError, match="one line"):
+        run_cst.vba_path("a\nb")
+    assert '.SetOpenBCTypeTet "PML"' in blocks["Adaptive tetrahedral sweep"]
+    name = "siw_slot_antenna"
+    cst = comparison.read_samples(name, "cst", "s11")
+    comsol = comparison.read_samples(name, "comsol", "s11")
+    np.testing.assert_array_equal(
+        cst["frequency_hz"], np.array(run_cst.SAMPLES_MHZ) * 1e6
+    )
+    assert np.all(cst["solved"] == 1)
+    assert set(comsol["frequency_hz"]) <= set(cst["frequency_hz"])
+    assert {f * 1e9 for f in run_cst.CUTS_GHZ} <= set(cst["frequency_hz"])
+    assert np.all(cst["Zref_real_ohm"] > 0)
+
+
+@pytest.mark.unit
+def test_long_taper_preserves_siw_and_moves_the_input():
+    from examples.dgtd.siw_slot_antenna import run_cst
+
+    short = dict(run_cst.history())
+    long = dict(run_cst.history(long_taper=True))
+    for block in ("Offset slot", "Side fences and end short", "Lossy board material"):
+        assert long[block] == short[block]
+    for blocks, feed, start in ((short, -13.94, -9.84), (long, -18.86, -14.76)):
+        assert f'.Xrange "{feed}", "{feed}"' in blocks["Fundamental microstrip mode"]
+        assert f'.Xrange "{feed}", "10.25"' in blocks["FR4 substrate"]
+        assert f'.LineTo "{start}", "-1.23"' in blocks["Microstrip taper and lid"]
+        assert '.LineTo "-4.92", "-2.296"' in blocks["Microstrip taper and lid"]
+    assert long["Adaptive tetrahedral sweep"].count(".AddSampleInterval ") == len(
+        run_cst.LONG_SAMPLES_MHZ
+    )
+    assert (
+        '.AddSampleInterval "9", "9", "1", "Single", "True"'
+        in long["Adaptive tetrahedral sweep"]
+    )
+    assert (
+        '.AddSampleInterval "10.12", "10.12", "1", "Single", "True"'
+        in long["Adaptive tetrahedral sweep"]
+    )
+
+
+@pytest.mark.unit
+def test_long_taper_mesh_history():
+    from examples.dgtd.siw_slot_antenna.plot import draw_mesh
+
+    path = ROOT / "examples/dgtd/siw_slot_antenna/results/comparison.npz"
+    with np.load(path, allow_pickle=False) as data:
+        stats = data["mesh_stats"]
+        np.testing.assert_array_equal(
+            stats["tetrahedra"], [51773, 71635, 72336, 56932, 82764]
+        )
+        np.testing.assert_array_equal(stats["slot_edges"], [16, 88, 92, 35, 128])
+        for stage in stats["stage"]:
+            triangles = data[f"mesh_{stage}_mm"]
+            assert triangles.shape[1:] == (6, 2)
+            assert np.isfinite(triangles).all()
+        for history in (True, False):
+            fig = draw_mesh(data, history=history)
+            assert len(fig.axes) == 7
+            assert all(ax.collections for ax in fig.axes)
+
+
+@pytest.mark.unit
+def test_long_taper_dgtd_matches_cst_port(tmp_path, monkeypatch):
+    pytest.importorskip("OCP")
+    import gprMax as g
+
+    script = ROOT / "examples/dgtd/siw_slot_antenna/run.py"
+    options = [
+        "--geometry-only",
+        "--output",
+        str(tmp_path),
+        "--long-taper",
+        "--very-coarse",
+        "--field-order",
+        "3",
+        "--edge-size-mm",
+        "0.15",
+    ]
+    monkeypatch.setattr(sys, "argv", [str(script), *options])
+    inputs = {}
+    monkeypatch.setattr(g, "run", lambda **kwargs: inputs.update(kwargs))
     with pytest.raises(SystemExit) as stopped:
         runpy.run_path(str(script))
     assert stopped.value.code == 0
-    assert output.read_bytes().startswith(b"\x89PNG")
+    domain = inputs["scenes"][0].dgtd_domain
+    assert domain.solver.field_order == 3 and domain.mesh.geometry_order == 2
+    assert domain.mesh.max_size == pytest.approx(3.28e-3)
+    policy = domain.solver.mesh_refinement
+    assert policy.max_passes == 2 and policy.target_size == pytest.approx(0.15e-3)
+    port = next(obj for obj in domain.children if isinstance(obj, g.EigenmodePort))
+    np.testing.assert_allclose(port.kwargs["p1"], [-18.86e-3, -4.92e-3, 0])
+    np.testing.assert_allclose(port.kwargs["p2"], [-18.86e-3, 4.92e-3, 4.92e-3])
+    back = domain.geometry.assembly["port_back"]
+    assert back.material_id == "pec"
+    np.testing.assert_allclose(
+        back.bounds,
+        [[-19.27e-3, -4.92e-3, 0], [-18.86e-3, 4.92e-3, 4.92e-3]],
+        atol=1e-10,
+    )
+
+
+@pytest.mark.unit
+def test_long_taper_plots_only_matching_samples(tmp_path):
+    from examples.dgtd.siw_slot_antenna import run_cst
+
+    name = "siw_slot_antenna"
+    spectra = comparison.draw_sweeps(name, long_taper=True).axes[0].lines
+    assert [line.get_label().split()[0] for line in spectra] == ["DGTD", "CST"]
+    patterns = comparison.draw_patterns(name, long_taper=True)
+    assert len(patterns.axes) == 8
+    for i, solver in enumerate(("long_dgtd", "long_cst")):
+        sample = comparison.read_samples(name, solver, "s11")
+        freq = sample["frequency_hz"]
+        if solver == "long_cst":
+            np.testing.assert_array_equal(
+                freq, np.array(run_cst.LONG_SAMPLES_MHZ) * 1e6
+            )
+            assert np.all(sample["solved"] == 1)
+        s = sample["S11_real"] + 1j * sample["S11_imag"]
+        np.testing.assert_array_equal(spectra[i].get_xdata(), freq / 1e9)
+        np.testing.assert_allclose(spectra[i].get_ydata(), 20 * np.log10(abs(s)))
+        cuts = comparison.read_samples(name, solver, "cuts")
+        np.testing.assert_array_equal(cuts["angle_deg"], np.arange(-180, 181, 3))
+        for col, ax in zip(cuts.dtype.names[1:], patterns.axes, strict=True):
+            assert [line.get_label() for line in ax.lines] == ["DGTD", "CST"]
+            np.testing.assert_allclose(
+                ax.lines[i].get_ydata(), np.maximum(cuts[col], -24)
+            )
+
+    custom = tmp_path / "reflection.csv"
+    custom.write_text("frequency_hz,S11_real,S11_imag\n8e9,0.5,0\n12e9,0.1,0\n")
+    lines = (
+        comparison.draw_sweeps(name, comsol_path=custom, long_taper=True).axes[0].lines
+    )
+    assert [line.get_label().split()[0] for line in lines] == ["DGTD", "COMSOL", "CST"]
+    np.testing.assert_allclose(lines[1].get_ydata(), 20 * np.log10([0.5, 0.1]))
+    with pytest.raises(ValueError, match="SIW"):
+        comparison.draw_sweeps("loop_antenna", long_taper=True)
+
+
+@pytest.mark.unit
+def test_antenna_csv_override_checks_frequencies_and_angles(tmp_path):
+    samples = comparison.read_samples("loop_antenna", "dgtd", "cuts")
+    columns = ",".join(samples.dtype.names)
+    data = np.column_stack([samples[col] for col in samples.dtype.names])
+    path = tmp_path / "custom.csv"
+    np.savetxt(path, data, delimiter=",", header=columns, comments="")
+    fig = comparison.draw_patterns("loop_antenna", path)
+    np.testing.assert_allclose(fig.axes[0].lines[0].get_ydata(), data[:, 1])
+    np.savetxt(
+        path,
+        data,
+        delimiter=",",
+        header=columns.replace("3.125GHz", "3.12GHz"),
+        comments="",
+    )
+    with pytest.raises(ValueError, match="frequencies"):
+        comparison.draw_patterns("loop_antenna", path)
+    data[1, 0] += 1
+    np.savetxt(path, data, delimiter=",", header=columns, comments="")
+    with pytest.raises(ValueError, match="angular samples"):
+        comparison.draw_patterns("loop_antenna", path)

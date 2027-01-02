@@ -54,6 +54,16 @@ def test_solver_defaults_and_pilot_settings():
     assert region.mesh.max_size == 0.003
 
 
+def test_production_pilot_preserves_sizing_overrides_and_resolves_geometry():
+    mesh = g.DGTDMesh("coarse", max_size=0.00205, elements_per_wavelength=7, curvature_points=10)
+    policy = g.DGTDMeshRefinement(pilot_preset="production", max_passes=2)
+    region = g.DGTDDomain(mesh=mesh, solver=g.DGTDSolver(field_order=2, mesh_refinement=policy))
+    _, pilot_mesh, solver = pilot_settings(region, 12e9)
+    assert pilot_mesh.sizing(None) == mesh.sizing(12e9)
+    assert pilot_mesh.geometry_order == 2 and solver.field_order == 1
+    assert mesh.geometry_order == "auto" and mesh.max_frequency is None
+
+
 def test_fixed_mesh_and_cad_only_are_explicit(tmp_path):
     for name in ("fixed.msh", "model.geo"):
         region = g.DGTDDomain()
@@ -225,16 +235,20 @@ def test_geometry_only_does_not_start_a_pilot(tmp_path, monkeypatch):
 
 
 @requires_gmsh
-def test_second_pass_respects_requested_mesh_and_global_budget(tmp_path):
+@pytest.mark.parametrize("preset", ["coarse", "production"])
+def test_second_pass_respects_requested_mesh_and_global_budget(tmp_path, preset):
     policy = g.DGTDMeshRefinement(
-        pilot_preset="coarse", max_passes=2, indicator="gradient", max_work_ratio=16
+        pilot_preset=preset, max_passes=2, indicator="gradient", max_work_ratio=16
     )
     scene = scene_for(policy)
     with h5py.File(run(scene, tmp_path / "passes")) as h:
         dg = h["dgtd"]
         group = dg["mesh_refinement"]
         first, second = group["pass_1"], group["pass_2"]
-        assert first.attrs["accepted"] and first.attrs["pilot_preset"] == "coarse"
+        assert first.attrs["accepted"] and first.attrs["pilot_preset"] == preset
+        if preset == "production":
+            assert first.attrs["pilot_mesh_sha256"] == group.attrs["base_mesh_sha256"]
+            assert second.attrs["pilot_mesh_sha256"] == first.attrs["candidate_mesh_sha256"]
         assert second.attrs["pilot_mesh_sha256"] != first.attrs["pilot_mesh_sha256"]
         assert second["targets"][0, 3] < first["targets"][0, 3]
         last = second if second.attrs["accepted"] else first

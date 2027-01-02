@@ -195,8 +195,15 @@ def _assert_examples_are_available(workspace: Path) -> None:
     standalone = copied / "examples" / "dgtd"
     coupled = copied / "examples" / "dgtd_subgrid"
     for antenna in ("loop_antenna", "siw_slot_antenna"):
-        for name in ("run.py", "README.md", "geometry.png", "result.png", "reflection.csv", "cuts.csv"):
+        for name in (
+            "run.py", "plot.py", "README.md", "figures/reflection.png",
+            "figures/patterns.png", "results/comparison.npz",
+        ):
             assert (standalone / antenna / name).is_file()
+    assert (standalone / "loop_antenna" / "figures/mesh.png").is_file()
+    for name in ("mesh", "edges", "patterns", "reflection"):
+        assert (standalone / "siw_slot_antenna" / "figures" / f"long_taper_{name}.png").is_file()
+    assert (standalone / "_shared" / "plot_antenna_comparison.py").is_file()
     for folder in (standalone / "buried_pipe", coupled / "buried_targets"):
         assert (folder / "run.py").is_file()
         assert (folder / "README.md").is_file()

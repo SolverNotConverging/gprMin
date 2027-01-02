@@ -415,7 +415,7 @@ See :ref:`dgtd-mesh-refinement`.
      - Expected input
    * - ``pilot_preset``
      - ``"extremely_coarse"``
-     - Any named ``DGTDMesh`` preset. The pilot uses its own sizes and keeps the production frequency and Yee matching setting.
+     - A named ``DGTDMesh`` preset gives the pilot its own sizes. Use ``"production"`` to keep the model's preset and size overrides. Both choices keep the production frequency and Yee matching setting.
    * - ``max_passes``
      - ``1``
      - Positive integer. Each pass runs a fresh pilot and proposes a new mesh. Extra passes include earlier local sizes. The first rejected pass ends refinement.
@@ -925,6 +925,19 @@ Set ``matched=True`` on ``EigenmodePort`` or pass a dictionary of the
 settings below. Omitted keys use their defaults. The port number and
 direction belong to the enclosing port. DGTD rejects the separate
 ``VirtualWaveguide`` declaration used by legacy FDTD scenes.
+
+In 3D the matched guide continues the meshed cross section behind the
+aperture. The ``modes`` argument selects the modal coefficients to compute.
+An excitation selects which of those modes to launch. The time-domain
+fields in the guide can still contain other modes. Propagating fields
+travel towards the remote PML and evanescent fields decay along the guide.
+Check the physical length of the extension after a mesh change because
+the layer spacing follows the aperture mesh.
+
+When comparing with a frequency-domain port, keep the reference plane
+fixed and check how many modes its boundary condition retains. The
+:ref:`SIW slot antenna <dgtd-siw-slot>` illustrates why this matters
+when a discontinuity is close to the port.
 
 .. list-table::
    :class: api-parameters

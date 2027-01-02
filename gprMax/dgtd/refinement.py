@@ -26,7 +26,7 @@ class _HPPilot(DGTDMeshRefinement):
 
 
 def pilot_settings(region, frequency):
-    """Retain the CAD, material band and coupling constraints on the cheap mesh."""
+    """Retain the CAD, material band and coupling constraints on the pilot mesh."""
     policy = region.solver.mesh_refinement
     if policy is True or not policy:
         policy = DGTDMeshRefinement()
@@ -48,6 +48,10 @@ def pilot_settings(region, frequency):
         # The coupled pilot goes through make_spec again. Preserve "auto"
         # on a .msh file to read its actual map, independent of field degree.
         mesh = DGTDMesh(preset=None, geometry_order=region.mesh.geometry_order)
+    elif policy.pilot_preset == "production":
+        # Resolve "auto" before dropping the pilot field degree. Curved CAD
+        # can require the production size limits to keep a valid mapping.
+        mesh = replace(region.mesh, max_frequency=frequency, geometry_order=degree)
     else:
         mesh = DGTDMesh(
             policy.pilot_preset,

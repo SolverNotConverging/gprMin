@@ -158,6 +158,7 @@ class DGTDMeshRefinement:
 
     Durations are in seconds and target_size is in metres. Each optional
     extra pass repeats the pilot with the accepted local size constraints.
+    Set pilot_preset="production" to retain the requested mesh sizes.
     """
 
     pilot_preset: str = "extremely_coarse"
@@ -171,7 +172,8 @@ class DGTDMeshRefinement:
     def __post_init__(self):
         if not isinstance(self.pilot_preset, str):
             raise ValueError("DGTD pilot_preset must name a DGTDMesh preset")
-        object.__setattr__(self, "pilot_preset", DGTDMesh(self.pilot_preset).preset)
+        preset = self.pilot_preset.strip().lower()
+        object.__setattr__(self, "pilot_preset", preset if preset == "production" else DGTDMesh(preset).preset)
         if (
             isinstance(self.max_passes, bool)
             or not isinstance(self.max_passes, (int, np.integer))

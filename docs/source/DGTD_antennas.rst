@@ -790,119 +790,65 @@ From CAD to a radiation pattern
 ===============================
 
 These two examples use :doc:`CAD` to build an antenna and pass the same
-assembly to ``g.DGTDDomain``. Each downloadable script builds the geometry,
-runs the solver and plots its own results. Install ``gprMax[cad,dgtd]``.
+assembly to ``g.DGTDDomain``. Use ``run.py`` to build the model and run
+the solver, or ``plot.py`` in the example workspace to redraw the saved
+comparison. Install ``gprMax[cad,dgtd]``.
 Add ``--geometry-only`` to inspect the model first, or ``--gpu 0`` to
 solve on the first CUDA device. The geometry preview uses Matplotlib
 or PyVista when available.
 
-Both models use P2 fields and four levels of local time stepping.
+The default models use P2 fields and four levels of local time stepping.
 A closed surface in air records the fields for the
 :doc:`near-field to far-field transform <DGTD_NTFF>`.
-In the two principal planes, 0° points along *+z* and positive angles
-turn towards *+x* or *+y*. The polar plots show directivity relative
-to an isotropic radiator. The CSV files retain values below the
+The xz and yz cuts run from −180° to +180° in 3° steps. Zero points
+along *+z*. Positive angles turn towards *+x* in the xz plane and
+*+y* in the yz plane. Each solver uses its total radiated power to
+calculate directivity in dBi. The CSV files retain values below the
 −24 dBi plot limit.
+
+Run the loop example directly or add ``--comparison`` to the SIW command
+to calculate reflection and directivity with P2 fields and Q2 geometry.
+The scripts save
+``reflection.csv`` and ``cuts.csv``. To redraw the supplied plots without
+running either solver, see :ref:`dgtd-examples`. Pass ``--dgtd PATH``
+to the plotter to use a new sweep or, with ``--far-field``, a new set
+of cuts.
 
 .. _dgtd-bent-loop:
 
-Bend a cylinder into a loop antenna
------------------------------------
+Loop antenna
+------------
 
-The centreline of a 2.5 mm diameter wire follows a circle of radius
-15 mm in the *xy* plane. The :doc:`bend operation <CAD_modelling>`
-turns a straight cylinder about the local *v* axis. This leaves the
-ends slightly inclined. A box cuts them back to parallel faces at
-:math:`y=\pm 1.5\,\mathrm{mm}`.
+We compare the reflection and radiation patterns of a loop antenna in
+DGTD and COMSOL RF. The reflection sweep covers 2 to 4.25 GHz.
+The :doc:`bend operation <CAD_modelling>` forms a 2.76 mm diameter wire
+into a loop of radius 16.56 mm. A box trims the ends to leave a
+3.312 mm feed gap. Both solvers use a 50 Ω reference.
 
-.. figure:: ../../examples/dgtd/loop_antenna/geometry.png
+.. figure:: ../../examples/dgtd/loop_antenna/figures/reflection.png
    :align: center
-   :width: 78%
-   :alt: Round PEC wire bent into a loop with a red line across its feed gap.
+   :alt: Loop antenna reflection in DGTD and COMSOL RF.
 
-   The red line joins the two intersections of the centreline with
-   the contact planes. The CAD marker records these endpoints.
-
-A 3 GHz Ricker pulse drives a 50 Ω transmission line between the
-contacts. The :ref:`regularized line <dgtd-line-theory>` has a radius
-of 0.30 mm. DGTD uses the two contact faces to limit the support of
-the source. The mesh follows the wire with quadratic elements.
-
-.. code-block:: console
-
-   python run.py
+   The lowest sampled reflection is −6.51 dB at 3.130 GHz in DGTD
+   and −6.33 dB at 3.125 GHz in COMSOL. The circles mark COMSOL samples.
 
 :download:`Python script <../../examples/dgtd/loop_antenna/run.py>` ·
 :download:`Instructions <../../examples/dgtd/loop_antenna/README.md>` ·
-:download:`Port samples <../../examples/dgtd/loop_antenna/reflection.csv>` ·
-:download:`Angular cuts <../../examples/dgtd/loop_antenna/cuts.csv>`
+:download:`Saved comparison <../../examples/dgtd/loop_antenna/results/comparison.npz>` ·
+:download:`Plot script <../../examples/dgtd/loop_antenna/plot.py>` ·
+:download:`COMSOL script <../../examples/dgtd/_shared/antenna_comsol.py>`
 
-.. figure:: ../../examples/dgtd/loop_antenna/result.png
+.. figure:: ../../examples/dgtd/loop_antenna/figures/patterns.png
    :align: center
-   :alt: Loop input impedance and reflection with xz and yz directivity at three frequencies.
+   :alt: Loop antenna directivity in the xz and yz planes from DGTD and COMSOL.
 
-   The dots on the reflection curve identify the three frequencies
-   used for the angular cuts.
+   DGTD and COMSOL RF directivity at 2.5, 3.0, 3.125 and 3.5 GHz.
+   The top row shows xz cuts and the bottom row shows yz cuts.
+   The peak directivities differ by at most 0.019 dB across the eight cuts.
 
-On this mesh the lowest sampled reflection is −6.52 dB at 3.45 GHz.
-The input impedance there is 125.3 − j38.9 Ω. The loop therefore
-reflects part of the incident wave even at the bottom of the dip.
-At 3 GHz the directivity is 3.13 dBi along the loop axis and −10.71 dBi
-along *+y*.
-
-The 4 ns record contains 50,487 samples. Dropping the last 0.5 ns changes
-the plotted reflection by less than 0.001 dB. A mesh warning for the
-high-frequency tail of the pulse starts near 5 GHz, above the plotted
-band. Check the mesh separately before extending the sweep.
-
-Compare the tuned loop with COMSOL RF
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Scaling the wire, bend and gap by 1.104 moves the reflection minimum
-towards the centre of the 2–4.25 GHz band. The bend radius is 16.56 mm
-and the gap is 3.312 mm. Both models use a 50 Ω reference and a nominal
-feed radius of 0.3312 mm. DGTD uses a regularized line and a 2.6 ns record.
-COMSOL drives a cylindrical current volume and averages the electric field
-over it to obtain the gap voltage.
-
-DGTD reaches −6.54 dB at 3.130 GHz. COMSOL reaches −6.33 dB at 3.125 GHz.
-These are the lowest sampled reflections. The loop still has capacitive
-reactance there. The samples are 5 MHz apart in DGTD and 62.5 MHz apart
-in COMSOL, so the 5 MHz difference does not resolve a resonance shift.
-
-.. figure:: ../../examples/dgtd/loop_antenna/comparison.png
-   :align: center
-   :alt: DGTD and COMSOL reflection for the tuned split loop
-
-   The dashed line connects COMSOL samples. The dotted line marks the band centre.
-
-Run ``python run.py --comparison`` to obtain the tuned DGTD trace.
-The instructions above include commands for plotting the saved samples
-and repeating the quadratic Nédélec solve with COMSOL RF 6.4 and MPh.
-
-:download:`DGTD sweep <../../examples/dgtd/loop_antenna/dgtd_tuned.csv>` ·
-:download:`COMSOL sweep <../../examples/dgtd/loop_antenna/comsol_tuned.csv>` ·
-:download:`COMSOL script <../../examples/dgtd/_shared/antenna_comsol.py>` ·
-:download:`Plot script <../../examples/dgtd/_shared/plot_antenna_comparison.py>`
-
-.. figure:: ../../examples/dgtd/loop_antenna/far_field.png
-   :align: center
-   :alt: Tuned loop directivity in the xz and yz planes from DGTD and COMSOL.
-
-   COMSOL RF reference patterns for the tuned geometry.
-
-Both solvers report total directivity in dBi at 2.5, 3.0, 3.125 and 3.5 GHz.
-The xz and yz cuts run from −180° to +180° in 3° steps. Zero points along
-+z. Positive angles turn towards +x in the xz plane and +y in the yz plane.
-Each solver normalizes by its total radiated power. This preserves
-differences in peak directivity. The plots stop at −24 dBi and the CSV
-files retain the values below that floor.
-
-Run DGTD with ``--comparison`` to write ``cuts.csv`` alongside the
-reflection data. Use ``--far-field --dgtd PATH`` with the plotting
-script, replacing ``PATH`` with that CSV to overlay the two solvers.
-
-:download:`COMSOL cuts <../../examples/dgtd/loop_antenna/comsol_cuts.csv>`
+Run ``python -m examples.dgtd.loop_antenna.plot`` to redraw the two
+comparisons and the :ref:`feed mesh <dgtd-loop-mesh>` from saved data.
+To repeat the DGTD solve, run ``python -m examples.dgtd.loop_antenna.run``.
 
 .. _dgtd-siw-slot:
 
@@ -915,7 +861,7 @@ A 3 mm microstrip widens to 5.6 mm over a 6 mm taper. An offset slot
 in the lid interrupts transverse surface current and lets the guide
 radiate.
 
-.. figure:: ../../examples/dgtd/siw_slot_antenna/geometry.png
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/geometry.png
    :align: center
    :width: 85%
    :alt: Microstrip and taper leading into a slotted lid above two rows of vias and a shorted end.
@@ -940,10 +886,10 @@ sides of the PEC strip, even though the sheet has zero thickness.
 
 :download:`Python script <../../examples/dgtd/siw_slot_antenna/run.py>` ·
 :download:`Instructions <../../examples/dgtd/siw_slot_antenna/README.md>` ·
-:download:`Modal reflection <../../examples/dgtd/siw_slot_antenna/reflection.csv>` ·
-:download:`Angular cuts <../../examples/dgtd/siw_slot_antenna/cuts.csv>`
+:download:`Modal reflection <../../examples/dgtd/siw_slot_antenna/results/reflection.csv>` ·
+:download:`Angular cuts <../../examples/dgtd/siw_slot_antenna/results/cuts.csv>`
 
-.. figure:: ../../examples/dgtd/siw_slot_antenna/result.png
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/result.png
    :align: center
    :alt: SIW reflection, electric field of the input mode at 10 GHz and two directivity cuts.
 
@@ -976,18 +922,26 @@ The lossy mode carries reactive power. Interpret
 balance requires the modal power matrix. The table reports the transverse
 field impedance, which differs from a circuit reference impedance.
 
-Compare the tuned SIW with COMSOL RF
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Compare the tuned SIW with COMSOL RF and CST
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Scaling the antenna and port aperture by 0.82 moves the reflection dip
 towards 10 GHz. The slot measures 7.38 × 0.82 mm and the board is 1.312 mm
-thick. Both models keep the same FR-4 conductivity and excite the fundamental
+thick. All models keep the same FR-4 conductivity and excite the fundamental
 microstrip mode at the board edge. DGTD uses a matched guide. COMSOL uses
 a numerical port with a PEC backing and solves the mode at each frequency.
 
-DGTD reaches −18.86 dB at 10.00 GHz. The COMSOL sweep reaches −14.26 dB
-at 10.18 GHz. The 180 MHz difference remains unexplained. The dotted line
-marks the band centre. Neither curve has been shifted.
+The sampled reflection minimum is −16.85 dB at 10.08 GHz in DGTD
+and −14.26 dB at 10.18 GHz in COMSOL. The DGTD minimum is 100 MHz
+lower in frequency and 2.60 dB deeper. The comparison uses the original
+frequency axes.
+
+CST gives −13.49 dB at 10.17 GHz. Its frequency-domain solver retains
+six modes at the port and excites only the fundamental. With two retained
+modes the minimum stays at 10.17 GHz and the rms change in reflection
+magnitude is 0.0048 dB over 51 direct solutions. The second mode is
+evanescent. Its amplitude decays by a factor of *e* over 5.11 mm at
+10.18 GHz, longer than the 4.10 mm straight section before the taper.
 
 A separate COMSOL check used two adaptively refined meshes with 142,462
 and 157,649 tetrahedra. Recomputing the port mode on each mesh gave
@@ -995,37 +949,99 @@ and 157,649 tetrahedra. Recomputing the port mode on each mesh gave
 relative to the finer mesh stayed below 0.53% at 10.00 GHz and from
 10.16 to 10.20 GHz in 10 MHz steps. This check covers six frequencies.
 
-.. figure:: ../../examples/dgtd/siw_slot_antenna/comparison.png
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/reflection.png
    :align: center
-   :alt: DGTD and COMSOL reflection for the tuned SIW slot antenna
+   :alt: DGTD, COMSOL and CST reflection for the tuned SIW slot antenna.
 
-   The dashed line connects COMSOL samples. The dotted line marks the band centre.
+   The solid line shows DGTD. Circles mark COMSOL samples and the
+   dash-dotted line connects the CST samples.
 
-Run ``python run.py --comparison`` to obtain the tuned DGTD trace.
-The instructions above include commands for plotting the saved samples
-and repeating the quadratic Nédélec solve with COMSOL RF 6.4 and MPh.
+The SIW instructions include commands for repeating the quadratic
+Nédélec solve with COMSOL RF 6.4 and MPh and the frequency-domain
+solve with CST Studio Suite.
 
-:download:`DGTD sweep <../../examples/dgtd/siw_slot_antenna/dgtd_tuned.csv>` ·
-:download:`COMSOL sweep <../../examples/dgtd/siw_slot_antenna/comsol_tuned.csv>` ·
+:download:`Saved comparison <../../examples/dgtd/siw_slot_antenna/results/comparison.npz>` ·
+:download:`SIW plotter <../../examples/dgtd/siw_slot_antenna/plot.py>` ·
+:download:`CST script <../../examples/dgtd/siw_slot_antenna/run_cst.py>` ·
 :download:`COMSOL script <../../examples/dgtd/_shared/antenna_comsol.py>` ·
 :download:`Plot script <../../examples/dgtd/_shared/plot_antenna_comparison.py>` ·
-:download:`Mesh check <../../examples/dgtd/siw_slot_antenna/comsol_convergence.csv>`
+:download:`Mesh check <../../examples/dgtd/siw_slot_antenna/results/comsol_convergence.csv>`
 
-.. figure:: ../../examples/dgtd/siw_slot_antenna/far_field.png
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/patterns.png
    :align: center
-   :alt: Tuned SIW directivity in the xz and yz planes from DGTD and COMSOL.
+   :alt: Tuned SIW directivity in the xz and yz planes from DGTD, COMSOL and CST.
 
-   COMSOL RF reference patterns for the tuned geometry.
+   DGTD, COMSOL RF and CST directivity at 9, 10, 10.18 and 11 GHz.
+   The top row shows xz cuts and the bottom row shows yz cuts.
 
-Both solvers report total directivity in dBi at 9, 10, 10.18 and 11 GHz.
-The xz and yz cuts run from −180° to +180° in 3° steps. Zero points along
-+z. Positive angles turn towards +x in the xz plane and +y in the yz plane.
-Each solver normalizes by its total radiated power. This preserves
-differences in peak directivity. The plots stop at −24 dBi and the CSV
-files retain the values below that floor.
+At 10 GHz the root mean square difference between DGTD and COMSOL is 0.54 dB in
+the xz plane and 0.52 dB in the yz plane. The largest difference occurs
+in the 9 GHz yz cut, where the root mean square difference is 2.96 dB.
+We count the shared direction at −180° and +180° once.
 
-Run DGTD with ``--comparison`` to write ``cuts.csv`` alongside the
-reflection data. Use ``--far-field --dgtd PATH`` with the plotting
-script, replacing ``PATH`` with that CSV to overlay the two solvers.
+For the same 9 GHz yz cut, the rms difference between DGTD and CST
+falls from 2.33 dB with one retained port mode to 0.44 dB with six.
+The six-mode result agrees with DGTD to within 0.45 dB rms on each of
+the eight cuts. The reflection minima still differ by 90 MHz.
 
-:download:`COMSOL cuts <../../examples/dgtd/siw_slot_antenna/comsol_cuts.csv>`
+Double the taper length
+^^^^^^^^^^^^^^^^^^^^^^^
+
+The longer transition widens the strip from 2.46 to 4.592 mm over
+9.84 mm. The slot, shorted end and via positions stay fixed. The board
+extends to 29.11 mm and the input moves to :math:`x=-18.86` mm.
+The straight section between the port and the taper remains 4.10 mm
+long. This changes the slope of the taper while keeping the distance
+over which higher modes decay before reaching the port.
+Both models have a 0.41 mm thick PEC block behind the input aperture.
+
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/long_taper_reflection.png
+   :align: center
+   :alt: Reflection from the longer SIW taper in DGTD and CST.
+
+   CST solves 86 frequencies directly, including a 20 MHz grid from
+   9.50 to 10.60 GHz. Its sampled minimum is −12.40 dB at 10.12 GHz.
+   Adaptation at 10.12 and 9 GHz gives a final mesh of 166,714
+   tetrahedra.
+
+The DGTD example uses the very coarse preset with local refinement
+at the metal edges. With P2 fields, reducing the target from 0.45 mm
+to 0.15 mm moves the minimum from 10.06 to 10.10 GHz. The rms
+difference in reflection magnitude falls from 1.35 to 0.59 dB over
+the 80 common frequencies. A 0.10 mm target gives 0.48 dB rms.
+All three runs start from 51,773 tetrahedra and use two refinement
+passes with Q2 geometry.
+
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/long_taper_mesh.png
+   :align: center
+   :alt: Taper and slot before refinement and after each pass with a 0.15 mm edge target.
+
+   Both passes use the 0.15 mm target. The mesh grows from 51,773
+   to 71,635 and then 72,336 tetrahedra, including the matched guide.
+   The slot boundary has 16, 88 and 92 edges at the three stages.
+
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/long_taper_edges.png
+   :align: center
+   :alt: Final P2 meshes with 0.45, 0.15 and 0.10 mm local edge targets.
+
+   All three P2 runs use the same very coarse starting mesh.
+   The example defaults to a 0.15 mm target for the longer taper
+   and 0.45 mm for the original scaled comparison.
+
+The plotted DGTD result uses P3 fields on the same 72,336-tetrahedron
+mesh as the P2 run with the 0.15 mm target. Its sampled minimum is
+−12.87 dB at 10.10 GHz. The rms difference from CST is 0.36 dB, with
+a maximum difference of 1.05 dB at 10.04 GHz. The P2 run with a
+0.10 mm target uses less than half the field and refinement time and
+differs from P3 by 0.079 dB rms over all 201 DGTD frequencies.
+
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/long_taper_patterns.png
+   :align: center
+   :alt: Directivity of the longer SIW taper in DGTD and CST.
+
+   The 9 GHz xz cut has the largest difference at 0.66 dB rms.
+   The same cut changes by 0.81 dB rms between two CST meshes.
+   At 10, 10.18 and 11 GHz, all cuts agree within 0.23 dB rms.
+
+Run ``python -m examples.dgtd.siw_slot_antenna.plot --long-taper``
+to redraw both plots from the saved samples.

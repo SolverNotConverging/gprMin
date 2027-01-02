@@ -12,7 +12,10 @@ parser.add_argument("--fine", action="store_true", help="Use the finer fixed mes
 parser.add_argument("--adaptive", action="store_true", help="Check the SIW dip on two adapted meshes")
 parser.add_argument("--cores", type=int, default=6)
 parser.add_argument("--far-field", action="store_true", help="Write principal-plane directivity cuts in dBi")
+parser.add_argument("--long-taper", action="store_true", help="Use the 9.84 mm SIW taper")
 args = parser.parse_args()
+if args.long_taper and args.antenna != "siw_slot_antenna":
+    parser.error("--long-taper applies to the SIW slot antenna only")
 if args.far_field and args.adaptive:
     parser.error("Run the reflection mesh check separately from --far-field")
 if args.adaptive and (args.antenna != "siw_slot_antenna" or args.fine):
@@ -24,7 +27,6 @@ out.parent.mkdir(parents=True, exist_ok=True)
 fine = args.fine
 
 import mph
-
 
 mph.option("session", "stand-alone")
 client = mph.start(cores=args.cores)
@@ -253,17 +255,20 @@ if args.antenna == "loop_antenna":
 
 else:
     k = 0.82
-    L = 24.0
+    extension = 6 if args.long_taper else 0
+    taper_start = -12 - extension
+    feed = taper_start - 5
+    L = 24.0 + extension * k
     h = 1.6 * k
-    x0 = -17 * k
+    x0 = feed * k
     g.create("air", "Sphere").set("r", L)
 
     def box(name, pos, size):
         block(name, np.multiply(k, pos), np.multiply(k, size))
 
     # PEC-backed numeric aperture
-    box("back", [-17.5, -6, 0], [0.5, 12, 6])
-    box("board", [-17, -6.5, 0], [29.5, 13, 1.6])
+    box("back", [feed - 0.5, -6, 0], [0.5, 12, 6])
+    box("board", [feed, -6.5, 0], [12.5 - feed, 13, 1.6])
     vias = [(x, y) for x in range(-5, 12, 2) for y in (-5, 5)] + [(11, y) for y in range(-3, 4, 2)]
     names = []
     for i, (x, y) in enumerate(vias):
@@ -288,16 +293,16 @@ else:
     poly(
         "lid",
         [
-            (-17, -1.5),
-            (-12, -1.5),
+            (feed, -1.5),
+            (taper_start, -1.5),
             (-6, -2.8),
             (-6, -6.5),
             (12.5, -6.5),
             (12.5, 6.5),
             (-6, 6.5),
             (-6, 2.8),
-            (-12, 1.5),
-            (-17, 1.5),
+            (taper_start, 1.5),
+            (feed, 1.5),
         ],
     )
     poly("slot", [(1, 1.3), (10, 1.3), (10, 2.3), (1, 2.3)])
@@ -333,7 +338,7 @@ else:
         ):
             port.append(i)
         elif np.allclose(v[:, 2], 0) or (
-            np.allclose(v[:, 2], h) and lo[0] >= -17.0001 and hi[1] - lo[1] > 12.999 and hi[0] - lo[0] > 9.1
+            np.allclose(v[:, 2], h) and lo[0] >= feed - 0.0001 and hi[1] - lo[1] > 12.999 and hi[0] - lo[0] > 9.1
         ):
             metal.append(i)
     assert len(board) == 1 and len(port) >= 2 and len(metal) >= 2 and sbc
@@ -411,6 +416,7 @@ else:
             {round(8 + 0.2 * i, 2) for i in range(21)}
             | {round(10 + 0.02 * i, 2) for i in range(1, 16)}
             | {9.7, 9.9, 9.95, 10.35, 10.5}
+            | ({round(9.5 + 0.02 * i, 2) for i in range(56)} if args.long_taper else set())
         )
         with out.open("x") as stream:
             print("frequency_hz,S11_real,S11_imag,neff_real,neff_imag", file=stream)
