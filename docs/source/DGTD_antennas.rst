@@ -806,13 +806,10 @@ along *+z*. Positive angles turn towards *+x* in the xz plane and
 calculate directivity in dBi. The CSV files retain values below the
 −24 dBi plot limit.
 
-Run the loop example directly or add ``--comparison`` to the SIW command
-to calculate reflection and directivity with P2 fields and Q2 geometry.
-The scripts save
-``reflection.csv`` and ``cuts.csv``. To redraw the supplied plots without
-running either solver, see :ref:`dgtd-examples`. Pass ``--dgtd PATH``
-to the plotter to use a new sweep or, with ``--far-field``, a new set
-of cuts.
+Both scripts save ``reflection.csv`` and ``cuts.csv``. To redraw the
+supplied plots without running either solver, see :ref:`dgtd-examples`.
+The SIW plotter accepts ``--dgtd DIR`` to read both CSV files from
+a new run.
 
 .. _dgtd-bent-loop:
 
@@ -857,152 +854,77 @@ Feed a slotted SIW antenna through a microstrip taper
 
 Two rows of vias connect the lid to the ground plane of a
 substrate-integrated waveguide (SIW). A third row shorts the far end.
-A 3 mm microstrip widens to 5.6 mm over a 6 mm taper. An offset slot
-in the lid interrupts transverse surface current and lets the guide
-radiate.
+The microstrip widens from 2.46 to 4.592 mm over a 9.84 mm taper.
+An offset slot interrupts the transverse surface current in the lid
+and lets the guide radiate.
 
 .. figure:: ../../examples/dgtd/siw_slot_antenna/figures/geometry.png
    :align: center
    :width: 85%
-   :alt: Microstrip and taper leading into a slotted lid above two rows of vias and a shorted end.
+   :alt: A tapered strip and slotted lid above two rows of vias and a shorted end.
 
-   The top conductor is a single CAD sheet. An inner boundary forms the
-   9 mm by 1 mm slot, 1.8 mm from the guide centreline. The transparent
-   view reveals the 22 conducting vias.
+   The top conductor is a single CAD sheet. The 7.38 × 0.82 mm slot
+   lies 1.476 mm from the guide centreline. The view shows the 22 vias
+   through the board, with the port backing omitted.
 
-The 1.6 mm FR-4 board has :math:`\epsilon_r=4.3` and a constant
-conductivity of 0.04784 S/m. The corresponding loss tangent is 0.02
-at 10 GHz. Use measured properties for a particular laminate.
+The 29.11 × 10.66 × 1.312 mm FR-4 board has :math:`\epsilon_r=4.3` and
+a constant conductivity of 0.04784 S/m. The corresponding loss tangent
+is 0.02 at 10 GHz. The ground, lid and vias are PEC.
 
 A :ref:`matched waveguide port <dgtd-matched-port>` launches the fundamental
-microstrip mode along *+x*. Its reference plane lies at the board edge,
-5 mm before the taper. The aperture includes the strip, the dielectric
-and the air above it. The tangential electric field vanishes on both
-sides of the PEC strip, even though the sheet has zero thickness.
+microstrip mode along *+x*. The reference plane lies at the board edge,
+4.10 mm before the taper. The aperture spans the FR-4 and air above it.
+The tangential electric field vanishes on both sides of the strip.
+The exterior has a 0.41 mm PEC backing behind the aperture.
 
 .. code-block:: console
 
-   python run.py
+   python -m examples.dgtd.siw_slot_antenna.plot
+   python -m examples.dgtd.siw_slot_antenna.run --very-coarse --field-order 3
 
 :download:`Python script <../../examples/dgtd/siw_slot_antenna/run.py>` ·
 :download:`Instructions <../../examples/dgtd/siw_slot_antenna/README.md>` ·
 :download:`Modal reflection <../../examples/dgtd/siw_slot_antenna/results/reflection.csv>` ·
 :download:`Angular cuts <../../examples/dgtd/siw_slot_antenna/results/cuts.csv>`
 
-.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/result.png
-   :align: center
-   :alt: SIW reflection, electric field of the input mode at 10 GHz and two directivity cuts.
+Compare DGTD and CST
+^^^^^^^^^^^^^^^^^^^^
 
-   The white line marks the microstrip. The field peaks near its edges.
-   The reflection amplitude includes the taper and the shorted guide.
+Both solvers excite only the fundamental microstrip mode. The taper is
+4.10 mm from the input plane, close enough for higher-order fields to
+reach the port. DGTD extends the meshed cross section into a matched
+guide. Its PML absorbs outgoing propagating modes and evanescent fields
+decay along the guide. ``modes=(1,)`` selects the coefficient to measure
+without restricting the returning field to that mode.
 
-At 8.20 GHz the returning wave has about 4.6% of the incident
-amplitude (−26.68 dB). The directivity along *+z* is 5.28 dBi.
-At 10 GHz the reflection rises to −3.41 dB while the directivity along
-*+z* is still 4.93 dBi. The pattern alone tells you little about
-the input match.
-
-The reflection minimum is sensitive to the duration of the record.
-On the same mesh of 62,093 tetrahedra, the default −30 dB energy
-threshold stopped the run at 2.627 ns and gave −36.74 dB at 8.20 GHz.
-The example uses −50 dB and records the full 4 ns. The final energy
-is 55.3 dB below the peak. The minimum stays at the same sampled
-frequency, but its depth changes by 10.05 dB. Extend the record
-and refine the mesh before relying on the depth of this minimum.
-
-A separate refinement check at 10 GHz split each port triangle into
-four. The propagation constant changed by 0.137% and the squared field
-overlap was 98.22%. Repeating the split twice reduced the change to
-0.032% and raised the overlap to 99.56%. This still falls short of the
-99.9% overlap criterion. Resolving the field near the strip edges
-requires a finer port mesh.
-
-The lossy mode carries reactive power. Interpret
-:math:`20\log_{10}|b_1/a_1|` as an amplitude ratio. Computing a power
-balance requires the modal power matrix. The table reports the transverse
-field impedance, which differs from a circuit reference impedance.
-
-Compare the tuned SIW with COMSOL RF and CST
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-Scaling the antenna and port aperture by 0.82 moves the reflection dip
-towards 10 GHz. The slot measures 7.38 × 0.82 mm and the board is 1.312 mm
-thick. All models keep the same FR-4 conductivity and excite the fundamental
-microstrip mode at the board edge. DGTD uses a matched guide. COMSOL uses
-a numerical port with a PEC backing and solves the mode at each frequency.
-
-The sampled reflection minimum is −16.85 dB at 10.08 GHz in DGTD
-and −14.26 dB at 10.18 GHz in COMSOL. The DGTD minimum is 100 MHz
-lower in frequency and 2.60 dB deeper. The comparison uses the original
-frequency axes.
-
-CST gives −13.49 dB at 10.17 GHz. Its frequency-domain solver retains
-six modes at the port and excites only the fundamental. With two retained
-modes the minimum stays at 10.17 GHz and the rms change in reflection
-magnitude is 0.0048 dB over 51 direct solutions. The second mode is
-evanescent. Its amplitude decays by a factor of *e* over 5.11 mm at
-10.18 GHz, longer than the 4.10 mm straight section before the taper.
-
-A separate COMSOL check used two adaptively refined meshes with 142,462
-and 157,649 tetrahedra. Recomputing the port mode on each mesh gave
-−14.46 and −14.47 dB at 10.18 GHz. The change in complex reflection
-relative to the finer mesh stayed below 0.53% at 10.00 GHz and from
-10.16 to 10.20 GHz in 10 MHz steps. This check covers six frequencies.
+To approximate this termination at the same input plane, the CST
+waveguide port retains **six modes** and excites mode 1. CST solves
+86 frequencies directly and adapts the mesh at 10.12 GHz and 9 GHz.
+The final mesh contains 166,714 tetrahedra.
 
 .. figure:: ../../examples/dgtd/siw_slot_antenna/figures/reflection.png
    :align: center
-   :alt: DGTD, COMSOL and CST reflection for the tuned SIW slot antenna.
+   :alt: DGTD and CST reflection at the microstrip input of the SIW antenna.
 
-   The solid line shows DGTD. Circles mark COMSOL samples and the
-   dash-dotted line connects the CST samples.
+   The vertical axis shows :math:`20\log_{10}|b_1/a_1|` at the board
+   edge. The CST minimum is −12.40 dB at 10.12 GHz, one DGTD frequency
+   step above the DGTD minimum.
 
-The SIW instructions include commands for repeating the quadratic
-Nédélec solve with COMSOL RF 6.4 and MPh and the frequency-domain
-solve with CST Studio Suite.
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/patterns.png
+   :align: center
+   :alt: DGTD and CST directivity in the xz and yz planes.
+
+   At 9 GHz the rms differences are 0.66 dB in the xz plane and
+   0.32 dB in the yz plane. At 10, 10.18 and 11 GHz every cut agrees
+   within 0.23 dB rms.
 
 :download:`Saved comparison <../../examples/dgtd/siw_slot_antenna/results/comparison.npz>` ·
 :download:`SIW plotter <../../examples/dgtd/siw_slot_antenna/plot.py>` ·
 :download:`CST script <../../examples/dgtd/siw_slot_antenna/run_cst.py>` ·
-:download:`COMSOL script <../../examples/dgtd/_shared/antenna_comsol.py>` ·
-:download:`Plot script <../../examples/dgtd/_shared/plot_antenna_comparison.py>` ·
-:download:`Mesh check <../../examples/dgtd/siw_slot_antenna/results/comsol_convergence.csv>`
+:download:`Plot script <../../examples/dgtd/_shared/plot_antenna_comparison.py>`
 
-.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/patterns.png
-   :align: center
-   :alt: Tuned SIW directivity in the xz and yz planes from DGTD, COMSOL and CST.
-
-   DGTD, COMSOL RF and CST directivity at 9, 10, 10.18 and 11 GHz.
-   The top row shows xz cuts and the bottom row shows yz cuts.
-
-At 10 GHz the root mean square difference between DGTD and COMSOL is 0.54 dB in
-the xz plane and 0.52 dB in the yz plane. The largest difference occurs
-in the 9 GHz yz cut, where the root mean square difference is 2.96 dB.
-We count the shared direction at −180° and +180° once.
-
-For the same 9 GHz yz cut, the rms difference between DGTD and CST
-falls from 2.33 dB with one retained port mode to 0.44 dB with six.
-The six-mode result agrees with DGTD to within 0.45 dB rms on each of
-the eight cuts. The reflection minima still differ by 90 MHz.
-
-Double the taper length
-^^^^^^^^^^^^^^^^^^^^^^^
-
-The longer transition widens the strip from 2.46 to 4.592 mm over
-9.84 mm. The slot, shorted end and via positions stay fixed. The board
-extends to 29.11 mm and the input moves to :math:`x=-18.86` mm.
-The straight section between the port and the taper remains 4.10 mm
-long. This changes the slope of the taper while keeping the distance
-over which higher modes decay before reaching the port.
-Both models have a 0.41 mm thick PEC block behind the input aperture.
-
-.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/long_taper_reflection.png
-   :align: center
-   :alt: Reflection from the longer SIW taper in DGTD and CST.
-
-   CST solves 86 frequencies directly, including a 20 MHz grid from
-   9.50 to 10.60 GHz. Its sampled minimum is −12.40 dB at 10.12 GHz.
-   Adaptation at 10.12 and 9 GHz gives a final mesh of 166,714
-   tetrahedra.
+Check local mesh resolution
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The DGTD example uses the very coarse preset with local refinement
 at the metal edges. With P2 fields, reducing the target from 0.45 mm
@@ -1012,7 +934,7 @@ the 80 common frequencies. A 0.10 mm target gives 0.48 dB rms.
 All three runs start from 51,773 tetrahedra and use two refinement
 passes with Q2 geometry.
 
-.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/long_taper_mesh.png
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/mesh.png
    :align: center
    :alt: Taper and slot before refinement and after each pass with a 0.15 mm edge target.
 
@@ -1020,13 +942,12 @@ passes with Q2 geometry.
    to 71,635 and then 72,336 tetrahedra, including the matched guide.
    The slot boundary has 16, 88 and 92 edges at the three stages.
 
-.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/long_taper_edges.png
+.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/edges.png
    :align: center
    :alt: Final P2 meshes with 0.45, 0.15 and 0.10 mm local edge targets.
 
    All three P2 runs use the same very coarse starting mesh.
-   The example defaults to a 0.15 mm target for the longer taper
-   and 0.45 mm for the original scaled comparison.
+   The default local edge target is 0.15 mm.
 
 The plotted DGTD result uses P3 fields on the same 72,336-tetrahedron
 mesh as the P2 run with the 0.15 mm target. Its sampled minimum is
@@ -1034,14 +955,3 @@ mesh as the P2 run with the 0.15 mm target. Its sampled minimum is
 a maximum difference of 1.05 dB at 10.04 GHz. The P2 run with a
 0.10 mm target uses less than half the field and refinement time and
 differs from P3 by 0.079 dB rms over all 201 DGTD frequencies.
-
-.. figure:: ../../examples/dgtd/siw_slot_antenna/figures/long_taper_patterns.png
-   :align: center
-   :alt: Directivity of the longer SIW taper in DGTD and CST.
-
-   The 9 GHz xz cut has the largest difference at 0.66 dB rms.
-   The same cut changes by 0.81 dB rms between two CST meshes.
-   At 10, 10.18 and 11 GHz, all cuts agree within 0.23 dB rms.
-
-Run ``python -m examples.dgtd.siw_slot_antenna.plot --long-taper``
-to redraw both plots from the saved samples.

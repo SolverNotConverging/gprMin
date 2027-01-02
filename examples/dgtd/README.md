@@ -29,19 +29,15 @@ See [DGTD subgrids](../dgtd_subgrid/) to keep a Yee grid outside the target.
 | [Inset-fed patch](mesh_refinement/) | Inspect pilot marks and compare reflection before and after refinement. |
 
 The loop and SIW scripts run independently with `gprMax[cad,dgtd]`.
-Run the loop directly. For the SIW, add `--comparison` to calculate
-reflection and directivity for the scaled antenna used by COMSOL RF
-and CST. The [CST script](siw_slot_antenna/run_cst.py) builds the model
+The SIW example compares DGTD with CST using six port modes. The [CST script](siw_slot_antenna/run_cst.py) builds the model
 and runs the tetrahedral frequency-domain solver.
 
 Draw the reflection sweeps and radiation patterns from the saved data.
-The longer SIW taper has its own DGTD and CST comparison.
 
 ```console
 python -m examples.dgtd._shared.plot_antenna_comparison both --output comparison.png
 python -m examples.dgtd.loop_antenna.plot
 python -m examples.dgtd.siw_slot_antenna.plot
-python -m examples.dgtd.siw_slot_antenna.plot --long-taper
 ```
 
 Keep `_shared/` and the neighbouring example folders together when

@@ -24,17 +24,15 @@ def read_samples(antenna, solver, kind, path=None):
         )
 
 
-def series(antenna, dgtd_path, comsol_path, cst, long_taper):
-    """Keep the port and antenna geometry consistent across the plotted data."""
-    if long_taper and antenna != "siw_slot_antenna":
-        raise ValueError("The extended taper applies to the SIW only")
-    prefix = "long_" if long_taper else ""
-    yield "DGTD", BLUE, "-", prefix + "dgtd", dgtd_path
-    # The supplied COMSOL samples describe only the original transition.
-    if not long_taper or comsol_path is not None:
-        yield "COMSOL", ORANGE, "--", prefix + "comsol", comsol_path
+def series(antenna, dgtd_path, comsol_path, cst):
+    """Use the reference solver for the selected antenna."""
+    yield "DGTD", BLUE, "-", "dgtd", dgtd_path
     if antenna == "siw_slot_antenna":
-        yield "CST", "#00805e", "-.", prefix + "cst", cst
+        if comsol_path is not None:
+            raise ValueError("Use a CST reference for the SIW slot antenna")
+        yield "CST", "#00805e", "-.", "cst", cst
+    else:
+        yield "COMSOL", ORANGE, "--", "comsol", comsol_path
 
 
 def read_trace(antenna, solver, path):
@@ -53,24 +51,18 @@ def read_trace(antenna, solver, path):
     return f, s
 
 
-def draw_reflection(
-    ax, antenna, dgtd_path=None, comsol_path=None, *, cst=None, long_taper=False
-):
+def draw_reflection(ax, antenna, dgtd_path=None, comsol_path=None, *, cst=None):
     loop = antenna == "loop_antenna"
     title = (
-        "Loop antenna  ·  50 Ω" if loop else "SIW slot antenna  ·  microstrip mode 1"
+        "Loop antenna  ·  50 Ω" if loop else "SIW slot antenna  ·  9.84 mm taper"
     )
-    if long_taper:
-        title = "SIW slot antenna  ·  9.84 mm taper"
     ax.set_title(title, loc="left", weight="bold", color=INK, fontsize=15, pad=12)
     ax.spines[["top", "right"]].set_visible(False)
     ax.spines[["bottom", "left"]].set_color("#a3b5c1")
     ax.tick_params(colors=INK)
     ax.grid(color="#dde6ec", linewidth=0.8)
     ax.set_axisbelow(True)
-    for solver, color, style, key, path in series(
-        antenna, dgtd_path, comsol_path, cst, long_taper
-    ):
+    for solver, color, style, key, path in series(antenna, dgtd_path, comsol_path, cst):
         f, s = read_trace(antenna, key, path)
         db = 20 * np.log10(abs(s))
         i = db.argmin()
@@ -102,14 +94,10 @@ def draw_reflection(
     )
 
 
-def draw_patterns(
-    antenna, dgtd_path=None, comsol_path=None, *, cst=None, long_taper=False
-):
+def draw_patterns(antenna, dgtd_path=None, comsol_path=None, *, cst=None):
     loop = antenna == "loop_antenna"
     traces = []
-    for solver, color, style, key, path in series(
-        antenna, dgtd_path, comsol_path, cst, long_taper
-    ):
+    for solver, color, style, key, path in series(antenna, dgtd_path, comsol_path, cst):
         samples = read_samples(antenna, key, "cuts", path)
         if not traces:
             columns = samples.dtype.names
@@ -146,9 +134,7 @@ def draw_patterns(
     fig.subplots_adjust(
         left=0.095, right=0.97, top=0.82, bottom=0.085, hspace=0.31, wspace=0.32
     )
-    title = "Loop antenna" if loop else "SIW slot antenna"
-    if long_taper:
-        title += "  ·  9.84 mm taper"
+    title = "Loop antenna" if loop else "SIW slot antenna  ·  9.84 mm taper"
     fig.text(
         0.035,
         0.935,
@@ -216,16 +202,12 @@ def draw_patterns(
     return fig
 
 
-def draw_sweeps(
-    antenna, dgtd_path=None, comsol_path=None, *, cst=None, long_taper=False
-):
+def draw_sweeps(antenna, dgtd_path=None, comsol_path=None, *, cst=None):
     names = ANTENNAS if antenna == "both" else (antenna,)
     fig = Figure(figsize=(7.4 * len(names), 4.8), layout="constrained")
     axes = fig.subplots(1, len(names), squeeze=False)[0]
     for name, ax in zip(names, axes):
-        draw_reflection(
-            ax, name, dgtd_path, comsol_path, cst=cst, long_taper=long_taper
-        )
+        draw_reflection(ax, name, dgtd_path, comsol_path, cst=cst)
     return fig
 
 
@@ -242,19 +224,16 @@ def main():
     parser.add_argument(
         "--cst", type=Path, help="CST reflection or directivity CSV for the SIW"
     )
-    parser.add_argument(
-        "--long-taper", action="store_true", help="Use the SIW with the 9.84 mm taper"
-    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if (args.cst or args.long_taper) and args.antenna != "siw_slot_antenna":
-        parser.error("--cst and --long-taper apply to the SIW slot antenna only")
-    if args.antenna == "both" and (args.dgtd or args.comsol or args.far_field):
+    if args.cst and args.antenna != "siw_slot_antenna":
+        parser.error("--cst applies to the SIW slot antenna only")
+    if args.comsol and args.antenna != "loop_antenna":
+        parser.error("--comsol applies to the loop antenna only")
+    if args.antenna == "both" and (args.dgtd or args.far_field):
         parser.error("Choose a single antenna for directivity cuts or custom inputs")
     draw = draw_patterns if args.far_field else draw_sweeps
-    figure = draw(
-        args.antenna, args.dgtd, args.comsol, cst=args.cst, long_taper=args.long_taper
-    )
+    figure = draw(args.antenna, args.dgtd, args.comsol, cst=args.cst)
     output = args.output or Path(
         "far_field.png" if args.far_field else "comparison.png"
     )

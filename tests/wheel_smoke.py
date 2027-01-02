@@ -201,8 +201,8 @@ def _assert_examples_are_available(workspace: Path) -> None:
         ):
             assert (standalone / antenna / name).is_file()
     assert (standalone / "loop_antenna" / "figures/mesh.png").is_file()
-    for name in ("mesh", "edges", "patterns", "reflection"):
-        assert (standalone / "siw_slot_antenna" / "figures" / f"long_taper_{name}.png").is_file()
+    for name in ("geometry", "mesh", "edges"):
+        assert (standalone / "siw_slot_antenna" / "figures" / f"{name}.png").is_file()
     assert (standalone / "_shared" / "plot_antenna_comparison.py").is_file()
     for folder in (standalone / "buried_pipe", coupled / "buried_targets"):
         assert (folder / "run.py").is_file()

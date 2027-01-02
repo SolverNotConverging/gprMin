@@ -1,17 +1,16 @@
 # DGTD antenna validation
 
-Compare DGTD and COMSOL RF reflection and directivity for a
-[loop antenna](../../../examples/dgtd/loop_antenna/) and a
-[SIW slot antenna](../../../examples/dgtd/siw_slot_antenna/).
-The SIW comparison also includes CST frequency-domain results. The
-9.84 mm taper has a separate DGTD and CST comparison. Run the plotter
-from the repository root to read the saved samples.
+Compare DGTD reflection and directivity with COMSOL RF for the
+[loop antenna](../../../examples/dgtd/loop_antenna/) and with CST
+for the [SIW slot antenna](../../../examples/dgtd/siw_slot_antenna/).
+The CST waveguide port retains six modes and excites only the fundamental.
+Run the plotter from the repository root to read the saved samples.
 
 ```console
 python -m examples.dgtd._shared.plot_antenna_comparison both --output comparison.png
 python -m examples.dgtd._shared.plot_antenna_comparison loop_antenna --far-field --output loop.png
 python -m examples.dgtd._shared.plot_antenna_comparison siw_slot_antenna --far-field --output siw.png
-python -m examples.dgtd.siw_slot_antenna.plot --long-taper
+python -m examples.dgtd.siw_slot_antenna.plot
 ```
 
 Use the [coaxial monopole and through-line](../../../examples/dgtd/coaxial_monopole/README.md), [WR-90 horn](../../../examples/dgtd/horn/README.md) and [microstrip patch](../../../examples/dgtd/microstrip_patch/README.md) guides to regenerate plots or run a model. Each example includes the reference samples, including the COMSOL exports used by its plotter. The tables below document the archived runs. Commands in this guide assume a source checkout and start at the repository root.

@@ -7,31 +7,16 @@ from pathlib import Path
 
 SCALE = 0.82
 CUTS_GHZ = (9, 10, 10.18, 11)
-# The 40 COMSOL frequencies, plus direct checks near 8 GHz and the reflection minimum.
-SAMPLES_MHZ = sorted(
-    {
-        *range(8000, 9601, 200),
-        *range(9700, 9901, 100),
-        9950,
-        *range(10000, 10301, 20),
-        10350,
-        10400,
-        10500,
-        *range(10600, 12001, 200),
-        *range(8020, 8181, 20),
-        10170,
-        10190,
-    }
-)
-# The longer transition can shift the dip outside the original fine band.
-LONG_SAMPLES_MHZ = sorted(
-    set(SAMPLES_MHZ).union(range(9500, 10601, 20), (10110, 10130))
-)
-
-
-def adaptation(long_taper):
-    """Adapt near the reflection dip and check the sensitive 9 GHz cuts."""
-    return ((10120, 9000), 14, 0.0015) if long_taper else ((10180,), 10, 0.003)
+# Direct solves on a 20 MHz grid around the dip and near the lower band edge.
+SAMPLES_MHZ = sorted({
+    *range(8000, 12001, 200),
+    *range(8020, 8181, 20),
+    *range(9500, 10601, 20),
+    9950, 10110, 10130, 10170, 10190, 10350,
+})
+# Adapt near the reflection dip and check the sensitive 9 GHz cuts.
+ADAPT_MHZ = (10120, 9000)
+DELTA_S = 0.0015
 
 
 def mm(x):
@@ -52,9 +37,9 @@ def brick(name, material, x, y, z):
 End With"""
 
 
-def history(modes=6, long_taper=False):
+def history(modes=6):
     """Build an editable CST project using the same drawing as the DGTD comparison."""
-    taper_start = -18 if long_taper else -12
+    taper_start = -18
     feed = taper_start - 5
     yield (
         "Frequency domain model",
@@ -197,11 +182,9 @@ End With""",
  .Create
 End With""",
         )
-    samples = LONG_SAMPLES_MHZ if long_taper else SAMPLES_MHZ
-    adaptive, passes, tolerance = adaptation(long_taper)
-    ordered = [*adaptive, *(mhz for mhz in samples if mhz not in adaptive)]
+    ordered = [*ADAPT_MHZ, *(mhz for mhz in SAMPLES_MHZ if mhz not in ADAPT_MHZ)]
     intervals = "\n".join(
-        f' .AddSampleInterval "{mhz / 1000:g}", "{mhz / 1000:g}", "1", "Single", "{mhz in adaptive}"'
+        f' .AddSampleInterval "{mhz / 1000:g}", "{mhz / 1000:g}", "1", "Single", "{mhz in ADAPT_MHZ}"'
         for mhz in ordered
     )
     # Retain higher modes at the boundary while exciting only the first mode.
@@ -225,12 +208,12 @@ With MeshAdaption3D
  .PropagationConstantAccuracy "0.0005"
  .NumberOfPropConstChecks "2"
  .MinPasses "4"
- .MaxPasses "{passes}"
+ .MaxPasses "14"
  .SubsequentChecksOnlyOnce "False"
- .MaxDeltaS "{tolerance}"
+ .MaxDeltaS "{DELTA_S}"
  .NumberOfDeltaSChecks "2"
  .ClearStopCriteria
- .AddStopCriterion "All S-Parameters", "{tolerance}", "2", "True"
+ .AddStopCriterion "All S-Parameters", "{DELTA_S}", "2", "True"
 End With""",
     )
 
@@ -301,7 +284,7 @@ End With
 End Sub""")
 
 
-def solve(folder, modes, long_taper):
+def solve(folder, modes):
     from cst.interface import DesignEnvironment
 
     env = DesignEnvironment.new(gui_linux=False)
@@ -310,7 +293,7 @@ def solve(folder, modes, long_taper):
         p = env.new_mws()
         try:
             p.save(str(folder / "siw.cst"))
-            for label, commands in history(modes, long_taper):
+            for label, commands in history(modes):
                 print("Building", label, flush=True)
                 p.model3d.add_to_history(label, commands)
             p.save()
@@ -336,7 +319,7 @@ def solve(folder, modes, long_taper):
         env.close()
 
 
-def export_sweep(folder, long_taper=False):
+def export_sweep(folder):
     """Export complex port-mode amplitudes and identify direct solver samples."""
     from cst.results import ProjectFile
 
@@ -349,8 +332,6 @@ def export_sweep(folder, long_taper=False):
 
     # CST includes mode indices in result names only for multimode ports.
     items = set(results.get_tree_items())
-    if r"1D Results\Adaptive Meshing\f=10.12\Meshcells" in items:
-        long_taper = True
     single = r"1D Results\S-Parameters\S1,1" in items
     excitation = "1" if single else "1(1)"
     reflection = rf"S-Parameters\S{excitation},{excitation}"
@@ -365,11 +346,10 @@ def export_sweep(folder, long_taper=False):
     ):
         raise ValueError("CST output frequencies do not agree")
     direct = {round(f * 1e9) for f in solved}
-    expected = LONG_SAMPLES_MHZ if long_taper else SAMPLES_MHZ
     if (
         len(ref) != len(freq)
         or len(line_z) != len(solved)
-        or not {mhz * 1_000_000 for mhz in expected}.issubset(direct)
+        or not {mhz * 1_000_000 for mhz in SAMPLES_MHZ}.issubset(direct)
         or direct != {round(f * 1e9) for f in freq}
     ):
         raise ValueError("Missing direct CST solution at a comparison frequency")
@@ -410,13 +390,12 @@ def export_sweep(folder, long_taper=False):
         if number == 1:
             raise ValueError("Missing CST propagation constants")
 
-    adaptive, _, tolerance = adaptation(long_taper)
     with (folder / "mesh.csv").open("w", newline="") as out:
         w = csv.writer(out, lineterminator="\n")
         w.writerow(
             ["pass", "tetrahedra", "frequency_hz", "S11_real", "S11_imag", "delta_S"]
         )
-        for mhz in adaptive:
+        for mhz in ADAPT_MHZ:
             ghz = mhz / 1000
             base = rf"Adaptive Meshing\f={ghz:g}"
             passes, cells = read(base + r"\Meshcells")
@@ -442,7 +421,7 @@ def export_sweep(folder, long_taper=False):
             print(
                 f"{int(cells[-1])} cells, last maximum change across S-parameters at {ghz:g} GHz {delta[-1]:.6g}."
             )
-            if len(delta) < 2 or not all(v < tolerance for v in delta[-2:]):
+            if len(delta) < 2 or not all(v < DELTA_S for v in delta[-2:]):
                 print(
                     f"Mesh adaptation at {ghz:g} GHz did not meet the two-check target."
                 )
@@ -528,11 +507,6 @@ def main():
         help="Number of port modes retained in CST. Only mode 1 is excited.",
     )
     parser.add_argument(
-        "--long-taper",
-        action="store_true",
-        help="Extend the taper from 4.92 to 9.84 mm without moving the slot or vias",
-    )
-    parser.add_argument(
         "--export-only",
         action="store_true",
         help="Regenerate CSVs from an existing closed project and its directivity tables",
@@ -544,8 +518,8 @@ def main():
     if not args.export_only:
         vba_path(folder)
         folder.mkdir(parents=True, exist_ok=False)
-        solve(folder, args.modes, args.long_taper)
-    export_sweep(folder, args.long_taper)
+        solve(folder, args.modes)
+    export_sweep(folder)
     export_cuts(folder)
 
 

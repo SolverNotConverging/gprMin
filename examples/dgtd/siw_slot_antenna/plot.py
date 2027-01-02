@@ -1,4 +1,4 @@
-"""Compare the SIW slot antenna reflection and directivity in DGTD, COMSOL RF and CST."""
+"""Compare the SIW slot antenna reflection and directivity in DGTD and CST."""
 
 import argparse
 import sys
@@ -211,17 +211,13 @@ def draw_mesh(data, *, history=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("figures/siw_slot_antenna"))
-    parser.add_argument(
-        "--long-taper", action="store_true", help="Use the 9.84 mm taper"
-    )
-    for solver in ("dgtd", "cst", "comsol"):
+    for solver in ("dgtd", "cst"):
         parser.add_argument(
             f"--{solver}",
             type=Path,
             help=f"Directory containing {solver.upper()} reflection.csv and cuts.csv",
         )
     args = parser.parse_args()
-    prefix = "long_taper_" if args.long_taper else ""
     args.output.mkdir(parents=True, exist_ok=True)
     for plot, source, output in (
         (draw_sweeps, "reflection.csv", "reflection.png"),
@@ -229,18 +225,16 @@ def main():
     ):
         dgtd = None if args.dgtd is None else args.dgtd / source
         cst = None if args.cst is None else args.cst / source
-        comsol = None if args.comsol is None else args.comsol / source
-        plot(
-            "siw_slot_antenna", dgtd, comsol, cst=cst, long_taper=args.long_taper
-        ).savefig(args.output / (prefix + output), dpi=175)
+        figure = plot("siw_slot_antenna", dgtd, cst=cst)
+        figure.savefig(args.output / output, dpi=175)
 
     # Custom DGTD exports may use a different mesh.
-    if args.long_taper and args.dgtd is None:
+    if args.dgtd is None:
         path = Path(__file__).resolve().parent / "results" / "comparison.npz"
         with np.load(path, allow_pickle=False) as data:
             for name, history in (("mesh", True), ("edges", False)):
                 draw_mesh(data, history=history).savefig(
-                    args.output / f"{prefix}{name}.png", dpi=160
+                    args.output / f"{name}.png", dpi=160
                 )
 
 

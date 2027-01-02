@@ -18,18 +18,16 @@ Use a source checkout or create a writable copy once.
 Commands using ``testing/`` reproduce validation or performance studies
 and require the root of a source checkout.
 
-Install ``gprMax[cad,dgtd]`` to mesh the loop and SIW antennas. These
-commands compare input reflection and far-field directivity in DGTD
-and COMSOL RF. The SIW plots also include a CST frequency-domain
-solution. The longer taper has a separate DGTD and CST comparison.
-The commands read the supplied tables without launching a solver.
+Install ``gprMax[cad,dgtd]`` to mesh the loop and SIW antennas. The
+commands below compare DGTD reflection and directivity with COMSOL RF
+for the loop and CST for the SIW. They read the supplied tables without
+launching a solver.
 
 .. code-block:: console
 
    python -m examples.dgtd._shared.plot_antenna_comparison both --output comparison.png
    python -m examples.dgtd.loop_antenna.plot
    python -m examples.dgtd.siw_slot_antenna.plot
-   python -m examples.dgtd.siw_slot_antenna.plot --long-taper
 
 Each row links to the instructions for a simulation with a saved result
 plot. Start with a single trace, then use a survey to follow the return
@@ -60,7 +58,7 @@ as the antennas move.
      - :download:`README <../../examples/dgtd/loop_antenna/README.md>` · :download:`Script <../../examples/dgtd/loop_antenna/run.py>` · :download:`Plot <../../examples/dgtd/loop_antenna/figures/reflection.png>` · :download:`Far field <../../examples/dgtd/loop_antenna/figures/patterns.png>`
    * - :ref:`SIW slot <dgtd-siw-slot>`
      - Excite the microstrip mode and follow its transition into a slotted guide.
-     - :download:`README <../../examples/dgtd/siw_slot_antenna/README.md>` · :download:`Script <../../examples/dgtd/siw_slot_antenna/run.py>` · :download:`Plot <../../examples/dgtd/siw_slot_antenna/figures/result.png>` · :download:`Reflection <../../examples/dgtd/siw_slot_antenna/figures/reflection.png>` · :download:`Far field <../../examples/dgtd/siw_slot_antenna/figures/patterns.png>`
+     - :download:`README <../../examples/dgtd/siw_slot_antenna/README.md>` · :download:`Script <../../examples/dgtd/siw_slot_antenna/run.py>` · :download:`Geometry <../../examples/dgtd/siw_slot_antenna/figures/geometry.png>` · :download:`Reflection <../../examples/dgtd/siw_slot_antenna/figures/reflection.png>` · :download:`Far field <../../examples/dgtd/siw_slot_antenna/figures/patterns.png>`
    * - :ref:`WR-90 horn <dgtd-horn>`
      - Inspect principal-plane directivity.
      - :download:`README <../../examples/dgtd/horn/README.md>` · :download:`Script <../../examples/dgtd/horn/run_dgtd.py>` · :download:`Plot <../../examples/dgtd/horn/figures/patterns.png>`
